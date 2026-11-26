@@ -643,3 +643,106 @@ async fn purchase_return_and_supplier_debt_over_http() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["debt_balance"], 40_000);
 }
+
+#[tokio::test]
+async fn stocktake_dto_omits_system_qty_for_counter_role() {
+    let app = TestApp::new();
+    let product_id = seed_stock(&app);
+    let chu = app.login("chu").await;
+    let kho = app.login("thu_kho").await;
+    let ngan = app.login("thu_ngan").await;
+
+    // Thủ kho (chỉ có stocktake.count) tạo phiếu và quét 8 chai.
+    let (status, st) = app
+        .call(
+            Method::POST,
+            "/api/v1/stocktakes",
+            Some(json!({"scope_note": "Kiểm cuối ngày"})),
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{st}");
+    assert!(st["code"].as_str().unwrap().starts_with("KK"));
+    let id = st["id"].as_str().unwrap().to_string();
+    let (status, body) = app
+        .call(
+            Method::POST,
+            &format!("/api/v1/stocktakes/{id}/scans"),
+            Some(json!({"product_id": product_id, "qty_milli": 8000})),
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let line = body["lines"][0].as_object().unwrap();
+    assert_eq!(line["counted_qty_milli"], 8000);
+    assert!(!line.contains_key("system_qty_milli"));
+    assert!(!line.contains_key("diff_milli"));
+    let line_id = line["id"].as_str().unwrap().to_string();
+
+    // GET cũng đếm mù; chủ thấy đủ.
+    let path = format!("/api/v1/stocktakes/{id}");
+    let (_, body) = app.call(Method::GET, &path, None, Some(&kho)).await;
+    assert!(
+        !body["lines"][0]
+            .as_object()
+            .unwrap()
+            .contains_key("system_qty_milli")
+    );
+    let (_, body) = app.call(Method::GET, &path, None, Some(&chu)).await;
+    assert_eq!(body["lines"][0]["system_qty_milli"], 10_000);
+    assert_eq!(body["lines"][0]["diff_milli"], -2000);
+
+    // Thu ngân không có quyền; thủ kho không cân bằng được.
+    let (status, _) = app.call(Method::GET, &path, None, Some(&ngan)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = app
+        .call(Method::POST, &format!("{path}/balance"), None, Some(&kho))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Đặt lại số đếm, danh sách, cân bằng, rồi phiếu đã khoá.
+    let (status, body) = app
+        .call(
+            Method::PATCH,
+            &format!("{path}/lines/{line_id}"),
+            Some(json!({"counted_qty_milli": 9000})),
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["lines"][0]["counted_qty_milli"], 9000);
+    let (status, body) = app
+        .call(
+            Method::GET,
+            "/api/v1/stocktakes?status=counting",
+            None,
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["counted_count"], 1);
+    let (status, body) = app
+        .call(Method::POST, &format!("{path}/balance"), None, Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "balanced");
+    let (status, body) = app
+        .call(
+            Method::POST,
+            &format!("{path}/scans"),
+            Some(json!({"product_id": product_id})),
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["details"]["field"], "status", "{body}");
+    let (_, body) = app
+        .call(
+            Method::GET,
+            &format!("/api/v1/stock/{product_id}/ledger"),
+            None,
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(body["items"][0]["qty_delta_milli"], -1000);
+}

@@ -3571,6 +3571,609 @@
         ]
       }
     },
+    "/api/v1/stocktakes": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Danh sách phiếu kiểm kho, mới nhất trước; cần `stocktake.count` hoặc `stocktake.balance`.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/StocktakeStatusDto"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StocktakePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Tạo phiếu kiểm kho; cần `stocktake.count`. Có `category_id` thì tạo sẵn dòng cho mọi\n(hàng, lô) còn tồn của danh mục (kể cả danh mục con), chưa đếm.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStocktakeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StocktakeDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stocktakes/{id}": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Chi tiết phiếu kiểm kho; cần `stocktake.count` hoặc `stocktake.balance`. Tồn hệ thống và chênh\nlệch của dòng chỉ có khi có `stocktake.balance` (đếm mù).",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu kiểm kho",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StocktakeDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stocktakes/{id}/balance": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Cân bằng kho theo các dòng đã đếm (điều chỉnh `đếm − tồn lúc đếm`); cần `stocktake.balance`.\nTồn hiện tại thấp hơn lượng cần giảm thì trả `VALIDATION_FAILED` ở trường `status`.",
+        "operationId": "balance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu kiểm kho",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StocktakeDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stocktakes/{id}/cancel": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Huỷ phiếu đang đếm (không ghi sổ kho); cần `stocktake.balance`.",
+        "operationId": "cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu kiểm kho",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StocktakeDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stocktakes/{id}/lines/{line_id}": {
+      "delete": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Xoá một dòng khỏi phiếu đang đếm; cần `stocktake.count`.",
+        "operationId": "remove_line",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu kiểm kho",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "description": "ID dòng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StocktakeDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Đặt số đếm tuyệt đối của một dòng (`null` = chưa đếm); cần `stocktake.count`.",
+        "operationId": "set_count",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu kiểm kho",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "description": "ID dòng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetStocktakeCountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StocktakeDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stocktakes/{id}/scans": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Quét một mặt hàng vào phiếu: cộng dồn vào dòng (hàng, lô), thêm dòng mới nếu chưa có; chụp\nthời điểm đếm và tồn hệ thống lúc đó. Mã vạch không tồn tại trả 404. Cần `stocktake.count`.",
+        "operationId": "scan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu kiểm kho",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanStocktakeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StocktakeDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/suppliers": {
       "get": {
         "tags": [
@@ -4781,6 +5384,24 @@
             "items": {
               "$ref": "#/components/schemas/PermissionGrantDto"
             }
+          }
+        }
+      },
+      "CreateStocktakeRequest": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Có thì tạo sẵn dòng cho mọi (hàng, lô) còn tồn của danh mục này và danh mục con."
+          },
+          "scope_note": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -6259,6 +6880,58 @@
           }
         }
       },
+      "ScanStocktakeRequest": {
+        "type": "object",
+        "description": "Quét một mặt hàng vào phiếu kiểm. Cần `barcode` hoặc `product_id`. Hàng theo lô: truyền\n`lot_id` (lô đã có) hoặc `expiry_date` (+ `lot_no`); lô chưa tồn tại chỉ được tạo lúc cân bằng.",
+        "properties": {
+          "barcode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiry_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`YYYY-MM-DD`."
+          },
+          "lot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lot_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "qty_milli": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Theo đơn vị quét, phải lớn hơn 0; mặc định 1000 (một đơn vị)."
+          },
+          "unit_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Đơn vị của `qty_milli` khi không có mã vạch; bỏ trống thì đơn vị cơ bản."
+          }
+        }
+      },
       "SetPasswordRequest": {
         "type": "object",
         "required": [
@@ -6279,6 +6952,19 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "SetStocktakeCountRequest": {
+        "type": "object",
+        "description": "Đặt số đếm tuyệt đối theo đơn vị cơ bản; `null` hoặc vắng là đánh dấu chưa đếm.",
+        "properties": {
+          "counted_qty_milli": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         }
       },
@@ -6424,6 +7110,205 @@
             ],
             "format": "int64",
             "description": "Giá trị tồn (VND); bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
+          }
+        }
+      },
+      "StocktakeDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "status",
+          "scope_note",
+          "lines",
+          "created_at"
+        ],
+        "properties": {
+          "balanced_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StocktakeLineDto"
+            }
+          },
+          "scope_note": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StocktakeStatusDto"
+          }
+        }
+      },
+      "StocktakeLineDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "sku",
+          "name",
+          "base_unit",
+          "track_lot"
+        ],
+        "properties": {
+          "base_unit": {
+            "type": "string"
+          },
+          "counted_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "counted_qty_milli": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Theo đơn vị cơ bản; `null` = chưa đếm."
+          },
+          "diff_milli": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`đếm − tồn lúc đếm`; bị bỏ hẳn nếu thiếu `stocktake.balance`."
+          },
+          "expiry_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "lot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lot_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "system_qty_milli": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Tồn hệ thống lúc đếm; bị bỏ hẳn khỏi JSON nếu thiếu quyền `stocktake.balance` (đếm mù)."
+          },
+          "track_lot": {
+            "type": "boolean"
+          }
+        }
+      },
+      "StocktakePage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StocktakeSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
+      "StocktakeStatusDto": {
+        "type": "string",
+        "enum": [
+          "counting",
+          "balanced",
+          "cancelled"
+        ]
+      },
+      "StocktakeSummaryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "status",
+          "line_count",
+          "counted_count",
+          "created_at"
+        ],
+        "properties": {
+          "balanced_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "counted_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "line_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StocktakeStatusDto"
           }
         }
       },

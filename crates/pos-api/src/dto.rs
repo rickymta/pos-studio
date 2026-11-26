@@ -21,6 +21,7 @@ use pos_core::purchasing::returns::{
     PurchaseReturn, RefundMethod, ReturnLine, ReturnStatus, ReturnSummary,
 };
 use pos_core::purchasing::supplier_debt::DebtEntry;
+use pos_core::stocktake::{Stocktake, StocktakeLine, StocktakeStatus, StocktakeSummary};
 use pos_core::store::StoreInfo;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -1453,4 +1454,175 @@ impl From<Page<DebtEntry>> for DebtPage {
             next_cursor: p.next_cursor,
         }
     }
+}
+
+// ===== Kiểm kho =====
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StocktakeStatusDto {
+    Counting,
+    Balanced,
+    Cancelled,
+}
+
+impl From<StocktakeStatus> for StocktakeStatusDto {
+    fn from(s: StocktakeStatus) -> Self {
+        match s {
+            StocktakeStatus::Counting => StocktakeStatusDto::Counting,
+            StocktakeStatus::Balanced => StocktakeStatusDto::Balanced,
+            StocktakeStatus::Cancelled => StocktakeStatusDto::Cancelled,
+        }
+    }
+}
+
+impl From<StocktakeStatusDto> for StocktakeStatus {
+    fn from(s: StocktakeStatusDto) -> Self {
+        match s {
+            StocktakeStatusDto::Counting => StocktakeStatus::Counting,
+            StocktakeStatusDto::Balanced => StocktakeStatus::Balanced,
+            StocktakeStatusDto::Cancelled => StocktakeStatus::Cancelled,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StocktakeLineDto {
+    pub id: String,
+    pub product_id: String,
+    pub sku: String,
+    pub name: String,
+    pub base_unit: String,
+    pub track_lot: bool,
+    pub lot_id: Option<String>,
+    pub lot_no: Option<String>,
+    pub expiry_date: Option<String>,
+    /// Theo đơn vị cơ bản; `null` = chưa đếm.
+    pub counted_qty_milli: Option<i64>,
+    pub counted_at: Option<String>,
+    /// Tồn hệ thống lúc đếm; bị bỏ hẳn khỏi JSON nếu thiếu quyền `stocktake.balance` (đếm mù).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_qty_milli: Option<i64>,
+    /// `đếm − tồn lúc đếm`; bị bỏ hẳn nếu thiếu `stocktake.balance`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff_milli: Option<i64>,
+}
+
+impl From<StocktakeLine> for StocktakeLineDto {
+    fn from(l: StocktakeLine) -> Self {
+        StocktakeLineDto {
+            id: l.id,
+            product_id: l.product_id,
+            sku: l.sku,
+            name: l.name,
+            base_unit: l.base_unit,
+            track_lot: l.track_lot,
+            lot_id: l.lot_id,
+            lot_no: l.lot_no,
+            expiry_date: l.expiry_date,
+            counted_qty_milli: l.counted_qty_milli,
+            counted_at: l.counted_at,
+            system_qty_milli: l.system_qty_milli,
+            diff_milli: l.diff_milli,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StocktakeDto {
+    pub id: String,
+    pub code: String,
+    pub status: StocktakeStatusDto,
+    pub scope_note: String,
+    pub category_id: Option<String>,
+    pub lines: Vec<StocktakeLineDto>,
+    pub created_by_name: Option<String>,
+    pub created_at: String,
+    pub balanced_at: Option<String>,
+}
+
+impl From<Stocktake> for StocktakeDto {
+    fn from(s: Stocktake) -> Self {
+        StocktakeDto {
+            id: s.id,
+            code: s.code,
+            status: s.status.into(),
+            scope_note: s.scope_note,
+            category_id: s.category_id,
+            lines: s.lines.into_iter().map(Into::into).collect(),
+            created_by_name: s.created_by_name,
+            created_at: s.created_at,
+            balanced_at: s.balanced_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StocktakeSummaryDto {
+    pub id: String,
+    pub code: String,
+    pub status: StocktakeStatusDto,
+    pub line_count: i64,
+    pub counted_count: i64,
+    pub created_at: String,
+    pub balanced_at: Option<String>,
+}
+
+impl From<StocktakeSummary> for StocktakeSummaryDto {
+    fn from(s: StocktakeSummary) -> Self {
+        StocktakeSummaryDto {
+            id: s.id,
+            code: s.code,
+            status: s.status.into(),
+            line_count: s.line_count,
+            counted_count: s.counted_count,
+            created_at: s.created_at,
+            balanced_at: s.balanced_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StocktakePage {
+    pub items: Vec<StocktakeSummaryDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<StocktakeSummary>> for StocktakePage {
+    fn from(p: Page<StocktakeSummary>) -> Self {
+        StocktakePage {
+            items: p.items.into_iter().map(Into::into).collect(),
+            next_cursor: p.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateStocktakeRequest {
+    pub scope_note: Option<String>,
+    /// Có thì tạo sẵn dòng cho mọi (hàng, lô) còn tồn của danh mục này và danh mục con.
+    pub category_id: Option<String>,
+}
+
+/// Quét một mặt hàng vào phiếu kiểm. Cần `barcode` hoặc `product_id`. Hàng theo lô: truyền
+/// `lot_id` (lô đã có) hoặc `expiry_date` (+ `lot_no`); lô chưa tồn tại chỉ được tạo lúc cân bằng.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ScanStocktakeRequest {
+    pub barcode: Option<String>,
+    pub product_id: Option<String>,
+    /// Đơn vị của `qty_milli` khi không có mã vạch; bỏ trống thì đơn vị cơ bản.
+    pub unit_id: Option<String>,
+    pub lot_id: Option<String>,
+    pub lot_no: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub expiry_date: Option<String>,
+    /// Theo đơn vị quét, phải lớn hơn 0; mặc định 1000 (một đơn vị).
+    pub qty_milli: Option<i64>,
+}
+
+/// Đặt số đếm tuyệt đối theo đơn vị cơ bản; `null` hoặc vắng là đánh dấu chưa đếm.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SetStocktakeCountRequest {
+    pub counted_qty_milli: Option<i64>,
 }

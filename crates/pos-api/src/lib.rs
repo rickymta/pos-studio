@@ -154,6 +154,14 @@ impl Modify for SecuritySchemes {
         routes::purchase_returns::create,
         routes::purchase_returns::get,
         routes::purchase_returns::cancel,
+        routes::stocktakes::list,
+        routes::stocktakes::create,
+        routes::stocktakes::get,
+        routes::stocktakes::scan,
+        routes::stocktakes::set_count,
+        routes::stocktakes::remove_line,
+        routes::stocktakes::balance,
+        routes::stocktakes::cancel,
         routes::supplier_debt::pay,
         routes::supplier_debt::history,
     ),
@@ -219,6 +227,14 @@ impl Modify for SecuritySchemes {
         dto::UpdatePurchaseRequest,
         dto::AddPurchaseLineRequest,
         dto::ScanPurchaseRequest,
+        dto::StocktakeStatusDto,
+        dto::StocktakeLineDto,
+        dto::StocktakeDto,
+        dto::StocktakeSummaryDto,
+        dto::StocktakePage,
+        dto::CreateStocktakeRequest,
+        dto::ScanStocktakeRequest,
+        dto::SetStocktakeCountRequest,
         dto::UpdatePurchaseLineRequest,
         dto::RefundMethodDto,
         dto::ReturnStatusDto,
@@ -276,7 +292,7 @@ async fn not_found() -> ApiError {
 pub fn build_router(state: AppState) -> Router {
     use routes::{
         auth, categories, health, images, industries, products, purchase_returns, purchases, roles,
-        setup, stock, store, supplier_debt, suppliers, users,
+        setup, stock, stocktakes, store, supplier_debt, suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -374,6 +390,18 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/purchase-returns",
             get(purchase_returns::list).post(purchase_returns::create),
         )
+        .route(
+            "/api/v1/stocktakes",
+            get(stocktakes::list).post(stocktakes::create),
+        )
+        .route("/api/v1/stocktakes/{id}", get(stocktakes::get))
+        .route("/api/v1/stocktakes/{id}/scans", post(stocktakes::scan))
+        .route(
+            "/api/v1/stocktakes/{id}/lines/{line_id}",
+            patch(stocktakes::set_count).delete(stocktakes::remove_line),
+        )
+        .route("/api/v1/stocktakes/{id}/balance", post(stocktakes::balance))
+        .route("/api/v1/stocktakes/{id}/cancel", post(stocktakes::cancel))
         .route("/api/v1/purchase-returns/{id}", get(purchase_returns::get))
         .route(
             "/api/v1/purchase-returns/{id}/cancel",

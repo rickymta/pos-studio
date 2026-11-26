@@ -10,6 +10,7 @@ pub mod hlc;
 pub mod ids;
 pub mod inventory;
 pub mod purchasing;
+pub mod stocktake;
 pub mod store;
 #[cfg(feature = "testing")]
 pub mod testing;

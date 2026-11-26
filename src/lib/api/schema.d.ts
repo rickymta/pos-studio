@@ -668,6 +668,122 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stocktakes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Danh sách phiếu kiểm kho, mới nhất trước; cần `stocktake.count` hoặc `stocktake.balance`. */
+        get: operations["list"];
+        put?: never;
+        /**
+         * Tạo phiếu kiểm kho; cần `stocktake.count`. Có `category_id` thì tạo sẵn dòng cho mọi
+         *     (hàng, lô) còn tồn của danh mục (kể cả danh mục con), chưa đếm.
+         */
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stocktakes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Chi tiết phiếu kiểm kho; cần `stocktake.count` hoặc `stocktake.balance`. Tồn hệ thống và chênh
+         *     lệch của dòng chỉ có khi có `stocktake.balance` (đếm mù).
+         */
+        get: operations["get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stocktakes/{id}/balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cân bằng kho theo các dòng đã đếm (điều chỉnh `đếm − tồn lúc đếm`); cần `stocktake.balance`.
+         *     Tồn hiện tại thấp hơn lượng cần giảm thì trả `VALIDATION_FAILED` ở trường `status`.
+         */
+        post: operations["balance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stocktakes/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Huỷ phiếu đang đếm (không ghi sổ kho); cần `stocktake.balance`. */
+        post: operations["cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stocktakes/{id}/lines/{line_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Xoá một dòng khỏi phiếu đang đếm; cần `stocktake.count`. */
+        delete: operations["remove_line"];
+        options?: never;
+        head?: never;
+        /** Đặt số đếm tuyệt đối của một dòng (`null` = chưa đếm); cần `stocktake.count`. */
+        patch: operations["set_count"];
+        trace?: never;
+    };
+    "/api/v1/stocktakes/{id}/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Quét một mặt hàng vào phiếu: cộng dồn vào dòng (hàng, lô), thêm dòng mới nếu chưa có; chụp
+         *     thời điểm đếm và tồn hệ thống lúc đó. Mã vạch không tồn tại trả 404. Cần `stocktake.count`.
+         */
+        post: operations["scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/suppliers": {
         parameters: {
             query?: never;
@@ -908,6 +1024,11 @@ export interface components {
         CreateRoleRequest: {
             name: string;
             permissions: components["schemas"]["PermissionGrantDto"][];
+        };
+        CreateStocktakeRequest: {
+            /** @description Có thì tạo sẵn dòng cho mọi (hàng, lô) còn tồn của danh mục này và danh mục con. */
+            category_id?: string | null;
+            scope_note?: string | null;
         };
         CreateSupplierRequest: {
             address?: string | null;
@@ -1359,12 +1480,36 @@ export interface components {
             /** Format: int64 */
             qty_milli: number;
         };
+        /**
+         * @description Quét một mặt hàng vào phiếu kiểm. Cần `barcode` hoặc `product_id`. Hàng theo lô: truyền
+         *     `lot_id` (lô đã có) hoặc `expiry_date` (+ `lot_no`); lô chưa tồn tại chỉ được tạo lúc cân bằng.
+         */
+        ScanStocktakeRequest: {
+            barcode?: string | null;
+            /** @description `YYYY-MM-DD`. */
+            expiry_date?: string | null;
+            lot_id?: string | null;
+            lot_no?: string | null;
+            product_id?: string | null;
+            /**
+             * Format: int64
+             * @description Theo đơn vị quét, phải lớn hơn 0; mặc định 1000 (một đơn vị).
+             */
+            qty_milli?: number | null;
+            /** @description Đơn vị của `qty_milli` khi không có mã vạch; bỏ trống thì đơn vị cơ bản. */
+            unit_id?: string | null;
+        };
         SetPasswordRequest: {
             password: string;
         };
         /** @description `pin: null` xoá PIN. */
         SetPinRequest: {
             pin?: string | null;
+        };
+        /** @description Đặt số đếm tuyệt đối theo đơn vị cơ bản; `null` hoặc vắng là đánh dấu chưa đếm. */
+        SetStocktakeCountRequest: {
+            /** Format: int64 */
+            counted_qty_milli?: number | null;
         };
         SetupRequest: {
             device_name: string;
@@ -1413,6 +1558,62 @@ export interface components {
              * @description Giá trị tồn (VND); bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
              */
             value?: number | null;
+        };
+        StocktakeDto: {
+            balanced_at?: string | null;
+            category_id?: string | null;
+            code: string;
+            created_at: string;
+            created_by_name?: string | null;
+            id: string;
+            lines: components["schemas"]["StocktakeLineDto"][];
+            scope_note: string;
+            status: components["schemas"]["StocktakeStatusDto"];
+        };
+        StocktakeLineDto: {
+            base_unit: string;
+            counted_at?: string | null;
+            /**
+             * Format: int64
+             * @description Theo đơn vị cơ bản; `null` = chưa đếm.
+             */
+            counted_qty_milli?: number | null;
+            /**
+             * Format: int64
+             * @description `đếm − tồn lúc đếm`; bị bỏ hẳn nếu thiếu `stocktake.balance`.
+             */
+            diff_milli?: number | null;
+            expiry_date?: string | null;
+            id: string;
+            lot_id?: string | null;
+            lot_no?: string | null;
+            name: string;
+            product_id: string;
+            sku: string;
+            /**
+             * Format: int64
+             * @description Tồn hệ thống lúc đếm; bị bỏ hẳn khỏi JSON nếu thiếu quyền `stocktake.balance` (đếm mù).
+             */
+            system_qty_milli?: number | null;
+            track_lot: boolean;
+        };
+        StocktakePage: {
+            items: components["schemas"]["StocktakeSummaryDto"][];
+            /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
+            next_cursor?: string | null;
+        };
+        /** @enum {string} */
+        StocktakeStatusDto: "counting" | "balanced" | "cancelled";
+        StocktakeSummaryDto: {
+            balanced_at?: string | null;
+            code: string;
+            /** Format: int64 */
+            counted_count: number;
+            created_at: string;
+            id: string;
+            /** Format: int64 */
+            line_count: number;
+            status: components["schemas"]["StocktakeStatusDto"];
         };
         StoreInfoDto: {
             address: string;
@@ -3852,6 +4053,390 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["StocktakeStatusDto"];
+                /** @description `next_cursor` của trang trước. */
+                cursor?: string;
+                /** @description Số dòng mỗi trang, mặc định 50, tối đa 200. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StocktakePage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateStocktakeRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StocktakeDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu kiểm kho */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StocktakeDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    balance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu kiểm kho */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StocktakeDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu kiểm kho */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StocktakeDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_line: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu kiểm kho */
+                id: string;
+                /** @description ID dòng */
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StocktakeDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_count: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu kiểm kho */
+                id: string;
+                /** @description ID dòng */
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStocktakeCountRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StocktakeDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu kiểm kho */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanStocktakeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StocktakeDto"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

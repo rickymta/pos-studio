@@ -11,6 +11,7 @@ pub mod purchases;
 pub mod roles;
 pub mod setup;
 pub mod stock;
+pub mod stocktakes;
 pub mod store;
 pub mod supplier_debt;
 pub mod suppliers;
