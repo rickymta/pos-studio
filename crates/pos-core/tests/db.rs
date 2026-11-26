@@ -63,12 +63,12 @@ fn insert_industry(ctx: &pos_core::db::WriteCtx, id: &str, name: &str) -> Result
 #[test]
 fn open_in_memory_applies_all_migrations() {
     let db = Db::open_in_memory().unwrap();
-    assert_eq!(db.schema_version(), 2);
+    assert_eq!(db.schema_version(), 3);
     let versions: i64 = db
         .conn()
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(versions, 2);
+    assert_eq!(versions, 3);
     assert_eq!(db.store_id(), None);
 }
 
@@ -94,7 +94,7 @@ fn file_db_uses_wal_and_foreign_keys() {
     drop(db);
     // Mở lại file đã migrate: không chạy lại migration, không lỗi.
     let db = Db::open(&dir.path().join("pos.db")).unwrap();
-    assert_eq!(db.schema_version(), 2);
+    assert_eq!(db.schema_version(), 3);
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn every_business_table_has_sync_columns_and_triggers() {
             synced += 1;
         }
     }
-    assert_eq!(synced, 13);
+    assert_eq!(synced, 25);
 }
 
 #[test]
@@ -374,7 +374,7 @@ fn opening_a_newer_schema_fails_with_schema_too_new() {
         err,
         CoreError::SchemaTooNew {
             found: 999,
-            supported: 2
+            supported: 3
         }
     ));
     assert!(err.message().contains("cập nhật ứng dụng"));

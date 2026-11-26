@@ -7,6 +7,7 @@ pub mod db;
 pub mod error;
 pub mod hlc;
 pub mod ids;
+pub mod inventory;
 pub mod store;
 #[cfg(feature = "testing")]
 pub mod testing;

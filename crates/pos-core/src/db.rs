@@ -14,6 +14,7 @@ use crate::hlc::Hlc;
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
     (2, include_str!("../migrations/0002_product_search.sql")),
+    (3, include_str!("../migrations/0003_inventory.sql")),
 ];
 
 /// Khoá `settings` lưu `store_id` (giá trị là chuỗi JSON).
