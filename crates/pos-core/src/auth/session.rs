@@ -18,6 +18,14 @@ use crate::ids::new_id;
 /// Thời gian không dùng tối đa của một phiên: 12 giờ.
 const SESSION_IDLE_MS: i64 = 12 * 60 * 60 * 1000;
 
+/// Sai liên tiếp từng này lần thì khoá cặp (thiết bị, tên đăng nhập).
+const MAX_FAILURES: i64 = 5;
+/// Thời gian khoá: 5 phút tính từ lần sai thứ `MAX_FAILURES`.
+const LOCK_MS: i64 = 5 * 60 * 1000;
+/// Giới hạn độ dài đầu vào, vượt thì từ chối ngay không chạy argon2.
+pub(crate) const MAX_PASSWORD_LEN: usize = 128;
+const MAX_PIN_LEN: usize = 6;
+
 pub enum Credential {
     Password(String),
     Pin(String),
@@ -70,16 +78,72 @@ fn burn_verify(secret: &str) {
     let _ = password::verify(secret, hash);
 }
 
-pub fn login(
-    db: &mut Db,
-    device_token: &str,
-    username: &str,
-    cred: Credential,
-    now_ms: i64,
-) -> Result<LoginOutput, CoreError> {
-    let conn = db.conn();
-    let device_id = find_device(conn, device_token)?;
+/// Khoá đếm lần sai: tên đăng nhập người dùng nhập (không phân biệt hoa thường, cắt ngắn).
+fn attempt_key(username: &str) -> String {
+    username.trim().to_lowercase().chars().take(64).collect()
+}
 
+/// Đang bị khoá thì trả `LOGIN_LOCKED` (chưa hề kiểm tra mật khẩu).
+fn check_lock(conn: &Connection, device_id: &str, key: &str, now_ms: i64) -> Result<(), CoreError> {
+    let until: Option<String> = conn
+        .query_row(
+            "SELECT locked_until FROM login_attempts WHERE device_id = ?1 AND username = ?2",
+            params![device_id, key],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(until) = until
+        && until > iso(now_ms)
+    {
+        let until_ms = DateTime::parse_from_rfc3339(&until)
+            .map(|d| d.timestamp_millis())
+            .unwrap_or(now_ms + 1000);
+        return Err(CoreError::LoginLocked {
+            retry_after_secs: ((until_ms - now_ms) + 999) / 1000,
+        });
+    }
+    Ok(())
+}
+
+/// Tăng số lần sai; đủ `MAX_FAILURES` thì khoá cặp (thiết bị, tên) trong 5 phút.
+fn record_failure(
+    conn: &Connection,
+    device_id: &str,
+    key: &str,
+    now_ms: i64,
+) -> Result<(), CoreError> {
+    let row: Option<(i64, Option<String>)> = conn
+        .query_row(
+            "SELECT failures, locked_until FROM login_attempts \
+             WHERE device_id = ?1 AND username = ?2",
+            params![device_id, key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    // Khoá đã hết hạn thì đếm lại từ đầu.
+    let previous = match row {
+        Some((_, Some(_))) | None => 0,
+        Some((f, None)) => f,
+    };
+    let failures = previous + 1;
+    let locked_until = (failures >= MAX_FAILURES).then(|| iso(now_ms + LOCK_MS));
+    conn.execute(
+        "INSERT INTO login_attempts(device_id, username, failures, locked_until) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(device_id, username) DO UPDATE SET \
+         failures = excluded.failures, locked_until = excluded.locked_until",
+        params![device_id, key, failures, locked_until],
+    )?;
+    Ok(())
+}
+
+/// `Some(user_id)` nếu thông tin đăng nhập đúng và user đang hoạt động.
+fn verify_credentials(
+    conn: &Connection,
+    username: &str,
+    cred: &Credential,
+) -> Result<Option<String>, CoreError> {
     let row: Option<(String, String, Option<String>, bool)> = conn
         .query_row(
             "SELECT id, password_hash, pin_hash, active FROM users \
@@ -88,11 +152,11 @@ pub fn login(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
-    let secret = match &cred {
+    let secret = match cred {
         Credential::Password(s) | Credential::Pin(s) => s.as_str(),
     };
     // User không tồn tại, bị khoá hoặc chưa đặt PIN: vẫn băm giả để cùng thời gian xử lý.
-    let stored = row.as_ref().filter(|u| u.3).and_then(|u| match &cred {
+    let stored = row.as_ref().filter(|u| u.3).and_then(|u| match cred {
         Credential::Password(_) => Some(u.1.as_str()),
         Credential::Pin(_) => u.2.as_deref(),
     });
@@ -103,10 +167,41 @@ pub fn login(
             false
         }
     };
-    let user_id = match row {
-        Some(u) if verified => u.0,
-        _ => return Err(CoreError::InvalidCredentials),
+    Ok(match row {
+        Some(u) if verified => Some(u.0),
+        _ => None,
+    })
+}
+
+pub fn login(
+    db: &mut Db,
+    device_token: &str,
+    username: &str,
+    cred: Credential,
+    now_ms: i64,
+) -> Result<LoginOutput, CoreError> {
+    let conn = db.conn();
+    let device_id = find_device(conn, device_token)?;
+    let key = attempt_key(username);
+    check_lock(conn, &device_id, &key, now_ms)?;
+
+    let too_long = match &cred {
+        Credential::Password(s) => s.chars().count() > MAX_PASSWORD_LEN,
+        Credential::Pin(s) => s.chars().count() > MAX_PIN_LEN,
     };
+    let verified = if too_long {
+        None
+    } else {
+        verify_credentials(conn, username, &cred)?
+    };
+    let Some(user_id) = verified else {
+        record_failure(conn, &device_id, &key, now_ms)?;
+        return Err(CoreError::InvalidCredentials);
+    };
+    conn.execute(
+        "DELETE FROM login_attempts WHERE device_id = ?1 AND username = ?2",
+        params![device_id, key],
+    )?;
 
     let token = new_token();
     conn.execute("DELETE FROM sessions WHERE expires_at <= ?1", [iso(now_ms)])?;

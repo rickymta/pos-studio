@@ -133,6 +133,7 @@ fn every_business_table_has_sync_columns_and_triggers() {
         "schema_migrations",
         "doc_sequences",
         "device_presence",
+        "login_attempts",
     ];
     let mut synced = 0;
     for t in tables(&db) {

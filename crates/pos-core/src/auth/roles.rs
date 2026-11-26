@@ -85,6 +85,58 @@ pub(crate) fn is_owner_role(conn: &Connection, role_id: &str) -> Result<bool, Co
     )? > 0)
 }
 
+fn deny_users() -> CoreError {
+    CoreError::PermissionDenied {
+        permission: Permission::SystemUsers.as_str().to_string(),
+    }
+}
+
+/// `true` nếu actor là chủ cửa hàng đang hoạt động. Actor không gắn user (system) coi như chủ.
+pub(crate) fn actor_is_owner(conn: &Connection, actor: &Actor) -> Result<bool, CoreError> {
+    let Some(user_id) = &actor.user_id else {
+        return Ok(true);
+    };
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM users u JOIN roles r ON r.id = u.role_id \
+         WHERE u.id = ?1 AND u.active = 1 AND u.deleted_at IS NULL \
+           AND r.code = ?2 AND r.deleted_at IS NULL",
+        params![user_id, OWNER_ROLE_CODE],
+        |r| r.get::<_, i64>(0),
+    )? > 0)
+}
+
+/// Chỉ chủ cửa hàng được làm thao tác này, nếu không trả `PERMISSION_DENIED` (`system.users`).
+pub(crate) fn require_owner(conn: &Connection, actor: &Actor) -> Result<(), CoreError> {
+    if actor_is_owner(conn, actor)? {
+        Ok(())
+    } else {
+        Err(deny_users())
+    }
+}
+
+/// Người không phải chủ chỉ được cấp quyền mà chính họ có, và mức giảm giá không vượt mức của họ.
+fn require_grant_scope(
+    conn: &Connection,
+    actor: &Actor,
+    grants: &[PermissionGrant],
+) -> Result<(), CoreError> {
+    if actor_is_owner(conn, actor)? {
+        return Ok(());
+    }
+    for g in grants {
+        if !actor.permissions.contains(&g.permission) {
+            return Err(deny_users());
+        }
+        if g.permission == Permission::SaleDiscount
+            && let Some(cap) = actor.discount_max_pct
+            && g.value.is_none_or(|v| v > i64::from(cap))
+        {
+            return Err(deny_users());
+        }
+    }
+    Ok(())
+}
+
 /// Dựng `Actor` từ vai trò của user (dùng chung cho `authenticate` và `testing::actor_for`). Chủ cửa hàng có mức giảm giá tối đa 100%;
 /// vai trò khác lấy từ `value` của quyền `sale.discount` (`None` nếu không có quyền đó).
 pub(crate) fn build_actor(
@@ -244,6 +296,7 @@ pub fn create_role(
     actor.require(Permission::SystemUsers)?;
     let name = validate_name(name)?;
     validate_grants(&grants)?;
+    require_grant_scope(db.conn(), actor, &grants)?;
     let id = new_id();
     db.write(actor, |ctx| {
         if name_taken(ctx.tx, &name, "")? {
@@ -290,6 +343,7 @@ pub fn update_role(
     };
     if let Some(g) = &grants {
         validate_grants(g)?;
+        require_grant_scope(db.conn(), actor, g)?;
     }
     db.write(actor, |ctx| {
         if let Some(n) = &new_name {

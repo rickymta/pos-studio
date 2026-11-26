@@ -747,6 +747,243 @@ fn authenticate_does_not_churn_change_log() {
 }
 
 #[test]
+fn login_locks_after_five_failures_and_recovers() {
+    let (mut db, ids) = seeded_db();
+    let bad = || Credential::Password("sai-mat-khau".into());
+    for _ in 0..5 {
+        let err = session::login(&mut db, &ids.device_token, "chu", bad(), T0).unwrap_err();
+        assert_eq!(err.code(), "INVALID_CREDENTIALS");
+    }
+    // Đang khoá: mật khẩu đúng cũng bị từ chối, trả thời gian chờ.
+    let err = session::login(&mut db, &ids.device_token, "chu", pw(), T0 + MIN).unwrap_err();
+    assert_eq!(err.code(), "LOGIN_LOCKED");
+    assert_eq!(
+        err,
+        pos_core::error::CoreError::LoginLocked {
+            retry_after_secs: 240
+        }
+    );
+    // Người khác trên cùng thiết bị không bị ảnh hưởng.
+    session::login(&mut db, &ids.device_token, "thu_ngan", pw(), T0 + MIN).unwrap();
+    // Hết 5 phút kể từ lần sai thứ 5 thì đăng nhập lại được và bộ đếm về 0.
+    let out = session::login(&mut db, &ids.device_token, "chu", pw(), T0 + 5 * MIN + 1000);
+    assert!(out.is_ok());
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM login_attempts WHERE username = 'chu'"
+        ),
+        0
+    );
+}
+
+#[test]
+fn login_counts_unknown_usernames_and_resets_on_success() {
+    let (mut db, ids) = seeded_db();
+    for _ in 0..5 {
+        let _ = session::login(&mut db, &ids.device_token, "ghost", pw(), T0);
+    }
+    let err = session::login(&mut db, &ids.device_token, "ghost", pw(), T0).unwrap_err();
+    assert_eq!(err.code(), "LOGIN_LOCKED");
+
+    // 4 lần sai rồi đúng thì reset; thêm 4 lần sai nữa vẫn chưa khoá.
+    for _ in 0..4 {
+        let _ = session::login(
+            &mut db,
+            &ids.device_token,
+            "thu_kho",
+            Credential::Password("sai-mat-khau".into()),
+            T0,
+        );
+    }
+    login(&mut db, &ids, "thu_kho", T0);
+    for _ in 0..4 {
+        let err = session::login(
+            &mut db,
+            &ids.device_token,
+            "thu_kho",
+            Credential::Password("sai-mat-khau".into()),
+            T0,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "INVALID_CREDENTIALS");
+    }
+}
+
+#[test]
+fn oversized_credentials_rejected_without_hashing() {
+    let (mut db, ids) = seeded_db();
+    let err = session::login(
+        &mut db,
+        &ids.device_token,
+        "chu",
+        Credential::Password("a".repeat(10_000)),
+        T0,
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "INVALID_CREDENTIALS");
+    let err = session::login(
+        &mut db,
+        &ids.device_token,
+        "chu",
+        Credential::Pin("1234567".into()),
+        T0,
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "INVALID_CREDENTIALS");
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let err =
+        users::set_password(&mut db, &owner, &ids.cashier_user_id, &"a".repeat(129)).unwrap_err();
+    assert_eq!(err.code(), "VALIDATION_FAILED");
+    users::set_password(&mut db, &owner, &ids.cashier_user_id, &"a".repeat(128)).unwrap();
+}
+
+/// Tạo vai trò "Quản lý" có `system.users` (không phải chủ) và gán cho `thu_kho`.
+fn manager_actor(db: &mut Db, ids: &SeedIds, discount: Option<i64>) -> Actor {
+    let owner = actor_for(db, &ids.owner_user_id);
+    let mut grants = vec![
+        PermissionGrant {
+            permission: Permission::SystemUsers,
+            value: None,
+        },
+        PermissionGrant {
+            permission: Permission::ProductView,
+            value: None,
+        },
+    ];
+    if let Some(v) = discount {
+        grants.push(PermissionGrant {
+            permission: Permission::SaleDiscount,
+            value: Some(v),
+        });
+    }
+    let role = roles::create_role(db, &owner, "Quản lý", grants).unwrap();
+    users::update_user(
+        db,
+        &owner,
+        &ids.warehouse_user_id,
+        UserPatch {
+            role_id: Some(role.id),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    actor_for(db, &ids.warehouse_user_id)
+}
+
+fn denied_users(r: Result<impl std::fmt::Debug, pos_core::error::CoreError>) {
+    let err = r.unwrap_err();
+    assert_eq!(err.code(), "PERMISSION_DENIED");
+    assert!(err.to_string().contains("system.users"), "{err}");
+}
+
+#[test]
+fn non_owner_with_system_users_cannot_escalate() {
+    let (mut db, ids) = seeded_db();
+    let mgr = manager_actor(&mut db, &ids, Some(10));
+
+    denied_users(users::set_password(
+        &mut db,
+        &mgr,
+        &ids.owner_user_id,
+        "matkhaumoi1",
+    ));
+    denied_users(users::set_pin(
+        &mut db,
+        &mgr,
+        &ids.owner_user_id,
+        Some("1234".into()),
+    ));
+    denied_users(users::update_user(
+        &mut db,
+        &mgr,
+        &ids.owner_user_id,
+        UserPatch {
+            active: Some(false),
+            ..Default::default()
+        },
+    ));
+    denied_users(users::update_user(
+        &mut db,
+        &mgr,
+        &ids.cashier_user_id,
+        UserPatch {
+            role_id: Some(ids.owner_role_id.clone()),
+            ..Default::default()
+        },
+    ));
+    denied_users(users::create_user(
+        &mut db,
+        &mgr,
+        NewUser {
+            username: "chu_gia".into(),
+            display_name: "Chủ giả".into(),
+            password: "matkhau123".into(),
+            role_id: ids.owner_role_id.clone(),
+            pin: None,
+        },
+    ));
+    // Quyền mà người quản lý không có.
+    denied_users(roles::create_role(
+        &mut db,
+        &mgr,
+        "Xem lãi",
+        vec![PermissionGrant {
+            permission: Permission::ReportProfit,
+            value: None,
+        }],
+    ));
+    // Mức giảm giá vượt mức của họ (10%), hoặc không giới hạn.
+    let disc = |v| {
+        vec![PermissionGrant {
+            permission: Permission::SaleDiscount,
+            value: v,
+        }]
+    };
+    denied_users(roles::create_role(&mut db, &mgr, "Giảm 20", disc(Some(20))));
+    denied_users(roles::create_role(&mut db, &mgr, "Giảm hết", disc(None)));
+    denied_users(roles::update_role(
+        &mut db,
+        &mgr,
+        &ids.cashier_role_id,
+        None,
+        Some(vec![PermissionGrant {
+            permission: Permission::ReportProfit,
+            value: None,
+        }]),
+    ));
+    // Chủ vẫn nguyên vẹn.
+    login(&mut db, &ids, "chu", T0);
+
+    // Việc thuộc phạm vi người không phải chủ thì làm được.
+    roles::create_role(&mut db, &mgr, "Giảm 10", disc(Some(10))).unwrap();
+    let created = users::create_user(
+        &mut db,
+        &mgr,
+        NewUser {
+            username: "nv_ban".into(),
+            display_name: "NV bán".into(),
+            password: "matkhau123".into(),
+            role_id: ids.cashier_role_id.clone(),
+            pin: None,
+        },
+    )
+    .unwrap();
+    users::set_password(&mut db, &mgr, &created.id, "matkhaumoi1").unwrap();
+    users::set_password(&mut db, &mgr, &ids.cashier_user_id, "matkhaumoi1").unwrap();
+    users::update_user(
+        &mut db,
+        &mgr,
+        &ids.cashier_user_id,
+        UserPatch {
+            active: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+}
+
+#[test]
 fn user_validation_rules() {
     let (mut db, ids) = seeded_db();
     let owner = actor_for(&db, &ids.owner_user_id);

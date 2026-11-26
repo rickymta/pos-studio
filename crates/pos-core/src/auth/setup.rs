@@ -83,10 +83,17 @@ pub fn setup_store(db: &mut Db, input: SetupInput) -> Result<SetupOutput, CoreEr
     let username = required("owner_username", &input.owner_username)?;
     let display_name = required("owner_display_name", &input.owner_display_name)?;
     let device_name = required("device_name", &input.device_name)?;
-    if input.owner_password.chars().count() < MIN_PASSWORD_LEN {
+    let pw_len = input.owner_password.chars().count();
+    if pw_len < MIN_PASSWORD_LEN {
         return Err(CoreError::validation(
             "owner_password",
             "mật khẩu phải có ít nhất 8 ký tự",
+        ));
+    }
+    if pw_len > super::session::MAX_PASSWORD_LEN {
+        return Err(CoreError::validation(
+            "owner_password",
+            "mật khẩu tối đa 128 ký tự",
         ));
     }
 

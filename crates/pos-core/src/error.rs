@@ -14,6 +14,8 @@ pub enum CoreError {
     DeviceRevoked,
     #[error("Tên đăng nhập hoặc mật khẩu không đúng.")]
     InvalidCredentials,
+    #[error("Đăng nhập sai quá nhiều lần. Thử lại sau {retry_after_secs} giây.")]
+    LoginLocked { retry_after_secs: i64 },
     #[error("Bạn không có quyền thực hiện thao tác này ({permission}).")]
     PermissionDenied { permission: String },
     #[error("Cửa hàng chưa được thiết lập.")]
@@ -53,6 +55,7 @@ impl CoreError {
             CoreError::Unauthenticated => "UNAUTHENTICATED",
             CoreError::DeviceRevoked => "DEVICE_REVOKED",
             CoreError::InvalidCredentials => "INVALID_CREDENTIALS",
+            CoreError::LoginLocked { .. } => "LOGIN_LOCKED",
             CoreError::PermissionDenied { .. } => "PERMISSION_DENIED",
             CoreError::SetupRequired => "SETUP_REQUIRED",
             CoreError::SetupAlreadyDone => "SETUP_ALREADY_DONE",

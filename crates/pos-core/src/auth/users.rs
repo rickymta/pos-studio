@@ -3,8 +3,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
-use super::roles::{is_owner_role, role_info};
-use super::session::revoke_user_sessions;
+use super::roles::{is_owner_role, require_owner, role_info};
+use super::session::{MAX_PASSWORD_LEN, revoke_user_sessions};
 use super::setup::MIN_PASSWORD_LEN;
 use super::{Actor, Permission, password};
 use crate::audit;
@@ -89,10 +89,17 @@ fn validate_username(username: &str) -> Result<(), CoreError> {
 }
 
 fn validate_password(password: &str) -> Result<(), CoreError> {
-    if password.chars().count() < MIN_PASSWORD_LEN {
+    let len = password.chars().count();
+    if len < MIN_PASSWORD_LEN {
         return Err(CoreError::validation(
             "password",
             "mật khẩu phải có ít nhất 8 ký tự",
+        ));
+    }
+    if len > MAX_PASSWORD_LEN {
+        return Err(CoreError::validation(
+            "password",
+            "mật khẩu tối đa 128 ký tự",
         ));
     }
     Ok(())
@@ -151,6 +158,9 @@ pub fn create_user(db: &mut Db, actor: &Actor, new: NewUser) -> Result<UserInfo,
     let id = new_id();
     db.write(actor, |ctx| {
         ensure_role(ctx.tx, &new.role_id)?;
+        if is_owner_role(ctx.tx, &new.role_id)? {
+            require_owner(ctx.tx, ctx.actor)?;
+        }
         let taken: i64 = ctx.tx.query_row(
             "SELECT COUNT(*) FROM users WHERE username = ?1 COLLATE NOCASE AND deleted_at IS NULL",
             [&new.username],
@@ -227,8 +237,13 @@ pub fn update_user(
         if role_id != before.role_id {
             ensure_role(ctx.tx, &role_id)?;
         }
-        let was_active_owner = before.active && is_owner_role(ctx.tx, &before.role_id)?;
-        let stays_active_owner = active && is_owner_role(ctx.tx, &role_id)?;
+        let was_owner = is_owner_role(ctx.tx, &before.role_id)?;
+        let becomes_owner = is_owner_role(ctx.tx, &role_id)?;
+        if was_owner || becomes_owner {
+            require_owner(ctx.tx, ctx.actor)?;
+        }
+        let was_active_owner = before.active && was_owner;
+        let stays_active_owner = active && becomes_owner;
         if was_active_owner && !stays_active_owner && active_owner_count(ctx.tx)? <= 1 {
             return Err(CoreError::LastOwner);
         }
@@ -273,7 +288,10 @@ pub fn set_password(
     validate_password(new_password)?;
     let hash = password::hash(new_password);
     db.write(actor, |ctx| {
-        get_user_info(ctx.tx, id)?;
+        let target = get_user_info(ctx.tx, id)?;
+        if is_owner_role(ctx.tx, &target.role_id)? {
+            require_owner(ctx.tx, ctx.actor)?;
+        }
         let s = ctx.stamp();
         ctx.tx.execute(
             "UPDATE users SET password_hash = ?1, updated_at = ?2, row_version = ?3, \
@@ -299,6 +317,9 @@ pub fn set_pin(
     let hash = pin.as_deref().map(password::hash);
     db.write(actor, |ctx| {
         let before = get_user_info(ctx.tx, id)?;
+        if is_owner_role(ctx.tx, &before.role_id)? {
+            require_owner(ctx.tx, ctx.actor)?;
+        }
         let s = ctx.stamp();
         ctx.tx.execute(
             "UPDATE users SET pin_hash = ?1, updated_at = ?2, row_version = ?3, \
