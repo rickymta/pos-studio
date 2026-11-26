@@ -58,9 +58,84 @@ impl DeviceConfig {
     }
 }
 
+/// Mã lỗi khi địa chỉ máy chính không hợp lệ.
+pub const INVALID_SERVER_URL: &str = "INVALID_SERVER_URL";
+
+/// Chuẩn hoá địa chỉ máy chính: `http(s)://host[:port]`, bỏ khoảng trắng và dấu `/` cuối.
+pub fn validate_server_url(raw: Option<&str>) -> Result<String, &'static str> {
+    let url = raw.unwrap_or("").trim().trim_end_matches('/');
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .ok_or(INVALID_SERVER_URL)?;
+    // Phần còn lại chỉ được là host[:port]: không đường dẫn, query, userinfo hay khoảng trắng.
+    if rest.is_empty()
+        || rest
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '@'))
+    {
+        return Err(INVALID_SERVER_URL);
+    }
+    let (host, port) = if let Some(v6) = rest.strip_prefix('[') {
+        let (host, after) = v6.split_once(']').ok_or(INVALID_SERVER_URL)?;
+        (host, after.strip_prefix(':'))
+    } else {
+        match rest.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (rest, None),
+        }
+    };
+    let host_ok = !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'));
+    let port_ok = port.is_none_or(|p| p.parse::<u16>().is_ok_and(|n| n > 0));
+    if host_ok && port_ok {
+        Ok(url.to_string())
+    } else {
+        Err(INVALID_SERVER_URL)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_server_url_accepts_http_and_https() {
+        assert_eq!(
+            validate_server_url(Some("http://192.168.1.10:47615")).as_deref(),
+            Ok("http://192.168.1.10:47615")
+        );
+        assert_eq!(
+            validate_server_url(Some("  https://may-chinh.local/ ")).as_deref(),
+            Ok("https://may-chinh.local")
+        );
+        assert_eq!(
+            validate_server_url(Some("http://[::1]:47615/")).as_deref(),
+            Ok("http://[::1]:47615")
+        );
+    }
+
+    #[test]
+    fn validate_server_url_rejects_bad_input() {
+        for bad in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("abc"),
+            Some("ftp://x"),
+            Some("http://"),
+            Some("http:///"),
+            Some("http://host:abc"),
+            Some("http://host:0"),
+            Some("http://host:99999"),
+            Some("http://host/path"),
+            Some("http://a b"),
+        ] {
+            assert_eq!(validate_server_url(bad), Err(INVALID_SERVER_URL), "{bad:?}");
+        }
+    }
 
     #[test]
     fn load_missing_or_corrupt_returns_default() {

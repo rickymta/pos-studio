@@ -303,6 +303,21 @@ pub struct ServerHandle {
     pub local_addr: SocketAddr,
     /// Gửi tín hiệu (hoặc drop) để dừng server êm.
     pub shutdown: oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl ServerHandle {
+    /// Dừng êm và đợi server xong (DB đã được nhả); quá `timeout` thì huỷ cứng tác vụ.
+    pub async fn shutdown_and_wait(self, timeout: std::time::Duration) {
+        let Self {
+            shutdown, mut task, ..
+        } = self;
+        let _ = shutdown.send(());
+        if tokio::time::timeout(timeout, &mut task).await.is_err() {
+            task.abort();
+            let _ = task.await;
+        }
+    }
 }
 
 /// Mở `<data_dir>/pos.db`, tạo `<data_dir>/images/`, lắng nghe và phục vụ trong nền.
@@ -317,7 +332,7 @@ pub async fn serve(config: ServerConfig) -> Result<ServerHandle, BoxError> {
     let local_addr = listener.local_addr()?;
     let (shutdown, rx) = oneshot::channel::<()>();
     let app = build_router(state);
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         let served = axum::serve(listener, app)
             .with_graceful_shutdown(async move {
                 let _ = rx.await;
@@ -330,5 +345,6 @@ pub async fn serve(config: ServerConfig) -> Result<ServerHandle, BoxError> {
     Ok(ServerHandle {
         local_addr,
         shutdown,
+        task,
     })
 }

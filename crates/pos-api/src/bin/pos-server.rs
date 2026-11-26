@@ -77,6 +77,8 @@ async fn main() -> ExitCode {
     };
     eprintln!("pos-server đang chạy tại http://{}", handle.local_addr);
     let _ = tokio::signal::ctrl_c().await;
-    let _ = handle.shutdown.send(());
+    handle
+        .shutdown_and_wait(std::time::Duration::from_secs(5))
+        .await;
     ExitCode::SUCCESS
 }

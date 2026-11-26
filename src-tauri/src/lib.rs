@@ -5,12 +5,13 @@ mod device_config;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use pos_api::{BoxError, ServerConfig, ServerHandle};
 use serde::Serialize;
 use tauri::{Manager, RunEvent};
 
-use crate::device_config::{DeviceConfig, DeviceMode};
+use crate::device_config::{DeviceConfig, DeviceMode, validate_server_url};
 
 /// Thông tin kết nối giao diện cần để biết gọi API ở đâu.
 #[derive(Debug, Clone, Serialize)]
@@ -28,7 +29,14 @@ struct Shell {
     config: Mutex<DeviceConfig>,
     server: Mutex<Option<ServerHandle>>,
     error: Mutex<Option<String>>,
+    /// Giữ suốt một lần đổi chế độ để hai lần gọi không đan xen.
+    op: tauri::async_runtime::Mutex<()>,
 }
+
+/// Chờ server cũ dừng êm trước khi mở lại hoặc tắt.
+const RESTART_TIMEOUT: Duration = Duration::from_secs(5);
+/// Chờ khi thoát ứng dụng.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -53,41 +61,30 @@ impl Shell {
     }
 
     /// Đưa server nhúng về đúng trạng thái mà cấu hình hiện tại yêu cầu.
-    fn reconcile_server(&self) {
+    async fn reconcile_server(&self) {
         let cfg = lock(&self.config).clone();
         let current = lock(&self.server).as_ref().map(|h| h.local_addr.port());
         match server_action(current, &cfg) {
             ServerAction::Keep => {}
             ServerAction::Stop => {
-                self.stop_server();
+                self.stop_server(RESTART_TIMEOUT).await;
                 *lock(&self.error) = None;
             }
-            ServerAction::Start(port) => self.start_server(port, 1),
+            ServerAction::Start(port) => self.start_server(port).await,
             ServerAction::Restart(port) => {
-                self.stop_server();
-                // Cổng cũ được nhả sau khi server dừng êm nên có thể cần thử lại vài lần.
-                self.start_server(port, 10);
+                // Đợi server cũ nhả DB và cổng trước khi mở server mới.
+                self.stop_server(RESTART_TIMEOUT).await;
+                self.start_server(port).await;
             }
         }
     }
 
-    fn start_server(&self, port: u16, attempts: u32) {
-        let mut result = Err("chưa thử".into());
-        for attempt in 0..attempts {
-            if attempt > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            let config = ServerConfig {
-                data_dir: self.data_dir.clone(),
-                bind: SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
-            };
-            result = tauri::async_runtime::block_on(pos_api::serve(config));
-            match &result {
-                Err(e) if error_code(e) == "PORT_IN_USE" => {}
-                _ => break,
-            }
-        }
-        match result {
+    async fn start_server(&self, port: u16) {
+        let config = ServerConfig {
+            data_dir: self.data_dir.clone(),
+            bind: SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+        };
+        match pos_api::serve(config).await {
             Ok(handle) => {
                 *lock(&self.server) = Some(handle);
                 *lock(&self.error) = None;
@@ -99,9 +96,10 @@ impl Shell {
         }
     }
 
-    fn stop_server(&self) {
-        if let Some(handle) = lock(&self.server).take() {
-            let _ = handle.shutdown.send(());
+    async fn stop_server(&self, timeout: Duration) {
+        let handle = lock(&self.server).take();
+        if let Some(handle) = handle {
+            handle.shutdown_and_wait(timeout).await;
         }
     }
 }
@@ -132,21 +130,26 @@ fn get_connection(shell: tauri::State<'_, Shell>) -> ConnectionInfo {
     shell.info()
 }
 
+/// Đổi chế độ: kiểm tra, lưu, rồi mới cập nhật state và đồng bộ server. Lỗi thì không đổi gì.
 #[tauri::command]
-fn set_mode(
+async fn set_mode(
     mode: DeviceMode,
     server_url: Option<String>,
     shell: tauri::State<'_, Shell>,
 ) -> Result<ConnectionInfo, String> {
-    {
-        let mut cfg = lock(&shell.config);
-        cfg.mode = Some(mode);
-        cfg.server_url = server_url
-            .map(|u| u.trim().trim_end_matches('/').to_string())
-            .filter(|u| !u.is_empty());
-        cfg.save(&shell.config_dir).map_err(|e| e.to_string())?;
+    // Tuần tự hoá các lần đổi chế độ (mỗi lần có thể dừng/mở server).
+    let _guard = shell.op.lock().await;
+    let mut candidate = lock(&shell.config).clone();
+    candidate.mode = Some(mode);
+    if mode != DeviceMode::Main {
+        candidate.server_url =
+            Some(validate_server_url(server_url.as_deref()).map_err(str::to_string)?);
     }
-    shell.reconcile_server();
+    candidate
+        .save(&shell.config_dir)
+        .map_err(|e| e.to_string())?;
+    *lock(&shell.config) = candidate;
+    shell.reconcile_server().await;
     Ok(shell.info())
 }
 
@@ -179,8 +182,9 @@ pub fn run() {
                 config: Mutex::new(config),
                 server: Mutex::new(None),
                 error: Mutex::new(None),
+                op: tauri::async_runtime::Mutex::new(()),
             };
-            shell.reconcile_server();
+            tauri::async_runtime::block_on(shell.reconcile_server());
             app.manage(shell);
             Ok(())
         })
@@ -189,7 +193,7 @@ pub fn run() {
         .expect("error while building POS Studio")
         .run(|app, event| {
             if let RunEvent::Exit = event {
-                app.state::<Shell>().stop_server();
+                tauri::async_runtime::block_on(app.state::<Shell>().stop_server(EXIT_TIMEOUT));
             }
         });
 }
