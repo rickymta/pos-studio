@@ -137,6 +137,16 @@ fn require_grant_scope(
     Ok(())
 }
 
+/// Gán vai trò cho user (kể cả cho chính mình): người không phải chủ chỉ được gán vai trò
+/// có tập quyền nằm trong quyền của họ.
+pub(crate) fn require_role_scope(
+    conn: &Connection,
+    actor: &Actor,
+    role_id: &str,
+) -> Result<(), CoreError> {
+    require_grant_scope(conn, actor, &load_grants(conn, role_id)?)
+}
+
 /// Dựng `Actor` từ vai trò của user (dùng chung cho `authenticate` và `testing::actor_for`). Chủ cửa hàng có mức giảm giá tối đa 100%;
 /// vai trò khác lấy từ `value` của quyền `sale.discount` (`None` nếu không có quyền đó).
 pub(crate) fn build_actor(

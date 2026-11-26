@@ -841,16 +841,23 @@ fn oversized_credentials_rejected_without_hashing() {
 /// Tạo vai trò "Quản lý" có `system.users` (không phải chủ) và gán cho `thu_kho`.
 fn manager_actor(db: &mut Db, ids: &SeedIds, discount: Option<i64>) -> Actor {
     let owner = actor_for(db, &ids.owner_user_id);
-    let mut grants = vec![
-        PermissionGrant {
-            permission: Permission::SystemUsers,
-            value: None,
-        },
-        PermissionGrant {
-            permission: Permission::ProductView,
-            value: None,
-        },
-    ];
+    // Có `system.users` và đủ quyền của vai trò thu ngân (trừ giảm giá), nhưng không có
+    // `report.profit`.
+    let mut grants: Vec<PermissionGrant> = [
+        Permission::SystemUsers,
+        Permission::ProductView,
+        Permission::SaleSell,
+        Permission::SaleReturn,
+        Permission::PartnerView,
+        Permission::PartnerEdit,
+        Permission::CashShift,
+    ]
+    .into_iter()
+    .map(|permission| PermissionGrant {
+        permission,
+        value: None,
+    })
+    .collect();
     if let Some(v) = discount {
         grants.push(PermissionGrant {
             permission: Permission::SaleDiscount,
@@ -977,6 +984,88 @@ fn non_owner_with_system_users_cannot_escalate() {
         &ids.cashier_user_id,
         UserPatch {
             active: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn non_owner_cannot_assign_role_beyond_own_permissions() {
+    let (mut db, ids) = seeded_db();
+    let mgr = manager_actor(&mut db, &ids, Some(10));
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let grant = |permission, value| PermissionGrant { permission, value };
+    let profit = roles::create_role(
+        &mut db,
+        &owner,
+        "Xem lãi",
+        vec![grant(Permission::ReportProfit, None)],
+    )
+    .unwrap();
+    let big_discount = roles::create_role(
+        &mut db,
+        &owner,
+        "Giảm 50",
+        vec![grant(Permission::SaleDiscount, Some(50))],
+    )
+    .unwrap();
+    for role in [&profit, &big_discount] {
+        denied_users(users::update_user(
+            &mut db,
+            &mgr,
+            &ids.cashier_user_id,
+            UserPatch {
+                role_id: Some(role.id.clone()),
+                ..Default::default()
+            },
+        ));
+        denied_users(users::update_user(
+            &mut db,
+            &mgr,
+            mgr.user_id.as_deref().unwrap(),
+            UserPatch {
+                role_id: Some(role.id.clone()),
+                ..Default::default()
+            },
+        ));
+        denied_users(users::create_user(
+            &mut db,
+            &mgr,
+            NewUser {
+                username: "nv_moi".into(),
+                display_name: "NV".into(),
+                password: "matkhau123".into(),
+                role_id: role.id.clone(),
+                pin: None,
+            },
+        ));
+    }
+    // Vai trò chỉ gồm quyền người quản lý có thì gán được.
+    let ok = roles::create_role(
+        &mut db,
+        &owner,
+        "Chỉ xem hàng",
+        vec![grant(Permission::ProductView, None)],
+    )
+    .unwrap();
+    users::update_user(
+        &mut db,
+        &mgr,
+        &ids.cashier_user_id,
+        UserPatch {
+            role_id: Some(ok.id),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Chủ không bị giới hạn.
+    users::update_user(
+        &mut db,
+        &owner,
+        &ids.cashier_user_id,
+        UserPatch {
+            role_id: Some(profit.id),
             ..Default::default()
         },
     )

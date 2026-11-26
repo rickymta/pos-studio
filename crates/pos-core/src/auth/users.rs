@@ -3,7 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
-use super::roles::{is_owner_role, require_owner, role_info};
+use super::roles::{is_owner_role, require_owner, require_role_scope, role_info};
 use super::session::{MAX_PASSWORD_LEN, revoke_user_sessions};
 use super::setup::MIN_PASSWORD_LEN;
 use super::{Actor, Permission, password};
@@ -161,6 +161,7 @@ pub fn create_user(db: &mut Db, actor: &Actor, new: NewUser) -> Result<UserInfo,
         if is_owner_role(ctx.tx, &new.role_id)? {
             require_owner(ctx.tx, ctx.actor)?;
         }
+        require_role_scope(ctx.tx, ctx.actor, &new.role_id)?;
         let taken: i64 = ctx.tx.query_row(
             "SELECT COUNT(*) FROM users WHERE username = ?1 COLLATE NOCASE AND deleted_at IS NULL",
             [&new.username],
@@ -241,6 +242,9 @@ pub fn update_user(
         let becomes_owner = is_owner_role(ctx.tx, &role_id)?;
         if was_owner || becomes_owner {
             require_owner(ctx.tx, ctx.actor)?;
+        }
+        if role_id != before.role_id {
+            require_role_scope(ctx.tx, ctx.actor, &role_id)?;
         }
         let was_active_owner = before.active && was_owner;
         let stays_active_owner = active && becomes_owner;
