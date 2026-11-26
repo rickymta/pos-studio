@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/pos-core"]
+members = ["crates/pos-core", "crates/pos-api"]
 resolver = "3"
 
 [workspace.package]
@@ -11,6 +11,7 @@ authors = ["POS Studio contributors"]
 
 [workspace.dependencies]
 argon2 = "0.6"
+axum = "0.8"
 base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 getrandom = "0.4"
@@ -20,6 +21,11 @@ sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
 uuid = { version = "1.29", features = ["v7"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors"] }
+utoipa = "5"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

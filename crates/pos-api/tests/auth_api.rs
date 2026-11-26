@@ -1,0 +1,396 @@
+mod common;
+
+use axum::http::{Method, StatusCode};
+use common::{TestApp, router_for, send, send_full};
+use pos_core::db::Db;
+use serde_json::json;
+
+fn v1() -> (&'static str, String) {
+    ("x-pos-api-version", "1".to_string())
+}
+
+#[tokio::test]
+async fn health_reports_setup_required_on_fresh_db() {
+    let router = router_for(Db::open_in_memory().unwrap());
+    let (status, body) = send(&router, Method::GET, "/api/v1/health", None, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["setup_required"], true);
+    assert_eq!(body["api_version"], "1");
+    assert!(body.get("store_name").is_none() || body["store_name"].is_null());
+}
+
+#[tokio::test]
+async fn health_reports_store_name_after_setup() {
+    let app = TestApp::new();
+    let (status, body) = send(&app.router, Method::GET, "/api/v1/health", None, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["setup_required"], false);
+    assert_eq!(body["store_name"], "Tạp hoá Test");
+    assert_eq!(body["app_version"], env!("CARGO_PKG_VERSION"));
+}
+
+#[tokio::test]
+async fn setup_then_login_then_me() {
+    let router = router_for(Db::open_in_memory().unwrap());
+    let setup = json!({
+        "store_name": "Tạp hoá Mới",
+        "owner_username": "chu",
+        "owner_display_name": "Chủ",
+        "owner_password": "matkhau123",
+        "device_name": "Máy chính"
+    });
+    let (status, out) = send(
+        &router,
+        Method::POST,
+        "/api/v1/setup",
+        Some(setup.clone()),
+        &[v1()],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let device_token = out["device_token"].as_str().unwrap().to_string();
+
+    let (status, again) = send(&router, Method::POST, "/api/v1/setup", Some(setup), &[v1()]).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(again["code"], "SETUP_ALREADY_DONE");
+
+    let (status, login) = send(
+        &router,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({"username": "chu", "password": "matkhau123"})),
+        &[v1(), ("x-device-token", device_token.clone())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{login}");
+    let session = login["session_token"].as_str().unwrap().to_string();
+
+    let (status, me) = send(
+        &router,
+        Method::GET,
+        "/api/v1/auth/me",
+        None,
+        &[
+            v1(),
+            ("x-device-token", device_token),
+            ("authorization", format!("Bearer {session}")),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["permissions"].as_array().unwrap().len(), 30);
+    assert_eq!(me["user"]["username"], "chu");
+    assert_eq!(me["discount_max_pct"], 100);
+}
+
+#[tokio::test]
+async fn login_by_pin_works() {
+    let app = TestApp::new();
+    let owner = app.login("chu").await;
+    let (status, _) = app
+        .call(
+            Method::PUT,
+            &format!("/api/v1/users/{}/pin", app.ids.cashier_user_id),
+            Some(json!({"pin": "1234"})),
+            Some(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = send(
+        &app.router,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({"username": "thu_ngan", "pin": "1234"})),
+        &[v1(), ("x-device-token", app.ids.device_token.clone())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn missing_version_header_is_409() {
+    let app = TestApp::new();
+    let (status, body) = send(&app.router, Method::GET, "/api/v1/auth/me", None, &[]).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "API_VERSION_MISMATCH");
+    assert_eq!(body["details"]["server"], "1");
+
+    let (status, body) = send(
+        &app.router,
+        Method::GET,
+        "/api/v1/auth/me",
+        None,
+        &[("x-pos-api-version", "2".to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "API_VERSION_MISMATCH");
+}
+
+#[tokio::test]
+async fn missing_session_is_401() {
+    let app = TestApp::new();
+    let (status, body) = app.call(Method::GET, "/api/v1/auth/me", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "UNAUTHENTICATED");
+}
+
+#[tokio::test]
+async fn protected_route_before_setup_is_setup_required() {
+    let router = router_for(Db::open_in_memory().unwrap());
+    let (status, body) = send(
+        &router,
+        Method::GET,
+        "/api/v1/auth/me",
+        None,
+        &[
+            v1(),
+            ("x-device-token", "x".into()),
+            ("authorization", "Bearer y".into()),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "SETUP_REQUIRED");
+}
+
+#[tokio::test]
+async fn cashier_gets_403_on_create_user() {
+    let app = TestApp::new();
+    let cashier = app.login("thu_ngan").await;
+    let (status, body) = app
+        .call(
+            Method::POST,
+            "/api/v1/users",
+            Some(json!({
+                "username": "moi", "display_name": "Mới", "password": "matkhau123",
+                "role_id": app.ids.cashier_role_id
+            })),
+            Some(&cashier),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["code"], "PERMISSION_DENIED");
+}
+
+#[tokio::test]
+async fn errors_are_vietnamese_json() {
+    let app = TestApp::new();
+    let (status, body) = send(
+        &app.router,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({"username": "chu", "password": "sai-mat-khau"})),
+        &[v1(), ("x-device-token", app.ids.device_token.clone())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "INVALID_CREDENTIALS");
+    assert!(!body["message"].as_str().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn login_lockout_is_429_with_retry_after() {
+    let app = TestApp::new();
+    let headers = [v1(), ("x-device-token", app.ids.device_token.clone())];
+    let bad = json!({"username": "chu", "password": "sai-mat-khau"});
+    for _ in 0..5 {
+        let (status, _) = send(
+            &app.router,
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(bad.clone()),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, h, body) = send_full(
+        &app.router,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(bad),
+        &headers,
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["code"], "LOGIN_LOCKED");
+    let secs = body["details"]["retry_after_secs"].as_i64().unwrap();
+    assert!(secs > 0);
+    assert_eq!(
+        h.get("retry-after").unwrap().to_str().unwrap(),
+        secs.to_string()
+    );
+}
+
+#[tokio::test]
+async fn bad_json_body_is_400_validation_failed() {
+    let app = TestApp::new();
+    let owner = app.login("chu").await;
+    let (status, body) = app
+        .call(
+            Method::POST,
+            "/api/v1/users",
+            Some(json!({"username": 5})),
+            Some(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "VALIDATION_FAILED");
+}
+
+#[tokio::test]
+async fn logout_invalidates_session() {
+    let app = TestApp::new();
+    let t = app.login("chu").await;
+    let (status, _) = app
+        .call(Method::POST, "/api/v1/auth/logout", None, Some(&t))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = app
+        .call(Method::GET, "/api/v1/auth/me", None, Some(&t))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "UNAUTHENTICATED");
+}
+
+#[tokio::test]
+async fn users_roles_permissions_store_flow() {
+    let app = TestApp::new();
+    let t = app.login("chu").await;
+
+    let (status, users) = app.call(Method::GET, "/api/v1/users", None, Some(&t)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(users.as_array().unwrap().len(), 3);
+
+    let (status, perms) = app
+        .call(Method::GET, "/api/v1/permissions", None, Some(&t))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let perms = perms.as_array().unwrap();
+    assert_eq!(perms.len(), 30);
+    let cost = perms
+        .iter()
+        .find(|p| p["key"] == "product.view_cost")
+        .unwrap();
+    assert_eq!(cost["label"], "Xem giá vốn");
+
+    let (status, role) = app
+        .call(
+            Method::POST,
+            "/api/v1/roles",
+            Some(json!({"name": "Giữ xe", "permissions": [{"permission": "product.view"}]})),
+            Some(&t),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{role}");
+    let rid = role["id"].as_str().unwrap().to_string();
+    let (status, role) = app
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/roles/{rid}"),
+            Some(json!({"name": "Bảo vệ"})),
+            Some(&t),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{role}");
+    assert_eq!(role["name"], "Bảo vệ");
+
+    let (status, user) = app
+        .call(
+            Method::POST,
+            "/api/v1/users",
+            Some(json!({"username": "baove", "display_name": "Bảo vệ", "password": "matkhau123", "role_id": rid})),
+            Some(&t),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{user}");
+    let uid = user["id"].as_str().unwrap().to_string();
+    let (status, user) = app
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/users/{uid}"),
+            Some(json!({"active": false})),
+            Some(&t),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{user}");
+    assert_eq!(user["active"], false);
+    let (status, _) = app
+        .call(
+            Method::PUT,
+            &format!("/api/v1/users/{uid}/password"),
+            Some(json!({"password": "matkhau456"})),
+            Some(&t),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, body) = app
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/roles/{rid}"),
+            None,
+            Some(&t),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, _) = app
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/roles/{}", app.ids.cashier_role_id),
+            None,
+            Some(&t),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, store) = app
+        .call(
+            Method::PATCH,
+            "/api/v1/settings/store",
+            Some(json!({"phone": "0900000000"})),
+            Some(&t),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{store}");
+    let (status, store) = app
+        .call(Method::GET, "/api/v1/settings/store", None, Some(&t))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(store["phone"], "0900000000");
+    assert_eq!(store["name"], "Tạp hoá Test");
+}
+
+#[tokio::test]
+async fn unknown_route_is_json_404() {
+    let app = TestApp::new();
+    let (status, body) = app.call(Method::GET, "/api/v1/nope", None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["code"], "NOT_FOUND");
+}
+
+#[tokio::test]
+async fn cors_allows_tauri_origin() {
+    let app = TestApp::new();
+    let (status, headers, _) = send_full(
+        &app.router,
+        Method::OPTIONS,
+        "/api/v1/auth/me",
+        None,
+        &[
+            ("origin", "http://tauri.localhost".into()),
+            ("access-control-request-method", "GET".into()),
+            (
+                "access-control-request-headers",
+                "x-pos-api-version,x-device-token,authorization".into(),
+            ),
+        ],
+    )
+    .await;
+    assert!(status.is_success(), "{status}");
+    assert_eq!(
+        headers.get("access-control-allow-origin").unwrap(),
+        "http://tauri.localhost"
+    );
+}

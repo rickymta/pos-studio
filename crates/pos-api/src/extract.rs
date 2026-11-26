@@ -1,0 +1,123 @@
+//! Extractor: đọc header phiên bản / thiết bị / phiên và xác thực.
+
+use axum::Json;
+use axum::extract::{FromRequest, FromRequestParts, Request};
+use axum::http::HeaderMap;
+use axum::http::header::AUTHORIZATION;
+use axum::http::request::Parts;
+use pos_core::auth::Actor;
+use pos_core::auth::session::authenticate;
+use pos_core::auth::setup::is_setup_done;
+use pos_core::error::CoreError;
+use serde::de::DeserializeOwned;
+
+use crate::error::ApiError;
+use crate::{API_VERSION, AppState, now_ms};
+
+pub const VERSION_HEADER: &str = "x-pos-api-version";
+pub const DEVICE_HEADER: &str = "x-device-token";
+
+fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn check_version(headers: &HeaderMap) -> Result<(), ApiError> {
+    match header_str(headers, VERSION_HEADER) {
+        Some(v) if v == API_VERSION => Ok(()),
+        _ => Err(ApiError::version_mismatch()),
+    }
+}
+
+fn device_token(headers: &HeaderMap) -> Result<String, ApiError> {
+    header_str(headers, DEVICE_HEADER)
+        .map(str::to_string)
+        .ok_or_else(|| CoreError::Unauthenticated.into())
+}
+
+/// Token phiên từ `Authorization: Bearer ...`.
+pub fn bearer_token(headers: &HeaderMap) -> Result<String, ApiError> {
+    header_str(headers, AUTHORIZATION.as_str())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| CoreError::Unauthenticated.into())
+}
+
+/// Chỉ cần header phiên bản (dùng cho `POST /setup`).
+pub struct VersionOnly;
+
+impl FromRequestParts<AppState> for VersionOnly {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        check_version(&parts.headers)?;
+        Ok(VersionOnly)
+    }
+}
+
+/// Header phiên bản và `X-Device-Token` (dùng cho `POST /auth/login`); giá trị là device token.
+pub struct DeviceAuth(pub String);
+
+impl FromRequestParts<AppState> for DeviceAuth {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        check_version(&parts.headers)?;
+        Ok(DeviceAuth(device_token(&parts.headers)?))
+    }
+}
+
+/// Đủ 3 header; trả `Actor` của phiên đã xác thực.
+pub struct Auth(pub Actor);
+
+impl FromRequestParts<AppState> for Auth {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        check_version(&parts.headers)?;
+        let device = device_token(&parts.headers);
+        let session = bearer_token(&parts.headers);
+        let actor = state
+            .db(move |db| {
+                if !is_setup_done(db) {
+                    return Err(CoreError::SetupRequired);
+                }
+                let device = device.map_err(|_| CoreError::Unauthenticated)?;
+                let session = session.map_err(|_| CoreError::Unauthenticated)?;
+                authenticate(db, &device, &session, now_ms())
+            })
+            .await?;
+        Ok(Auth(actor))
+    }
+}
+
+/// `Json` nhưng lỗi đọc thân request trả `VALIDATION_FAILED` (400) dạng chuẩn của API.
+pub struct ApiJson<T>(pub T);
+
+impl<T, S> FromRequest<S> for ApiJson<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(v)) => Ok(ApiJson(v)),
+            Err(_) => Err(ApiError::bad_body("nội dung yêu cầu không hợp lệ")),
+        }
+    }
+}

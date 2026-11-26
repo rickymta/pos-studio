@@ -1,0 +1,164 @@
+//! Lỗi của tầng API: ánh xạ `CoreError` sang HTTP và định dạng `{code, message, details?}`.
+
+use axum::Json;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use pos_core::error::CoreError;
+use serde::Serialize;
+use serde_json::{Value, json};
+use utoipa::ToSchema;
+
+use crate::API_VERSION;
+
+/// Mã lỗi riêng của tầng API (không có trong `CoreError`).
+pub const API_VERSION_MISMATCH: &str = "API_VERSION_MISMATCH";
+
+/// Thân phản hồi lỗi chung của mọi endpoint.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ErrorBody {
+    /// Mã lỗi ổn định, ví dụ `PERMISSION_DENIED`.
+    pub code: String,
+    /// Thông báo tiếng Việt cho người dùng.
+    pub message: String,
+    /// Thông tin thêm tuỳ mã lỗi (ví dụ `retry_after_secs`, `field`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
+}
+
+/// Lỗi API; bọc `Box` để `Result<_, ApiError>` nhỏ gọn.
+#[derive(Debug)]
+pub struct ApiError(Box<Parts>);
+
+#[derive(Debug)]
+struct Parts {
+    status: StatusCode,
+    code: String,
+    message: String,
+    details: Option<Value>,
+    retry_after_secs: Option<i64>,
+}
+
+impl ApiError {
+    pub fn new(status: StatusCode, code: &str, message: &str) -> ApiError {
+        ApiError(Box::new(Parts {
+            status,
+            code: code.to_string(),
+            message: message.to_string(),
+            details: None,
+            retry_after_secs: None,
+        }))
+    }
+
+    pub fn version_mismatch() -> ApiError {
+        let mut e = ApiError::new(
+            StatusCode::CONFLICT,
+            API_VERSION_MISMATCH,
+            "Phiên bản ứng dụng không khớp với máy chính. Hãy cập nhật ứng dụng.",
+        );
+        e.0.details = Some(json!({"server": API_VERSION}));
+        e
+    }
+
+    pub fn not_found() -> ApiError {
+        ApiError::from(CoreError::NotFound)
+    }
+
+    pub fn bad_body(reason: &str) -> ApiError {
+        ApiError::from(CoreError::validation("body", reason))
+    }
+
+    /// Lỗi không lường trước (panic trong tác vụ nền, …): log nội bộ, trả thông báo chung.
+    pub fn internal(context: &str) -> ApiError {
+        eprintln!("[pos-api] lỗi nội bộ: {context}");
+        ApiError::from(CoreError::Database(String::new()))
+    }
+}
+
+fn status_of(e: &CoreError) -> StatusCode {
+    match e {
+        CoreError::ValidationFailed { .. } | CoreError::ImageInvalid => StatusCode::BAD_REQUEST,
+        CoreError::Unauthenticated | CoreError::DeviceRevoked | CoreError::InvalidCredentials => {
+            StatusCode::UNAUTHORIZED
+        }
+        CoreError::PermissionDenied { .. } => StatusCode::FORBIDDEN,
+        CoreError::NotFound => StatusCode::NOT_FOUND,
+        CoreError::SetupRequired
+        | CoreError::SetupAlreadyDone
+        | CoreError::DuplicateBarcode { .. }
+        | CoreError::DuplicateSku
+        | CoreError::DuplicateScalePlu
+        | CoreError::CategoryNotEmpty
+        | CoreError::BuiltinRoleLocked
+        | CoreError::LastOwner => StatusCode::CONFLICT,
+        CoreError::ImageTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        CoreError::LoginLocked { .. } => StatusCode::TOO_MANY_REQUESTS,
+        CoreError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+impl From<CoreError> for ApiError {
+    fn from(e: CoreError) -> ApiError {
+        let status = status_of(&e);
+        let (message, details, retry_after_secs) = match &e {
+            // Không bao giờ trả chi tiết SQL ra ngoài: log rồi thay bằng thông báo chung.
+            CoreError::Database(inner) => {
+                if !inner.is_empty() {
+                    eprintln!("[pos-api] lỗi cơ sở dữ liệu: {inner}");
+                }
+                ("Lỗi hệ thống. Vui lòng thử lại.".to_string(), None, None)
+            }
+            CoreError::ValidationFailed { field, reason } => (
+                e.message(),
+                Some(json!({"field": field, "reason": reason})),
+                None,
+            ),
+            CoreError::PermissionDenied { permission } => {
+                (e.message(), Some(json!({"permission": permission})), None)
+            }
+            CoreError::LoginLocked { retry_after_secs } => (
+                e.message(),
+                Some(json!({"retry_after_secs": retry_after_secs})),
+                Some(*retry_after_secs),
+            ),
+            CoreError::DuplicateBarcode {
+                barcode,
+                product_id,
+                product_name,
+            } => (
+                e.message(),
+                Some(json!({
+                    "barcode": barcode,
+                    "product_id": product_id,
+                    "product_name": product_name
+                })),
+                None,
+            ),
+            _ => (e.message(), None, None),
+        };
+        ApiError(Box::new(Parts {
+            status,
+            code: e.code().to_string(),
+            message,
+            details,
+            retry_after_secs,
+        }))
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let p = self.0;
+        let body = ErrorBody {
+            code: p.code,
+            message: p.message,
+            details: p.details,
+        };
+        let mut resp = (p.status, Json(body)).into_response();
+        if let Some(secs) = p.retry_after_secs
+            && let Ok(v) = HeaderValue::from_str(&secs.max(0).to_string())
+        {
+            resp.headers_mut().insert(header::RETRY_AFTER, v);
+        }
+        resp
+    }
+}

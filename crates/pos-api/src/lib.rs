@@ -1,0 +1,239 @@
+//! API HTTP (axum) của POS Studio: bọc `pos-core`, sinh hợp đồng OpenAPI.
+
+pub mod dto;
+pub mod error;
+pub mod extract;
+pub mod routes;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::http::{HeaderName, HeaderValue, Method, header};
+use axum::routing::{get, patch, post, put};
+use pos_core::db::Db;
+use pos_core::error::CoreError;
+use tokio::sync::oneshot;
+use tower_http::cors::{AllowOrigin, CorsLayer};
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::{Modify, OpenApi};
+
+use crate::error::ApiError;
+
+/// Phiên bản giao thức API; client gửi qua header `X-Pos-Api-Version`.
+pub const API_VERSION: &str = "1";
+
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: Arc<Mutex<Db>>,
+    pub data_dir: PathBuf,
+}
+
+impl AppState {
+    /// Chạy `f` trên luồng chặn với quyền độc quyền trên DB (SQLite đồng bộ).
+    pub async fn db<T, F>(&self, f: F) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Db) -> Result<T, CoreError> + Send + 'static,
+    {
+        let db = Arc::clone(&self.db);
+        let joined = tokio::task::spawn_blocking(move || {
+            // Mutex bị nhiễm độc chỉ khi một lần ghi đã panic; transaction đã rollback nên dùng tiếp được.
+            let mut guard = db.lock().unwrap_or_else(|e| e.into_inner());
+            f(&mut guard)
+        })
+        .await;
+        match joined {
+            Ok(result) => result.map_err(ApiError::from),
+            Err(e) => Err(ApiError::internal(&e.to_string())),
+        }
+    }
+}
+
+/// Mili-giây Unix hiện tại.
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+struct SecuritySchemes;
+
+impl Modify for SecuritySchemes {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "api_version",
+            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
+                "X-Pos-Api-Version",
+                "Phiên bản API của client, hiện là \"1\".",
+            ))),
+        );
+        components.add_security_scheme(
+            "device",
+            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
+                "X-Device-Token",
+                "Token thiết bị nhận được khi thiết lập hoặc ghép nối.",
+            ))),
+        );
+        components.add_security_scheme(
+            "session",
+            SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+        );
+    }
+}
+
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "POS Studio API",
+        version = "1",
+        description = "API của máy chính POS Studio. Mọi request (trừ /health) phải gửi header X-Pos-Api-Version: 1."
+    ),
+    paths(
+        routes::health::health,
+        routes::setup::setup,
+        routes::auth::login,
+        routes::auth::logout,
+        routes::auth::me,
+        routes::users::list,
+        routes::users::create,
+        routes::users::update,
+        routes::users::set_password,
+        routes::users::set_pin,
+        routes::roles::list,
+        routes::roles::create,
+        routes::roles::update,
+        routes::roles::delete,
+        routes::roles::permissions,
+        routes::store::get,
+        routes::store::update,
+    ),
+    components(schemas(
+        error::ErrorBody,
+        dto::HealthResponse,
+        dto::SetupRequest,
+        dto::SetupResponse,
+        dto::LoginRequest,
+        dto::LoginResponse,
+        dto::MeResponse,
+        dto::UserDto,
+        dto::CreateUserRequest,
+        dto::UpdateUserRequest,
+        dto::SetPasswordRequest,
+        dto::SetPinRequest,
+        dto::PermissionGrantDto,
+        dto::RoleDto,
+        dto::CreateRoleRequest,
+        dto::UpdateRoleRequest,
+        dto::PermissionInfoDto,
+        dto::StoreInfoDto,
+        dto::UpdateStoreRequest,
+    )),
+    modifiers(&SecuritySchemes)
+)]
+struct ApiDoc;
+
+/// Hợp đồng OpenAPI của API (được ghi ra `contract/openapi.json`).
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    ApiDoc::openapi()
+}
+
+fn cors() -> CorsLayer {
+    let origins = [
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "http://localhost:1420",
+        "http://127.0.0.1:1420",
+    ]
+    .map(HeaderValue::from_static);
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PATCH,
+            Method::PUT,
+            Method::DELETE,
+        ])
+        .allow_headers([
+            HeaderName::from_static(extract::VERSION_HEADER),
+            HeaderName::from_static(extract::DEVICE_HEADER),
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+        ])
+        .expose_headers([header::RETRY_AFTER])
+}
+
+async fn not_found() -> ApiError {
+    ApiError::not_found()
+}
+
+pub fn build_router(state: AppState) -> Router {
+    use routes::{auth, health, roles, setup, store, users};
+    Router::new()
+        .route("/api/v1/health", get(health::health))
+        .route("/api/v1/setup", post(setup::setup))
+        .route("/api/v1/auth/login", post(auth::login))
+        .route("/api/v1/auth/logout", post(auth::logout))
+        .route("/api/v1/auth/me", get(auth::me))
+        .route("/api/v1/users", get(users::list).post(users::create))
+        .route("/api/v1/users/{id}", patch(users::update))
+        .route("/api/v1/users/{id}/password", put(users::set_password))
+        .route("/api/v1/users/{id}/pin", put(users::set_pin))
+        .route("/api/v1/roles", get(roles::list).post(roles::create))
+        .route(
+            "/api/v1/roles/{id}",
+            patch(roles::update).delete(roles::delete),
+        )
+        .route("/api/v1/permissions", get(roles::permissions))
+        .route(
+            "/api/v1/settings/store",
+            get(store::get).patch(store::update),
+        )
+        .fallback(not_found)
+        .layer(cors())
+        .with_state(state)
+}
+
+#[derive(Debug, Clone)]
+pub struct ServerConfig {
+    pub data_dir: PathBuf,
+    pub bind: SocketAddr,
+}
+
+pub struct ServerHandle {
+    pub local_addr: SocketAddr,
+    /// Gửi tín hiệu (hoặc drop) để dừng server êm.
+    pub shutdown: oneshot::Sender<()>,
+}
+
+/// Mở `<data_dir>/pos.db`, tạo `<data_dir>/images/`, lắng nghe và phục vụ trong nền.
+pub async fn serve(config: ServerConfig) -> Result<ServerHandle, BoxError> {
+    std::fs::create_dir_all(config.data_dir.join("images"))?;
+    let db = Db::open(&config.data_dir.join("pos.db"))?;
+    let state = AppState {
+        db: Arc::new(Mutex::new(db)),
+        data_dir: config.data_dir,
+    };
+    let listener = tokio::net::TcpListener::bind(config.bind).await?;
+    let local_addr = listener.local_addr()?;
+    let (shutdown, rx) = oneshot::channel::<()>();
+    let app = build_router(state);
+    tokio::spawn(async move {
+        let served = axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                let _ = rx.await;
+            })
+            .await;
+        if let Err(e) = served {
+            eprintln!("[pos-api] server dừng do lỗi: {e}");
+        }
+    });
+    Ok(ServerHandle {
+        local_addr,
+        shutdown,
+    })
+}
