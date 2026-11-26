@@ -94,7 +94,7 @@ fn encode_offset(offset: i64) -> String {
 }
 
 /// Mỗi từ thành truy vấn tiền tố FTS (`"tu"*`), nối bằng AND; `None` nếu không có từ hợp lệ.
-fn fts_query(q: &str) -> Option<String> {
+pub(crate) fn fts_query(q: &str) -> Option<String> {
     let parts: Vec<String> = normalize_search(q)
         .split(' ')
         .filter(|t| t.chars().any(char::is_alphanumeric))

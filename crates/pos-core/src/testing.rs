@@ -110,3 +110,14 @@ pub fn actor_for(db: &Db, user_id: &str) -> Actor {
         .expect("user");
     build_actor(db.conn(), user_id, &role_id, &device_id).expect("dựng actor")
 }
+
+/// Ghi một phát sinh kho qua `inventory::ledger::post` (cho test kho trước khi có chứng từ).
+/// Panic nếu `post` trả lỗi; test cần kiểm tra lỗi thì gọi `db.write` với `ledger::post`.
+pub fn post_for_test(
+    db: &mut Db,
+    actor: &Actor,
+    m: crate::inventory::ledger::Movement,
+) -> crate::inventory::ledger::Posted {
+    db.write(actor, |ctx| crate::inventory::ledger::post(ctx, &m))
+        .expect("post kho")
+}

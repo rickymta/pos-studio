@@ -12,6 +12,9 @@ use pos_core::catalog::products::{Product, ProductInput, ProductUnitInput};
 use pos_core::catalog::search::{BarcodeHit, ProductListItem};
 use pos_core::catalog::suppliers::Supplier;
 use pos_core::error::CoreError;
+use pos_core::inventory::ledger::BalanceMismatch;
+use pos_core::inventory::settings::InventorySettings;
+use pos_core::inventory::stock::{ExpiringLot, LedgerEntry, LotStatus, LotStock, StockRow};
 use pos_core::store::StoreInfo;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -674,4 +677,246 @@ pub struct ImageBytes(#[allow(dead_code)] pub Vec<u8>);
 pub struct ReorderImagesRequest {
     /// Đủ mọi id ảnh của sản phẩm; ảnh đứng đầu là ảnh đại diện.
     pub ids: Vec<String>,
+}
+
+// ===== Kho =====
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UnitFactorDto {
+    pub name: String,
+    /// Số phần nghìn đơn vị cơ bản trong một đơn vị này.
+    pub factor_milli: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StockRowDto {
+    pub product_id: String,
+    pub sku: String,
+    pub name: String,
+    pub base_unit: String,
+    pub track_lot: bool,
+    /// Tồn theo phần nghìn đơn vị cơ bản.
+    pub qty_milli: i64,
+    pub min_stock_milli: i64,
+    pub below_min: bool,
+    /// Giá trị tồn (VND); bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<i64>,
+    /// Giá vốn trên 1 đơn vị cơ bản; bị bỏ hẳn nếu thiếu `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_cost: Option<i64>,
+    /// Đơn vị bán hoặc nhập được, hệ số giảm dần.
+    pub display_units: Vec<UnitFactorDto>,
+}
+
+impl From<StockRow> for StockRowDto {
+    fn from(r: StockRow) -> Self {
+        StockRowDto {
+            product_id: r.product_id,
+            sku: r.sku,
+            name: r.name,
+            base_unit: r.base_unit,
+            track_lot: r.track_lot,
+            qty_milli: r.qty_milli,
+            min_stock_milli: r.min_stock_milli,
+            below_min: r.below_min,
+            value: r.value,
+            unit_cost: r.unit_cost,
+            display_units: r
+                .display_units
+                .into_iter()
+                .map(|u| UnitFactorDto {
+                    name: u.name,
+                    factor_milli: u.factor_milli,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StockPage {
+    pub items: Vec<StockRowDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<StockRow>> for StockPage {
+    fn from(p: Page<StockRow>) -> Self {
+        StockPage {
+            items: p.items.into_iter().map(Into::into).collect(),
+            next_cursor: p.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LotStatusDto {
+    Ok,
+    Expiring,
+    Expired,
+}
+
+impl From<LotStatus> for LotStatusDto {
+    fn from(s: LotStatus) -> Self {
+        match s {
+            LotStatus::Ok => LotStatusDto::Ok,
+            LotStatus::Expiring => LotStatusDto::Expiring,
+            LotStatus::Expired => LotStatusDto::Expired,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LotStockDto {
+    /// `null` cho phần tồn không theo lô.
+    pub lot_id: Option<String>,
+    pub lot_no: Option<String>,
+    pub expiry_date: Option<String>,
+    pub qty_milli: i64,
+    pub status: LotStatusDto,
+    /// Số ngày đến hạn (âm nếu đã hết hạn); `null` nếu không có hạn dùng.
+    pub days_left: Option<i64>,
+}
+
+impl From<LotStock> for LotStockDto {
+    fn from(l: LotStock) -> Self {
+        LotStockDto {
+            lot_id: l.lot_id,
+            lot_no: l.lot_no,
+            expiry_date: l.expiry_date,
+            qty_milli: l.qty_milli,
+            status: l.status.into(),
+            days_left: l.days_left,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LedgerEntryDto {
+    pub id: String,
+    pub created_at: String,
+    pub kind: String,
+    pub ref_type: Option<String>,
+    pub ref_id: Option<String>,
+    pub ref_code: Option<String>,
+    pub lot_no: Option<String>,
+    pub expiry_date: Option<String>,
+    pub qty_delta_milli: i64,
+    /// Tồn luỹ kế của sản phẩm sau phát sinh này.
+    pub balance_after_milli: i64,
+    /// Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_delta: Option<i64>,
+}
+
+impl From<LedgerEntry> for LedgerEntryDto {
+    fn from(e: LedgerEntry) -> Self {
+        LedgerEntryDto {
+            id: e.id,
+            created_at: e.created_at,
+            kind: e.kind,
+            ref_type: e.ref_type,
+            ref_id: e.ref_id,
+            ref_code: e.ref_code,
+            lot_no: e.lot_no,
+            expiry_date: e.expiry_date,
+            qty_delta_milli: e.qty_delta_milli,
+            balance_after_milli: e.balance_after_milli,
+            value_delta: e.value_delta,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LedgerPage {
+    pub items: Vec<LedgerEntryDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<LedgerEntry>> for LedgerPage {
+    fn from(p: Page<LedgerEntry>) -> Self {
+        LedgerPage {
+            items: p.items.into_iter().map(Into::into).collect(),
+            next_cursor: p.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ExpiringLotDto {
+    pub product_id: String,
+    pub sku: String,
+    pub name: String,
+    pub lot_id: String,
+    pub lot_no: Option<String>,
+    pub expiry_date: String,
+    pub qty_milli: i64,
+    /// Số ngày đến hạn; âm nếu đã hết hạn.
+    pub days_left: i64,
+}
+
+impl From<ExpiringLot> for ExpiringLotDto {
+    fn from(l: ExpiringLot) -> Self {
+        ExpiringLotDto {
+            product_id: l.product_id,
+            sku: l.sku,
+            name: l.name,
+            lot_id: l.lot_id,
+            lot_no: l.lot_no,
+            expiry_date: l.expiry_date,
+            qty_milli: l.qty_milli,
+            days_left: l.days_left,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BalanceMismatchDto {
+    pub product_id: String,
+    pub lot_id: Option<String>,
+    pub expected_qty_milli: i64,
+    pub actual_qty_milli: i64,
+    pub expected_value: Option<i64>,
+    pub actual_value: Option<i64>,
+}
+
+impl From<BalanceMismatch> for BalanceMismatchDto {
+    fn from(m: BalanceMismatch) -> Self {
+        BalanceMismatchDto {
+            product_id: m.product_id,
+            lot_id: m.lot_id,
+            expected_qty_milli: m.expected_qty_milli,
+            actual_qty_milli: m.actual_qty_milli,
+            expected_value: m.expected_value,
+            actual_value: m.actual_value,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct InventorySettingsDto {
+    /// Số ngày cảnh báo trước hạn dùng, từ 1 đến 365.
+    pub expiry_warning_days: i64,
+    pub block_expired_sale: bool,
+}
+
+impl From<InventorySettings> for InventorySettingsDto {
+    fn from(s: InventorySettings) -> Self {
+        InventorySettingsDto {
+            expiry_warning_days: s.expiry_warning_days,
+            block_expired_sale: s.block_expired_sale,
+        }
+    }
+}
+
+impl From<InventorySettingsDto> for InventorySettings {
+    fn from(s: InventorySettingsDto) -> Self {
+        InventorySettings {
+            expiry_warning_days: s.expiry_warning_days,
+            block_expired_sale: s.block_expired_sale,
+        }
+    }
 }

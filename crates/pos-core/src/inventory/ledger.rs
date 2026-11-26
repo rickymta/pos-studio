@@ -1,0 +1,459 @@
+//! Sổ kho: cổng ghi duy nhất vào `stock_ledger`, `stock_lots` và `product_cost`.
+//!
+//! Mọi phát sinh kho đi qua [`post`]; không module nào khác được `INSERT` vào ba bảng này.
+//! Bất biến giữ được nhờ `post` (kiểm tra cả ở bản release, vì `costing` chỉ `debug_assert`):
+//! `stock_lots` và `product_cost` luôn bằng `SUM` của sổ theo (sản phẩm, lô) và theo sản phẩm.
+
+use std::collections::BTreeMap;
+
+use chrono::NaiveDate;
+use rusqlite::{OptionalExtension, params};
+
+use super::costing::{CostState, issue, receive};
+use crate::auth::{Actor, Permission};
+use crate::db::{Db, WriteCtx};
+use crate::error::CoreError;
+use crate::ids::new_id;
+
+/// Giới hạn tiền (VND) như phần còn lại của hệ thống.
+const MAX_MONEY: i64 = 1_000_000_000_000;
+
+/// Lô của một phát sinh.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LotRef {
+    /// Hàng không theo lô.
+    None,
+    /// Lô đã có (theo id).
+    Existing(String),
+    /// Tìm lô theo `(sản phẩm, số lô, hạn dùng)`; nhập thì tạo nếu chưa có.
+    ByExpiry {
+        lot_no: Option<String>,
+        /// `YYYY-MM-DD`.
+        expiry_date: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MovementKind {
+    Opening,
+    Purchase,
+    PurchaseReturn,
+    PurchaseCancel,
+    PurchaseReturnCancel,
+    StocktakeAdjust,
+}
+
+impl MovementKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            MovementKind::Opening => "opening",
+            MovementKind::Purchase => "purchase",
+            MovementKind::PurchaseReturn => "purchase_return",
+            MovementKind::PurchaseCancel => "purchase_cancel",
+            MovementKind::PurchaseReturnCancel => "purchase_return_cancel",
+            MovementKind::StocktakeAdjust => "stocktake_adjust",
+        }
+    }
+}
+
+/// Một phát sinh kho. `qty_delta_milli > 0` là nhập, `< 0` là xuất.
+#[derive(Debug, Clone)]
+pub struct Movement<'a> {
+    pub product_id: &'a str,
+    pub lot: LotRef,
+    pub qty_delta_milli: i64,
+    pub kind: MovementKind,
+    pub ref_type: &'a str,
+    pub ref_id: &'a str,
+    pub ref_line_id: Option<&'a str>,
+    /// Tổng giá trị nhập (VND): bắt buộc khi nhập, phải là `None` khi xuất.
+    pub amount: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Posted {
+    pub ledger_id: String,
+    pub lot_id: Option<String>,
+    /// `amount` khi nhập, `-cost` khi xuất.
+    pub value_delta: i64,
+}
+
+/// `YYYY-MM-DD` hợp lệ và đúng dạng chuẩn (không chấp nhận `2027-1-5`).
+pub(crate) fn valid_date(s: &str) -> bool {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok_and(|d| d.format("%Y-%m-%d").to_string() == s)
+}
+
+/// Tìm lô theo `(sản phẩm, số lô, hạn)`.
+fn find_lot(
+    ctx: &WriteCtx,
+    product_id: &str,
+    lot_no: Option<&str>,
+    expiry: &str,
+) -> Result<Option<String>, CoreError> {
+    Ok(ctx
+        .tx
+        .query_row(
+            "SELECT id FROM lots WHERE product_id = ?1 AND COALESCE(lot_no, '') = ?2 \
+             AND expiry_date = ?3 AND deleted_at IS NULL",
+            params![product_id, lot_no.unwrap_or(""), expiry],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn create_lot(
+    ctx: &WriteCtx,
+    product_id: &str,
+    lot_no: Option<&str>,
+    expiry: &str,
+) -> Result<String, CoreError> {
+    let id = new_id();
+    let s = ctx.stamp();
+    ctx.tx.execute(
+        "INSERT INTO lots(id, store_id, created_at, updated_at, row_version, \
+         updated_by_device, product_id, lot_no, expiry_date) \
+         VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            id,
+            ctx.store_id,
+            s.now,
+            s.row_version,
+            s.device_id,
+            product_id,
+            lot_no,
+            expiry
+        ],
+    )?;
+    Ok(id)
+}
+
+/// Giải `LotRef` ra `lot_id`; tạo lô mới (chỉ khi nhập) nếu cần.
+fn resolve_lot(
+    ctx: &WriteCtx,
+    product_id: &str,
+    track_lot: bool,
+    lot: &LotRef,
+    inbound: bool,
+) -> Result<Option<String>, CoreError> {
+    match (track_lot, lot) {
+        (false, LotRef::None) => Ok(None),
+        (false, _) => Err(CoreError::validation(
+            "lot",
+            "hàng không theo lô không được chỉ định lô",
+        )),
+        (true, LotRef::None) => Err(CoreError::validation("lot", "hàng theo lô phải có lô")),
+        (true, LotRef::Existing(id)) => {
+            let ok: i64 = ctx.tx.query_row(
+                "SELECT COUNT(*) FROM lots WHERE id = ?1 AND product_id = ?2 \
+                 AND deleted_at IS NULL",
+                params![id, product_id],
+                |r| r.get(0),
+            )?;
+            if ok == 0 {
+                return Err(CoreError::validation("lot", "lô không thuộc sản phẩm này"));
+            }
+            Ok(Some(id.clone()))
+        }
+        (
+            true,
+            LotRef::ByExpiry {
+                lot_no,
+                expiry_date,
+            },
+        ) => {
+            if !valid_date(expiry_date) {
+                return Err(CoreError::validation(
+                    "expiry_date",
+                    "hạn dùng phải là ngày hợp lệ dạng YYYY-MM-DD",
+                ));
+            }
+            let lot_no = lot_no.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            if lot_no.is_some_and(|n| n.chars().count() > 50) {
+                return Err(CoreError::validation("lot_no", "tối đa 50 ký tự"));
+            }
+            match find_lot(ctx, product_id, lot_no, expiry_date)? {
+                Some(id) => Ok(Some(id)),
+                None if inbound => Ok(Some(create_lot(ctx, product_id, lot_no, expiry_date)?)),
+                // Xuất từ lô chưa từng có: tồn của lô là 0 nên sẽ báo vượt tồn.
+                None => Err(CoreError::validation("qty_milli", "vượt tồn")),
+            }
+        }
+    }
+}
+
+/// Ghi một phát sinh kho: dòng `stock_ledger`, cập nhật `stock_lots` và `product_cost`
+/// (kèm dòng `cost_adjust` nếu giá vốn phải điều chỉnh).
+pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
+    if m.qty_delta_milli == 0 {
+        return Err(CoreError::validation("qty_milli", "số lượng phải khác 0"));
+    }
+    let inbound = m.qty_delta_milli > 0;
+    match (inbound, m.amount) {
+        (true, Some(a)) if (0..=MAX_MONEY).contains(&a) => {}
+        (true, _) => {
+            return Err(CoreError::validation(
+                "amount",
+                "nhập kho cần giá trị trong khoảng 0..=1.000.000.000.000",
+            ));
+        }
+        (false, None) => {}
+        (false, Some(_)) => {
+            return Err(CoreError::validation("amount", "xuất kho không có giá trị"));
+        }
+    }
+    let qty = m
+        .qty_delta_milli
+        .checked_abs()
+        .ok_or_else(|| CoreError::validation("qty_milli", "số lượng quá lớn"))?;
+
+    let track_lot: bool = ctx
+        .tx
+        .query_row(
+            "SELECT track_lot FROM products WHERE id = ?1 AND deleted_at IS NULL",
+            [m.product_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(CoreError::NotFound)?;
+    let lot_id = resolve_lot(ctx, m.product_id, track_lot, &m.lot, inbound)?;
+
+    // Tồn của lô (hoặc của sản phẩm với hàng không theo lô).
+    let lot_row: Option<(String, i64)> = ctx
+        .tx
+        .query_row(
+            "SELECT id, qty_milli FROM stock_lots WHERE product_id = ?1 \
+             AND COALESCE(lot_id, '') = COALESCE(?2, '') AND deleted_at IS NULL",
+            params![m.product_id, lot_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let lot_qty = lot_row.as_ref().map_or(0, |(_, q)| *q);
+    if !inbound && qty > lot_qty {
+        return Err(CoreError::validation("qty_milli", "vượt tồn"));
+    }
+
+    let cost_row: Option<(String, CostState)> = ctx
+        .tx
+        .query_row(
+            "SELECT id, qty_milli, value, last_unit_cost FROM product_cost \
+             WHERE product_id = ?1 AND deleted_at IS NULL",
+            [m.product_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    CostState {
+                        qty_milli: r.get(1)?,
+                        value: r.get(2)?,
+                        last_unit_cost: r.get(3)?,
+                    },
+                ))
+            },
+        )
+        .optional()?;
+    let state = cost_row.as_ref().map_or(CostState::default(), |(_, s)| *s);
+
+    let (new_state, adjust, value_delta) = if inbound {
+        let amount = m.amount.unwrap_or(0);
+        let (ns, adj) = receive(state, qty, amount);
+        if ns.last_unit_cost > MAX_MONEY {
+            return Err(CoreError::validation(
+                "amount",
+                "đơn giá nhập vượt giới hạn cho phép",
+            ));
+        }
+        (ns, adj, amount)
+    } else {
+        let (ns, cost) = issue(state, qty);
+        (ns, 0, -cost)
+    };
+
+    let s = ctx.stamp();
+    let ledger_id = new_id();
+    let insert_ledger = |id: &str, qty_delta: i64, value: i64, kind: &str| {
+        ctx.tx.execute(
+            "INSERT INTO stock_ledger(id, store_id, created_at, updated_at, row_version, \
+             updated_by_device, product_id, lot_id, qty_delta_milli, value_delta, kind, \
+             ref_type, ref_id, ref_line_id, user_id, device_id) \
+             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?5)",
+            params![
+                id,
+                ctx.store_id,
+                s.now,
+                s.row_version,
+                s.device_id,
+                m.product_id,
+                lot_id,
+                qty_delta,
+                value,
+                kind,
+                m.ref_type,
+                m.ref_id,
+                m.ref_line_id,
+                ctx.actor.user_id
+            ],
+        )
+    };
+    insert_ledger(&ledger_id, m.qty_delta_milli, value_delta, m.kind.as_str())?;
+    if adjust != 0 {
+        insert_ledger(&new_id(), 0, adjust, "cost_adjust")?;
+    }
+
+    match lot_row {
+        Some((id, _)) => {
+            ctx.tx.execute(
+                "UPDATE stock_lots SET qty_milli = ?1, updated_at = ?2, row_version = ?3, \
+                 updated_by_device = ?4 WHERE id = ?5",
+                params![
+                    lot_qty + m.qty_delta_milli,
+                    s.now,
+                    s.row_version,
+                    s.device_id,
+                    id
+                ],
+            )?;
+        }
+        None => {
+            ctx.tx.execute(
+                "INSERT INTO stock_lots(id, store_id, created_at, updated_at, row_version, \
+                 updated_by_device, product_id, lot_id, qty_milli) \
+                 VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    new_id(),
+                    ctx.store_id,
+                    s.now,
+                    s.row_version,
+                    s.device_id,
+                    m.product_id,
+                    lot_id,
+                    m.qty_delta_milli
+                ],
+            )?;
+        }
+    }
+    match cost_row {
+        Some((id, _)) => {
+            ctx.tx.execute(
+                "UPDATE product_cost SET qty_milli = ?1, value = ?2, last_unit_cost = ?3, \
+                 updated_at = ?4, row_version = ?5, updated_by_device = ?6 WHERE id = ?7",
+                params![
+                    new_state.qty_milli,
+                    new_state.value,
+                    new_state.last_unit_cost,
+                    s.now,
+                    s.row_version,
+                    s.device_id,
+                    id
+                ],
+            )?;
+        }
+        None => {
+            ctx.tx.execute(
+                "INSERT INTO product_cost(id, store_id, created_at, updated_at, row_version, \
+                 updated_by_device, product_id, qty_milli, value, last_unit_cost) \
+                 VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    new_id(),
+                    ctx.store_id,
+                    s.now,
+                    s.row_version,
+                    s.device_id,
+                    m.product_id,
+                    new_state.qty_milli,
+                    new_state.value,
+                    new_state.last_unit_cost
+                ],
+            )?;
+        }
+    }
+    Ok(Posted {
+        ledger_id,
+        lot_id,
+        value_delta,
+    })
+}
+
+/// Một chỗ số dư lệch khỏi tổng sổ kho. Dòng có `lot_id` hoặc không có giá trị là lệch tồn
+/// theo lô; dòng có `expected_value` / `actual_value` là lệch tồn và giá trị theo sản phẩm.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BalanceMismatch {
+    pub product_id: String,
+    pub lot_id: Option<String>,
+    pub expected_qty_milli: i64,
+    pub actual_qty_milli: i64,
+    pub expected_value: Option<i64>,
+    pub actual_value: Option<i64>,
+}
+
+/// Đối chiếu `stock_lots` và `product_cost` với tổng của `stock_ledger`. Cần `system.settings`.
+pub fn verify_balances(db: &Db, actor: &Actor) -> Result<Vec<BalanceMismatch>, CoreError> {
+    actor.require(Permission::SystemSettings)?;
+    let conn = db.conn();
+    let mut out = Vec::new();
+
+    // Theo (sản phẩm, lô): key lô rỗng là hàng không theo lô.
+    let mut lots: BTreeMap<(String, String), (i64, i64)> = BTreeMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT product_id, COALESCE(lot_id, ''), SUM(qty_delta_milli) FROM stock_ledger \
+         WHERE deleted_at IS NULL GROUP BY 1, 2",
+    )?;
+    for r in stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)?)))? {
+        let (p, l, q) = r?;
+        lots.entry((p, l)).or_default().0 = q;
+    }
+    let mut stmt = conn.prepare(
+        "SELECT product_id, COALESCE(lot_id, ''), SUM(qty_milli) FROM stock_lots \
+         WHERE deleted_at IS NULL GROUP BY 1, 2",
+    )?;
+    for r in stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)?)))? {
+        let (p, l, q) = r?;
+        lots.entry((p, l)).or_default().1 = q;
+    }
+    for ((product_id, lot), (expected, actual)) in lots {
+        if expected != actual {
+            out.push(BalanceMismatch {
+                product_id,
+                lot_id: (!lot.is_empty()).then_some(lot),
+                expected_qty_milli: expected,
+                actual_qty_milli: actual,
+                expected_value: None,
+                actual_value: None,
+            });
+        }
+    }
+
+    // Theo sản phẩm: (tồn, giá trị) kỳ vọng và thực tế.
+    type Pair = ((i64, i64), (i64, i64));
+    let mut products: BTreeMap<String, Pair> = BTreeMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT product_id, SUM(qty_delta_milli), SUM(value_delta) FROM stock_ledger \
+         WHERE deleted_at IS NULL GROUP BY 1",
+    )?;
+    for r in stmt.query_map([], |r| {
+        Ok((r.get(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    })? {
+        let (p, q, v) = r?;
+        products.entry(p).or_default().0 = (q, v);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT product_id, qty_milli, value FROM product_cost WHERE deleted_at IS NULL",
+    )?;
+    for r in stmt.query_map([], |r| {
+        Ok((r.get(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    })? {
+        let (p, q, v) = r?;
+        products.entry(p).or_default().1 = (q, v);
+    }
+    for (product_id, (expected, actual)) in products {
+        if expected != actual {
+            out.push(BalanceMismatch {
+                product_id,
+                lot_id: None,
+                expected_qty_milli: expected.0,
+                actual_qty_milli: actual.0,
+                expected_value: Some(expected.1),
+                actual_value: Some(actual.1),
+            });
+        }
+    }
+    Ok(out)
+}

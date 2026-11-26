@@ -1813,6 +1813,100 @@
         ]
       }
     },
+    "/api/v1/settings/inventory": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Cài đặt kho; mọi người dùng đã đăng nhập đều xem được.",
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventorySettingsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Cập nhật cài đặt kho; cần quyền `system.settings`.",
+        "operationId": "put_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InventorySettingsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventorySettingsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/settings/store": {
       "get": {
         "tags": [
@@ -1969,6 +2063,415 @@
         "security": [
           {
             "api_version": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Danh sách tồn kho; cần quyền `product.view`. Giá trị tồn và giá vốn chỉ có khi có `product.view_cost`.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Tìm theo tên, mã hàng hoặc mã vạch.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category_id",
+            "in": "query",
+            "description": "Lọc theo danh mục (gồm danh mục con).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "below_min_only",
+            "in": "query",
+            "description": "Chỉ hàng dưới mức tồn tối thiểu.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/expiring": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Lô còn tồn sắp hết hạn, hạn gần nhất trước; cần quyền `product.view`.",
+        "operationId": "expiring",
+        "parameters": [
+          {
+            "name": "include_expired",
+            "in": "query",
+            "description": "Gồm cả lô đã hết hạn.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "within_days",
+            "in": "query",
+            "description": "Số ngày tới; bỏ trống thì dùng ngưỡng trong cài đặt kho.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ExpiringLotDto"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/verify": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Đối chiếu số dư kho với sổ kho; trả danh sách chỗ lệch (rỗng nếu khớp). Cần quyền `system.settings`.",
+        "operationId": "verify",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BalanceMismatchDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/{product_id}/ledger": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Thẻ kho của một sản phẩm, mới nhất trước; cần quyền `product.view`.\n`value_delta` chỉ có khi có `product.view_cost`.",
+        "operationId": "ledger_page",
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "path",
+            "description": "ID sản phẩm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/stock/{product_id}/lots": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Tồn theo lô của một sản phẩm (chỉ lô còn tồn, hạn gần nhất trước); cần quyền `product.view`.",
+        "operationId": "lots",
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "path",
+            "description": "ID sản phẩm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LotStockDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
           }
         ]
       }
@@ -2683,6 +3186,47 @@
   },
   "components": {
     "schemas": {
+      "BalanceMismatchDto": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "expected_qty_milli",
+          "actual_qty_milli"
+        ],
+        "properties": {
+          "actual_qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "actual_value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "expected_qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expected_value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "lot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_id": {
+            "type": "string"
+          }
+        }
+      },
       "BarcodeHitDto": {
         "type": "object",
         "required": [
@@ -2908,6 +3452,50 @@
           }
         }
       },
+      "ExpiringLotDto": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "sku",
+          "name",
+          "lot_id",
+          "expiry_date",
+          "qty_milli",
+          "days_left"
+        ],
+        "properties": {
+          "days_left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số ngày đến hạn; âm nếu đã hết hạn."
+          },
+          "expiry_date": {
+            "type": "string"
+          },
+          "lot_id": {
+            "type": "string"
+          },
+          "lot_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sku": {
+            "type": "string"
+          }
+        }
+      },
       "HealthResponse": {
         "type": "object",
         "required": [
@@ -2960,6 +3548,112 @@
           }
         }
       },
+      "InventorySettingsDto": {
+        "type": "object",
+        "required": [
+          "expiry_warning_days",
+          "block_expired_sale"
+        ],
+        "properties": {
+          "block_expired_sale": {
+            "type": "boolean"
+          },
+          "expiry_warning_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số ngày cảnh báo trước hạn dùng, từ 1 đến 365."
+          }
+        }
+      },
+      "LedgerEntryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "kind",
+          "qty_delta_milli",
+          "balance_after_milli"
+        ],
+        "properties": {
+          "balance_after_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tồn luỹ kế của sản phẩm sau phát sinh này."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "expiry_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "lot_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "qty_delta_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ref_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value_delta": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
+          }
+        }
+      },
+      "LedgerPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LedgerEntryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "description": "Đăng nhập bằng đúng một trong `password` hoặc `pin`.",
@@ -3005,6 +3699,57 @@
           },
           "user": {
             "$ref": "#/components/schemas/UserDto"
+          }
+        }
+      },
+      "LotStatusDto": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "expiring",
+          "expired"
+        ]
+      },
+      "LotStockDto": {
+        "type": "object",
+        "required": [
+          "qty_milli",
+          "status"
+        ],
+        "properties": {
+          "days_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Số ngày đến hạn (âm nếu đã hết hạn); `null` nếu không có hạn dùng."
+          },
+          "expiry_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` cho phần tồn không theo lô."
+          },
+          "lot_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LotStatusDto"
           }
         }
       },
@@ -3559,6 +4304,93 @@
           "thumb"
         ]
       },
+      "StockPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockRowDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
+      "StockRowDto": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "sku",
+          "name",
+          "base_unit",
+          "track_lot",
+          "qty_milli",
+          "min_stock_milli",
+          "below_min",
+          "display_units"
+        ],
+        "properties": {
+          "base_unit": {
+            "type": "string"
+          },
+          "below_min": {
+            "type": "boolean"
+          },
+          "display_units": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnitFactorDto"
+            },
+            "description": "Đơn vị bán hoặc nhập được, hệ số giảm dần."
+          },
+          "min_stock_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tồn theo phần nghìn đơn vị cơ bản."
+          },
+          "sku": {
+            "type": "string"
+          },
+          "track_lot": {
+            "type": "boolean"
+          },
+          "unit_cost": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Giá vốn trên 1 đơn vị cơ bản; bị bỏ hẳn nếu thiếu `product.view_cost`."
+          },
+          "value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Giá trị tồn (VND); bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
+          }
+        }
+      },
       "StoreInfoDto": {
         "type": "object",
         "required": [
@@ -3643,6 +4475,23 @@
               "null"
             ],
             "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
+      "UnitFactorDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "factor_milli"
+        ],
+        "properties": {
+          "factor_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số phần nghìn đơn vị cơ bản trong một đơn vị này."
+          },
+          "name": {
+            "type": "string"
           }
         }
       },

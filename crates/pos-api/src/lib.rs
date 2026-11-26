@@ -133,6 +133,13 @@ impl Modify for SecuritySchemes {
         routes::images::delete,
         routes::images::reorder,
         routes::images::get,
+        routes::stock::list,
+        routes::stock::lots,
+        routes::stock::ledger_page,
+        routes::stock::expiring,
+        routes::stock::verify,
+        routes::stock::get_settings,
+        routes::stock::put_settings,
     ),
     components(schemas(
         error::ErrorBody,
@@ -176,6 +183,26 @@ impl Modify for SecuritySchemes {
         dto::ImageBytes,
         routes::images::SizeParam,
         dto::ReorderImagesRequest,
+        dto::UnitFactorDto,
+        dto::StockRowDto,
+        dto::StockPage,
+        dto::LotStatusDto,
+        dto::LotStockDto,
+        dto::LedgerEntryDto,
+        dto::LedgerPage,
+        dto::ExpiringLotDto,
+        dto::BalanceMismatchDto,
+        dto::InventorySettingsDto,
+        dto::UnitFactorDto,
+        dto::StockRowDto,
+        dto::StockPage,
+        dto::LotStatusDto,
+        dto::LotStockDto,
+        dto::LedgerEntryDto,
+        dto::LedgerPage,
+        dto::ExpiringLotDto,
+        dto::BalanceMismatchDto,
+        dto::InventorySettingsDto,
     )),
     modifiers(&SecuritySchemes)
 )]
@@ -219,8 +246,8 @@ async fn not_found() -> ApiError {
 
 pub fn build_router(state: AppState) -> Router {
     use routes::{
-        auth, categories, health, images, industries, products, roles, setup, store, suppliers,
-        users,
+        auth, categories, health, images, industries, products, roles, setup, stock, store,
+        suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -289,6 +316,15 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/images/{image_id}", get(images::get))
         .route("/api/v1/barcodes/{code}", get(products::barcode))
+        .route("/api/v1/stock", get(stock::list))
+        .route("/api/v1/stock/expiring", get(stock::expiring))
+        .route("/api/v1/stock/verify", get(stock::verify))
+        .route("/api/v1/stock/{product_id}/lots", get(stock::lots))
+        .route("/api/v1/stock/{product_id}/ledger", get(stock::ledger_page))
+        .route(
+            "/api/v1/settings/inventory",
+            get(stock::get_settings).put(stock::put_settings),
+        )
         .fallback(not_found)
         .layer(cors())
         .with_state(state)

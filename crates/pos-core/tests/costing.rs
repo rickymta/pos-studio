@@ -204,3 +204,19 @@ fn migration_3_creates_inventory_tables_with_sync_columns() {
         );
     }
 }
+
+#[test]
+fn receive_into_negative_with_small_amount_adjusts_value_to_zero() {
+    let (s, adj) = receive(st(-2_000, -20_000, 10_000), 5_000, 1_000);
+    assert_eq!(adj, 19_000);
+    assert_eq!(s.qty_milli, 3_000);
+    assert_eq!(s.value, 0);
+}
+
+#[test]
+fn receive_into_negative_to_exact_zero_qty_with_large_amount_adjusts_negative() {
+    let (s, adj) = receive(st(-2_000, -20_000, 10_000), 2_000, 30_000);
+    assert_eq!(adj, -10_000);
+    assert_eq!(s.qty_milli, 0);
+    assert_eq!(s.value, 0);
+}

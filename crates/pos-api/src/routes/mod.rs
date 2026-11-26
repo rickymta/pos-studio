@@ -8,6 +8,7 @@ pub mod industries;
 pub mod products;
 pub mod roles;
 pub mod setup;
+pub mod stock;
 pub mod store;
 pub mod suppliers;
 pub mod users;
