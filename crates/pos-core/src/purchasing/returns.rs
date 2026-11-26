@@ -729,17 +729,6 @@ fn reverse_ledger(ctx: &WriteCtx, r: &PurchaseReturn) -> Result<(), CoreError> {
         })?
         .collect::<Result<_, _>>()?
     };
-    // Đọc trước các dòng `cost_adjust` của phiếu (việc nhập lại có thể tự ghi thêm dòng cùng
-    // tham chiếu).
-    let adjusts: Vec<String> = {
-        let mut stmt = ctx.tx.prepare(
-            "SELECT id FROM stock_ledger WHERE ref_type = 'purchase_return' AND ref_id = ?1 \
-             AND kind = 'cost_adjust' AND deleted_at IS NULL \
-             ORDER BY created_at DESC, rowid DESC",
-        )?;
-        stmt.query_map([&r.id], |row| row.get(0))?
-            .collect::<Result<_, _>>()?
-    };
     for (product_id, lot_id, qty, value, line_id) in &originals {
         ledger::post(
             ctx,
@@ -757,9 +746,6 @@ fn reverse_ledger(ctx: &WriteCtx, r: &PurchaseReturn) -> Result<(), CoreError> {
                 amount: Some(-value),
             },
         )?;
-    }
-    for id in &adjusts {
-        ledger::reverse_cost_adjust(ctx, id)?;
     }
     Ok(())
 }

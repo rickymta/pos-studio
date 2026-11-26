@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use rusqlite::{OptionalExtension, params};
 
-use super::costing::{CostState, issue, receive, reverse_in};
+use super::costing::{CostState, issue, receive, restore_out, reverse_in};
 use crate::auth::{Actor, Permission};
 use crate::db::{Db, WriteCtx};
 use crate::error::CoreError;
@@ -285,7 +285,12 @@ pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
             .checked_add(amount)
             .ok_or_else(|| overflow("amount"))?;
         // `receive` nhân `amount * 1000` bằng i128 nên không tràn.
-        let (ns, adj) = receive(state, qty, amount);
+        // Đảo của một lần xuất (huỷ phiếu trả NCC) giữ nguyên `last_unit_cost`.
+        let (ns, adj) = if m.kind == MovementKind::PurchaseReturnCancel {
+            restore_out(state, qty, amount)
+        } else {
+            receive(state, qty, amount)
+        };
         if ns.last_unit_cost > MAX_MONEY {
             return Err(CoreError::validation(
                 "amount",

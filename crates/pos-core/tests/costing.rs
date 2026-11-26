@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
 use pos_core::db::Db;
-use pos_core::inventory::costing::{CostState, issue, receive, reverse_in, round_div, unit_cost};
+use pos_core::inventory::costing::{
+    CostState, issue, receive, restore_out, reverse_in, round_div, unit_cost,
+};
 
 fn st(qty_milli: i64, value: i64, last_unit_cost: i64) -> CostState {
     CostState {
@@ -237,4 +239,23 @@ fn reverse_in_to_zero_qty_and_negative_value_are_normalized() {
     // Còn tồn nhưng giá trị gốc lớn hơn giá trị còn lại: không để âm.
     let (s, adj) = reverse_in(st(10_000, 40_000, 0), 5_000, 50_000);
     assert_eq!((s.qty_milli, s.value, adj), (5_000, 0, 10_000));
+}
+
+#[test]
+fn restore_out_adds_back_and_keeps_last_unit_cost() {
+    let (s, adj) = restore_out(st(18_000, 180_000, 15_000), 6_000, 60_000);
+    assert_eq!(
+        (s.qty_milli, s.value, s.last_unit_cost, adj),
+        (24_000, 240_000, 15_000, 0)
+    );
+}
+
+#[test]
+fn restore_out_normalizes_negative_value_and_zero_qty() {
+    // Tồn âm được bù về đúng 0 mà giá trị vẫn lệch: đưa về 0.
+    let (s, adj) = restore_out(st(-6_000, -50_000, 7_000), 6_000, 60_000);
+    assert_eq!((s.qty_milli, s.value, adj), (0, 0, -10_000));
+    // Còn tồn >= 0 mà giá trị âm: không để âm.
+    let (s, adj) = restore_out(st(-2_000, -90_000, 7_000), 5_000, 60_000);
+    assert_eq!((s.qty_milli, s.value, adj), (3_000, 0, 30_000));
 }

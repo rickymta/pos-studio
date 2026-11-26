@@ -1550,6 +1550,8 @@ fn cancel_return_restores_stock_value_and_debt() {
     buy_on_debt(&mut e, &p, &sup, 1000, 240_000, None);
     buy_on_debt(&mut e, &p, &sup, 1000, 360_000, None);
     let before = (cost_of(&e, &p), debt_of(&e, &sup));
+    let last_before = last_cost_of(&e, &p);
+    assert_eq!(last_before, 15_000);
     assert_eq!(before, ((48_000, 600_000), 600_000));
 
     let r = returns::create(
@@ -1578,6 +1580,7 @@ fn cancel_return_restores_stock_value_and_debt() {
     let c = returns::cancel(&mut e.db, &owner, &r.id).unwrap();
     assert_eq!(c.status, ReturnStatus::Cancelled);
     assert_eq!((cost_of(&e, &p), debt_of(&e, &sup)), before);
+    assert_eq!(last_cost_of(&e, &p), last_before);
     let lot_qty: i64 =
         e.db.conn()
             .query_row(
@@ -1773,4 +1776,39 @@ fn return_amounts_hidden_without_view_cost() {
     );
     let page = returns::list(&e.db, &blind, ReturnQuery::default()).unwrap();
     assert_eq!(page.items[0].total, None);
+}
+
+fn last_cost_of(e: &Env, p: &str) -> i64 {
+    e.db.conn()
+        .query_row(
+            "SELECT last_unit_cost FROM product_cost WHERE product_id = ?1",
+            [p],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn cancelled_return_frees_the_order_cap() {
+    let mut e = env();
+    let keeper = e.keeper.clone();
+    let owner = e.owner.clone();
+    let p = product(&mut e, "Nước", false, &[]);
+    let chai = unit_id(&e, &p, "chai");
+    let sup = supplier(&mut e);
+    let o = buy_on_debt(&mut e, &p, &sup, 1000, 240_000, None);
+    let full = || {
+        new_return(
+            &sup,
+            Some(&o.id),
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, None, 24_000, 10_000)],
+        )
+    };
+    let r = returns::create(&mut e.db, &keeper, full()).unwrap();
+    let err = returns::create(&mut e.db, &keeper, full()).unwrap_err();
+    assert_eq!(field_of(&err), Some("qty_milli"));
+    returns::cancel(&mut e.db, &owner, &r.id).unwrap();
+    returns::create(&mut e.db, &keeper, full()).unwrap();
+    assert_eq!(cost_of(&e, &p), (0, 0));
 }
