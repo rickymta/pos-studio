@@ -131,6 +131,9 @@ fn lot_ref(req: &ScanStocktakeRequest) -> Result<LotRef, CoreError> {
             lot_no: req.lot_no.clone(),
             expiry_date: exp.clone(),
         }),
+        (None, None) if req.lot_no.as_deref().is_some_and(|n| !n.trim().is_empty()) => Err(
+            CoreError::validation("expiry_date", "có lot_no thì phải có expiry_date"),
+        ),
         (None, None) => Ok(LotRef::None),
     }
 }
@@ -201,8 +204,14 @@ pub async fn set_count(
     Path((id, line_id)): Path<(String, String)>,
     ApiJson(req): ApiJson<SetStocktakeCountRequest>,
 ) -> Result<Json<StocktakeDto>, ApiError> {
+    let count = req.counted_qty_milli.ok_or_else(|| {
+        CoreError::validation(
+            "counted_qty_milli",
+            "bắt buộc: số lượng, hoặc null để đánh dấu chưa đếm",
+        )
+    })?;
     let item = state
-        .db(move |db| stocktake::set_count(db, &actor, &id, &line_id, req.counted_qty_milli))
+        .db(move |db| stocktake::set_count(db, &actor, &id, &line_id, count))
         .await?;
     Ok(Json(item.into()))
 }

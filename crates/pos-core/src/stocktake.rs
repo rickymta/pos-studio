@@ -372,8 +372,13 @@ fn resolve_line_lot(
     };
     match (track_lot, lot) {
         (false, LotRef::None) => Ok(none),
-        (false, _) => Err(bad("lot", "hàng không theo lô không được chỉ định lô")),
-        (true, LotRef::None) => Err(bad("lot", "hàng theo lô phải có lô")),
+        (false, LotRef::Existing(_)) => {
+            Err(bad("lot_id", "hàng không theo lô không được chỉ định lô"))
+        }
+        (false, LotRef::ByExpiry { .. }) => {
+            Err(bad("expiry_date", "hàng không theo lô không có hạn dùng"))
+        }
+        (true, LotRef::None) => Err(bad("lot_id", "hàng theo lô phải có lô")),
         (true, LotRef::Existing(id)) => {
             let ok: i64 = conn.query_row(
                 "SELECT COUNT(*) FROM lots WHERE id = ?1 AND product_id = ?2 \
@@ -382,7 +387,7 @@ fn resolve_line_lot(
                 |r| r.get(0),
             )?;
             if ok == 0 {
-                return Err(bad("lot", "lô không thuộc sản phẩm này"));
+                return Err(bad("lot_id", "lô không thuộc sản phẩm này"));
             }
             Ok(LineLot {
                 lot_id: Some(id.clone()),
@@ -516,6 +521,112 @@ fn write_count(
     Ok(())
 }
 
+/// Dòng "lô chờ" (chưa có `lot_id`, chỉ có số lô và hạn) mà lô đó nay đã tồn tại (vd. do một phiếu
+/// nhập tạo ra): gắn dòng vào lô đó; nếu phiếu đã có dòng của lô này thì gộp số đếm và tồn hệ
+/// thống lúc đếm của hai dòng vào một, xoá dòng chờ. Chỉ chạy với phiếu đang đếm.
+fn reconcile_pending(ctx: &WriteCtx, id: &str) -> Result<(), CoreError> {
+    let status: Option<String> = ctx
+        .tx
+        .query_row(
+            "SELECT status FROM stocktakes WHERE id = ?1 AND deleted_at IS NULL",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if status.as_deref() != Some("counting") {
+        return Ok(());
+    }
+    struct Row {
+        id: String,
+        product_id: String,
+        lot_id: Option<String>,
+        lot_no: Option<String>,
+        expiry_date: Option<String>,
+        counted: Option<i64>,
+        counted_at: Option<String>,
+        system: Option<i64>,
+    }
+    let rows: Vec<Row> = {
+        let mut stmt = ctx.tx.prepare(
+            "SELECT id, product_id, lot_id, lot_no, expiry_date, counted_qty_milli, counted_at, \
+             system_qty_at_count_milli FROM stocktake_lines \
+             WHERE stocktake_id = ?1 AND deleted_at IS NULL ORDER BY id",
+        )?;
+        stmt.query_map([id], |r| {
+            Ok(Row {
+                id: r.get(0)?,
+                product_id: r.get(1)?,
+                lot_id: r.get(2)?,
+                lot_no: r.get(3)?,
+                expiry_date: r.get(4)?,
+                counted: r.get(5)?,
+                counted_at: r.get(6)?,
+                system: r.get(7)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?
+    };
+    for p in rows
+        .iter()
+        .filter(|r| r.lot_id.is_none() && r.expiry_date.is_some())
+    {
+        let found: Option<String> = ctx
+            .tx
+            .query_row(
+                "SELECT id FROM lots WHERE product_id = ?1 AND COALESCE(lot_no, '') = ?2 \
+                 AND expiry_date = ?3 AND deleted_at IS NULL",
+                params![
+                    p.product_id,
+                    p.lot_no.as_deref().unwrap_or(""),
+                    p.expiry_date
+                ],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(lot_id) = found else { continue };
+        let target = rows
+            .iter()
+            .find(|t| t.product_id == p.product_id && t.lot_id.as_deref() == Some(&lot_id));
+        let s = ctx.stamp();
+        match target {
+            None => {
+                ctx.tx.execute(
+                    "UPDATE stocktake_lines SET lot_id = ?1, lot_no = NULL, expiry_date = NULL, \
+                     updated_at = ?2, row_version = ?3, updated_by_device = ?4 WHERE id = ?5",
+                    params![lot_id, s.now, s.row_version, s.device_id, p.id],
+                )?;
+            }
+            Some(t) => {
+                let counted = match (t.counted, p.counted) {
+                    (None, None) => None,
+                    (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+                };
+                let system = counted.map(|_| t.system.unwrap_or(0) + p.system.unwrap_or(0));
+                let counted_at = match (&t.counted_at, &p.counted_at) {
+                    (Some(a), Some(b)) => Some(a.max(b).clone()),
+                    (a, b) => a.clone().or(b.clone()),
+                };
+                soft_delete(ctx, "stocktake_lines", &p.id)?;
+                ctx.tx.execute(
+                    "UPDATE stocktake_lines SET counted_qty_milli = ?1, counted_at = ?2, \
+                     system_qty_at_count_milli = ?3, updated_at = ?4, row_version = ?5, \
+                     updated_by_device = ?6 WHERE id = ?7",
+                    params![
+                        counted,
+                        counted_at,
+                        system,
+                        s.now,
+                        s.row_version,
+                        s.device_id,
+                        t.id
+                    ],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 // ===== Đếm =====
 
 pub fn create(db: &mut Db, actor: &Actor, input: NewStocktake) -> Result<Stocktake, CoreError> {
@@ -608,6 +719,7 @@ pub fn scan(
         None => None,
     };
     db.write(actor, |ctx| {
+        reconcile_pending(ctx, id)?;
         let st = load(ctx.tx, id)?;
         require_counting(&st)?;
 
@@ -682,9 +794,10 @@ pub fn set_count(
 ) -> Result<Stocktake, CoreError> {
     actor.require(Permission::StocktakeCount)?;
     if qty_milli.is_some_and(|q| q < 0) {
-        return Err(bad("qty_milli", "số lượng không được âm"));
+        return Err(bad("counted_qty_milli", "số lượng không được âm"));
     }
     db.write(actor, |ctx| {
+        reconcile_pending(ctx, id)?;
         let st = load(ctx.tx, id)?;
         require_counting(&st)?;
         let line = st
@@ -736,11 +849,13 @@ pub fn remove_line(
 pub fn balance(db: &mut Db, actor: &Actor, id: &str) -> Result<Stocktake, CoreError> {
     actor.require(Permission::StocktakeBalance)?;
     db.write(actor, |ctx| {
+        reconcile_pending(ctx, id)?;
         let before = load(ctx.tx, id)?;
         require_counting(&before)?;
 
         // Tính mọi chênh lệch trước khi ghi; giá vốn đơn vị lấy một lần từ trạng thái hiện tại.
         let mut unit_costs: BTreeMap<&str, i64> = BTreeMap::new();
+        let mut decreases: BTreeMap<(&str, Option<&str>), i64> = BTreeMap::new();
         let mut outbound: Vec<(&StocktakeLine, i64)> = Vec::new();
         let mut inbound: Vec<(&StocktakeLine, i64, i64)> = Vec::new();
         for l in &before.lines {
@@ -750,8 +865,13 @@ pub fn balance(db: &mut Db, actor: &Actor, id: &str) -> Result<Stocktake, CoreEr
             };
             let diff = counted - system;
             if diff < 0 {
+                // Cộng dồn lượng giảm theo (hàng, lô) rồi mới so với tồn hiện tại.
+                let need = decreases
+                    .entry((l.product_id.as_str(), l.lot_id.as_deref()))
+                    .or_insert(0);
+                *need += -diff;
                 let current = stock_qty(ctx.tx, &l.product_id, l.lot_id.as_deref())?;
-                if current < -diff {
+                if current < *need {
                     return Err(bad(
                         "status",
                         &format!(

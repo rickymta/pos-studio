@@ -1506,10 +1506,13 @@ export interface components {
         SetPinRequest: {
             pin?: string | null;
         };
-        /** @description Đặt số đếm tuyệt đối theo đơn vị cơ bản; `null` hoặc vắng là đánh dấu chưa đếm. */
+        /**
+         * @description Đặt số đếm tuyệt đối theo đơn vị cơ bản. Trường bắt buộc: số (>= 0) để đặt, `null` để đánh
+         *     dấu chưa đếm; vắng trường trả `VALIDATION_FAILED` (`counted_qty_milli`).
+         */
         SetStocktakeCountRequest: {
             /** Format: int64 */
-            counted_qty_milli?: number | null;
+            counted_qty_milli: number | null;
         };
         SetupRequest: {
             device_name: string;

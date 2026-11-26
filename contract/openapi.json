@@ -6957,7 +6957,10 @@
       },
       "SetStocktakeCountRequest": {
         "type": "object",
-        "description": "Đặt số đếm tuyệt đối theo đơn vị cơ bản; `null` hoặc vắng là đánh dấu chưa đếm.",
+        "description": "Đặt số đếm tuyệt đối theo đơn vị cơ bản. Trường bắt buộc: số (>= 0) để đặt, `null` để đánh\ndấu chưa đếm; vắng trường trả `VALIDATION_FAILED` (`counted_qty_milli`).",
+        "required": [
+          "counted_qty_milli"
+        ],
         "properties": {
           "counted_qty_milli": {
             "type": [

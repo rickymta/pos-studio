@@ -1621,8 +1621,11 @@ pub struct ScanStocktakeRequest {
     pub qty_milli: Option<i64>,
 }
 
-/// Đặt số đếm tuyệt đối theo đơn vị cơ bản; `null` hoặc vắng là đánh dấu chưa đếm.
+/// Đặt số đếm tuyệt đối theo đơn vị cơ bản. Trường bắt buộc: số (>= 0) để đặt, `null` để đánh
+/// dấu chưa đếm; vắng trường trả `VALIDATION_FAILED` (`counted_qty_milli`).
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetStocktakeCountRequest {
-    pub counted_qty_milli: Option<i64>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<i64>, nullable, required = true)]
+    pub counted_qty_milli: Option<Option<i64>>,
 }

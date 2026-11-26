@@ -746,3 +746,104 @@ async fn stocktake_dto_omits_system_qty_for_counter_role() {
         .await;
     assert_eq!(body["items"][0]["qty_delta_milli"], -1000);
 }
+
+#[tokio::test]
+async fn stocktake_patch_requires_explicit_count_and_field_names() {
+    let app = TestApp::new();
+    let product_id = seed_stock(&app);
+    let kho = app.login("thu_kho").await;
+    let (_, st) = app
+        .call(
+            Method::POST,
+            "/api/v1/stocktakes",
+            Some(json!({})),
+            Some(&kho),
+        )
+        .await;
+    let id = st["id"].as_str().unwrap();
+    let (_, body) = app
+        .call(
+            Method::POST,
+            &format!("/api/v1/stocktakes/{id}/scans"),
+            Some(json!({"product_id": product_id, "qty_milli": 3000})),
+            Some(&kho),
+        )
+        .await;
+    let line = body["lines"][0]["id"].as_str().unwrap();
+    let path = format!("/api/v1/stocktakes/{id}/lines/{line}");
+
+    // Vắng khoá hoặc gõ sai khoá: không được xoá số đếm.
+    for bad in [json!({}), json!({"counted_qty": 5})] {
+        let (status, body) = app.call(Method::PATCH, &path, Some(bad), Some(&kho)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["details"]["field"], "counted_qty_milli", "{body}");
+    }
+    let (_, body) = app
+        .call(
+            Method::GET,
+            &format!("/api/v1/stocktakes/{id}"),
+            None,
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(body["lines"][0]["counted_qty_milli"], 3000);
+
+    let (status, body) = app
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"counted_qty_milli": -5})),
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["details"]["field"], "counted_qty_milli");
+    let (status, body) = app
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"counted_qty_milli": 7000})),
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["lines"][0]["counted_qty_milli"], 7000);
+    let (status, body) = app
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"counted_qty_milli": null})),
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["lines"][0]["counted_qty_milli"].is_null());
+
+    // Scan: lô sai trường nào báo đúng trường đó.
+    for (req, field) in [
+        (json!({"product_id": product_id, "lot_id": "x"}), "lot_id"),
+        (
+            json!({"product_id": product_id, "expiry_date": "2027-01-01"}),
+            "expiry_date",
+        ),
+        (
+            json!({"product_id": product_id, "lot_no": "L1"}),
+            "expiry_date",
+        ),
+        (
+            json!({"product_id": product_id, "lot_id": "x", "expiry_date": "2027-01-01"}),
+            "lot_id",
+        ),
+    ] {
+        let (status, body) = app
+            .call(
+                Method::POST,
+                &format!("/api/v1/stocktakes/{id}/scans"),
+                Some(req),
+                Some(&kho),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["details"]["field"], field, "{body}");
+    }
+}

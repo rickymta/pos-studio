@@ -405,7 +405,7 @@ fn found_new_lot_created_on_balance() {
     );
     let st2 = new_st(&mut e, &owner);
     let err = stocktake::scan(&mut e.db, &owner, &st2.id, scan_product(&p, 1000)).unwrap_err();
-    assert_eq!(field_of(&err), Some("lot"));
+    assert_eq!(field_of(&err), Some("lot_id"));
 }
 
 #[test]
@@ -446,7 +446,7 @@ fn set_count_remove_line_and_cancel() {
     assert_eq!(st.lines[0].counted_qty_milli, Some(7000));
     assert!(st.lines[0].counted_at.is_some());
     let err = stocktake::set_count(&mut e.db, &keeper, &st.id, &line, Some(-1)).unwrap_err();
-    assert_eq!(field_of(&err), Some("qty_milli"));
+    assert_eq!(field_of(&err), Some("counted_qty_milli"));
     let st = stocktake::set_count(&mut e.db, &keeper, &st.id, &line, None).unwrap();
     assert_eq!(st.lines[0].counted_qty_milli, None);
     assert_eq!(st.lines[0].counted_at, None);
@@ -500,4 +500,170 @@ fn balance_fails_whole_when_stock_dropped_below_decrease() {
     stocktake::set_count(&mut e.db, &owner, &st.id, &line, Some(1000)).unwrap();
     stocktake::balance(&mut e.db, &owner, &st.id).unwrap();
     assert_eq!(qty_of(&e, &b).0, 1000);
+}
+
+#[test]
+fn error_field_names_match_request_fields() {
+    let mut e = env();
+    let plain = product(&mut e, "Nước A", false, None, &[]);
+    let lotted = product(&mut e, "Sữa", true, None, &[]);
+    let owner = e.owner.clone();
+    let st = new_st(&mut e, &owner);
+    let line = stocktake::scan(&mut e.db, &owner, &st.id, scan_product(&plain, 1000))
+        .unwrap()
+        .lines[0]
+        .id
+        .clone();
+    let err = stocktake::set_count(&mut e.db, &owner, &st.id, &line, Some(-1)).unwrap_err();
+    assert_eq!(field_of(&err), Some("counted_qty_milli"));
+    let with = |lot: LotRef, p: &str| StocktakeScan {
+        lot,
+        ..scan_product(p, 1000)
+    };
+    let by = |d: &str| LotRef::ByExpiry {
+        lot_no: None,
+        expiry_date: d.into(),
+    };
+    for (scan, field) in [
+        (with(LotRef::None, &lotted), "lot_id"),
+        (with(LotRef::Existing("khong-co".into()), &lotted), "lot_id"),
+        (with(by("2027-13-45"), &lotted), "expiry_date"),
+        (with(by("2027-01-01"), &plain), "expiry_date"),
+        (with(LotRef::Existing("x".into()), &plain), "lot_id"),
+    ] {
+        let err = stocktake::scan(&mut e.db, &owner, &st.id, scan).unwrap_err();
+        assert_eq!(field_of(&err), Some(field), "{err:?}");
+    }
+}
+
+fn lot_id_of(e: &Env, product_id: &str) -> String {
+    e.db.conn()
+        .query_row(
+            "SELECT id FROM lots WHERE product_id = ?1",
+            [product_id],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn pending_lot_line_attaches_when_lot_created_later() {
+    let mut e = env();
+    let p = product(&mut e, "Sữa", true, None, &[]);
+    let owner = e.owner.clone();
+    let st = new_st(&mut e, &owner);
+    let by = |qty: i64| StocktakeScan {
+        lot: LotRef::ByExpiry {
+            lot_no: Some("L2".into()),
+            expiry_date: "2027-06-01".into(),
+        },
+        ..scan_product(&p, qty)
+    };
+    stocktake::scan(&mut e.db, &owner, &st.id, by(3000)).unwrap();
+    // Lô được tạo sau (như khi hoàn thành một phiếu nhập).
+    stock_in(
+        &mut e,
+        &p,
+        LotRef::ByExpiry {
+            lot_no: Some("L2".into()),
+            expiry_date: "2027-06-01".into(),
+        },
+        10_000,
+        50_000,
+    );
+    let s = stocktake::scan(&mut e.db, &owner, &st.id, by(2000)).unwrap();
+    assert_eq!(s.lines.len(), 1);
+    assert_eq!(
+        s.lines[0].lot_id.as_deref(),
+        Some(lot_id_of(&e, &p).as_str())
+    );
+    assert_eq!(s.lines[0].counted_qty_milli, Some(5000));
+}
+
+#[test]
+fn pending_and_existing_lot_lines_merge() {
+    let mut e = env();
+    let p = product(&mut e, "Sữa", true, None, &[]);
+    let owner = e.owner.clone();
+    let st = new_st(&mut e, &owner);
+    let by = StocktakeScan {
+        lot: LotRef::ByExpiry {
+            lot_no: Some("L2".into()),
+            expiry_date: "2027-06-01".into(),
+        },
+        ..scan_product(&p, 3000)
+    };
+    stocktake::scan(&mut e.db, &owner, &st.id, by).unwrap();
+    stock_in(
+        &mut e,
+        &p,
+        LotRef::ByExpiry {
+            lot_no: Some("L2".into()),
+            expiry_date: "2027-06-01".into(),
+        },
+        10_000,
+        50_000,
+    );
+    let lot = lot_id_of(&e, &p);
+    // Dựng trạng thái có cả dòng gắn lô lẫn dòng chờ (đã đếm 4, tồn lúc đó 10).
+    e.db.conn()
+        .execute(
+            "INSERT INTO stocktake_lines(id, store_id, created_at, updated_at, row_version, \
+             updated_by_device, stocktake_id, product_id, lot_id, counted_qty_milli, counted_at, \
+             system_qty_at_count_milli) \
+             SELECT 'dup-line', store_id, created_at, updated_at, row_version, updated_by_device, \
+             id, ?2, ?3, 4000, created_at, 10000 FROM stocktakes WHERE id = ?1",
+            rusqlite::params![st.id, p, lot],
+        )
+        .unwrap();
+    let s = stocktake::scan(
+        &mut e.db,
+        &owner,
+        &st.id,
+        StocktakeScan {
+            lot: LotRef::Existing(lot.clone()),
+            ..scan_product(&p, 1000)
+        },
+    )
+    .unwrap();
+    assert_eq!(s.lines.len(), 1);
+    assert_eq!(s.lines[0].counted_qty_milli, Some(8000));
+    assert_eq!(s.lines[0].lot_id.as_deref(), Some(lot.as_str()));
+}
+
+#[test]
+fn failure_mid_balance_rolls_back_earlier_adjustments() {
+    let mut e = env();
+    let a = product(&mut e, "Nước A", false, None, &[]);
+    let lotted = product(&mut e, "Sữa", true, None, &[]);
+    stock_in(&mut e, &a, LotRef::None, 10_000, 50_000);
+    let owner = e.owner.clone();
+    let st = new_st(&mut e, &owner);
+    stocktake::scan(&mut e.db, &owner, &st.id, scan_product(&a, 8000)).unwrap(); // −2, xuất trước
+    // Dòng lô chờ có số lô quá dài: `post` nhập sẽ lỗi sau khi dòng xuất của A đã ghi.
+    let long = "x".repeat(60);
+    e.db.conn()
+        .execute(
+            "INSERT INTO stocktake_lines(id, store_id, created_at, updated_at, row_version, \
+             updated_by_device, stocktake_id, product_id, lot_no, expiry_date, \
+             counted_qty_milli, counted_at, system_qty_at_count_milli) \
+             SELECT 'bad-line', store_id, created_at, updated_at, row_version, updated_by_device, \
+             id, ?2, ?3, '2027-01-01', 1000, created_at, 0 FROM stocktakes WHERE id = ?1",
+            rusqlite::params![st.id, lotted, long],
+        )
+        .unwrap();
+    let err = stocktake::balance(&mut e.db, &owner, &st.id).unwrap_err();
+    assert_eq!(field_of(&err), Some("lot_no"), "{err:?}");
+    assert_eq!(qty_of(&e, &a), (10_000, 50_000));
+    let rows: i64 =
+        e.db.conn()
+            .query_row(
+                "SELECT COUNT(*) FROM stock_ledger WHERE ref_type = 'stocktake'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(rows, 0);
+    let still = stocktake::get(&e.db, &owner, &st.id).unwrap();
+    assert_eq!(still.status, StocktakeStatus::Counting);
 }
