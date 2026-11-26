@@ -1118,6 +1118,16 @@ fn cancel_completed(ctx: &WriteCtx, o: &PurchaseOrder) -> Result<(), CoreError> 
         })?
         .collect::<Result<_, _>>()?
     };
+    // Các dòng `cost_adjust` ghi lúc nhập cũng phải đảo (đọc trước khi đảo vì việc đảo có thể
+    // tự ghi thêm dòng `cost_adjust` cùng tham chiếu).
+    let adjusts: Vec<String> = {
+        let mut stmt = ctx.tx.prepare(
+            "SELECT id FROM stock_ledger WHERE ref_type = 'purchase_order' AND ref_id = ?1 \
+             AND kind = 'cost_adjust' AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC",
+        )?;
+        stmt.query_map([&o.id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?
+    };
     for (product_id, lot_id, qty, value, line_id) in &originals {
         let res = ledger::post(
             ctx,
@@ -1154,6 +1164,9 @@ fn cancel_completed(ctx: &WriteCtx, o: &PurchaseOrder) -> Result<(), CoreError> 
             }
             Err(e) => return Err(e),
         }
+    }
+    for id in &adjusts {
+        ledger::reverse_cost_adjust(ctx, id)?;
     }
     let debt = o.debt.unwrap_or(0);
     if debt > 0

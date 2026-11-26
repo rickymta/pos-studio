@@ -405,6 +405,88 @@ pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
     })
 }
 
+/// Đảo một dòng `cost_adjust` (qty 0) đã ghi lúc nhập: ghi dòng `cost_adjust` mới cùng hàng, lô và
+/// tham chiếu với `value_delta` đối, và cộng giá trị đó vào `product_cost.value`. Dùng khi huỷ
+/// phiếu nhập, sau khi đã đảo các dòng nhập gốc. Nếu sau đó `qty >= 0` mà `value < 0`, hoặc
+/// `qty == 0` mà `value != 0`, ghi thêm một dòng `cost_adjust` đưa `value` về 0.
+pub(crate) fn reverse_cost_adjust(ctx: &WriteCtx, original_row_id: &str) -> Result<(), CoreError> {
+    type Row = (
+        String,
+        Option<String>,
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let (product_id, lot_id, value, ref_type, ref_id, ref_line_id): Row = ctx
+        .tx
+        .query_row(
+            "SELECT product_id, lot_id, value_delta, ref_type, ref_id, ref_line_id \
+             FROM stock_ledger WHERE id = ?1 AND kind = 'cost_adjust' AND qty_delta_milli = 0 \
+             AND deleted_at IS NULL",
+            [original_row_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(CoreError::NotFound)?;
+    let (cost_id, qty, cur): (String, i64, i64) = ctx
+        .tx
+        .query_row(
+            "SELECT id, qty_milli, value FROM product_cost WHERE product_id = ?1 \
+             AND deleted_at IS NULL",
+            [&product_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?
+        .ok_or(CoreError::NotFound)?;
+    let mut new_value = cur
+        .checked_sub(value)
+        .ok_or_else(|| CoreError::validation("amount", "vượt giới hạn cho phép"))?;
+    let s = ctx.stamp();
+    let insert = |delta: i64| {
+        ctx.tx.execute(
+            "INSERT INTO stock_ledger(id, store_id, created_at, updated_at, row_version, \
+             updated_by_device, product_id, lot_id, qty_delta_milli, value_delta, kind, \
+             ref_type, ref_id, ref_line_id, user_id, device_id) \
+             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, 0, ?8, 'cost_adjust', ?9, ?10, ?11, ?12, ?5)",
+            params![
+                new_id(),
+                ctx.store_id,
+                s.now,
+                s.row_version,
+                s.device_id,
+                product_id,
+                lot_id,
+                delta,
+                ref_type,
+                ref_id,
+                ref_line_id,
+                ctx.actor.user_id
+            ],
+        )
+    };
+    insert(-value)?;
+    if (qty >= 0 && new_value < 0) || (qty == 0 && new_value != 0) {
+        insert(-new_value)?;
+        new_value = 0;
+    }
+    ctx.tx.execute(
+        "UPDATE product_cost SET value = ?1, updated_at = ?2, row_version = ?3, \
+         updated_by_device = ?4 WHERE id = ?5",
+        params![new_value, s.now, s.row_version, s.device_id, cost_id],
+    )?;
+    Ok(())
+}
+
 /// Một chỗ số dư lệch khỏi tổng sổ kho. Dòng có `lot_id` hoặc không có giá trị là lệch tồn
 /// theo lô; dòng có `expected_value` / `actual_value` là lệch tồn và giá trị theo sản phẩm.
 #[derive(Debug, Clone, PartialEq, Eq)]

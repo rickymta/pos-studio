@@ -1076,3 +1076,78 @@ fn discounts_need_edit_cost_but_echoing_unchanged_values_does_not() {
         .is_ok()
     );
 }
+
+#[test]
+fn cancel_also_reverses_cost_adjust_rows() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    let p = product(&mut e, "Sữa", true, &[]);
+    // Dựng trạng thái tồn âm (M2 không tạo được qua API): lô X tồn -2000, giá trị -20000.
+    let (store, dev) = (e.ids.store_id.clone(), e.ids.device_id.clone());
+    let c = e.db.conn();
+    c.execute(
+        "INSERT INTO lots(id, store_id, created_at, updated_at, row_version, updated_by_device, \
+         product_id, lot_no, expiry_date) VALUES ('lotx', ?1, 't', 't', 'v1', ?2, ?3, NULL, '2029-01-01')",
+        rusqlite::params![store, dev, p],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO stock_lots(id, store_id, created_at, updated_at, row_version, \
+         updated_by_device, product_id, lot_id, qty_milli) VALUES ('sl1', ?1, 't', 't', 'v2', ?2, ?3, 'lotx', -2000)",
+        rusqlite::params![store, dev, p],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO product_cost(id, store_id, created_at, updated_at, row_version, \
+         updated_by_device, product_id, qty_milli, value, last_unit_cost) \
+         VALUES ('pc1', ?1, 't', 't', 'v3', ?2, ?3, -2000, -20000, 10000)",
+        rusqlite::params![store, dev, p],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO stock_ledger(id, store_id, created_at, updated_at, row_version, \
+         updated_by_device, product_id, lot_id, qty_delta_milli, value_delta, kind) \
+         VALUES ('sg1', ?1, 't', 't', 'v4', ?2, ?3, 'lotx', -2000, -20000, 'opening')",
+        rusqlite::params![store, dev, p],
+    )
+    .unwrap();
+    assert!(ledger::verify_balances(&e.db, &owner).unwrap().is_empty());
+
+    // Nhập 2000 (2 chai) giá 30000 vào lô khác: tồn về 0, value 10000 -> cost_adjust -10000.
+    let o = draft(&mut e, None);
+    let mut l = line(&p, 2000, Some(15_000));
+    l.unit_id = Some(unit_id(&e, &p, "chai"));
+    l.expiry_date = Some("2030-01-01".into());
+    let o = orders::add_line(&mut e.db, &owner, &o.id, l).unwrap();
+    orders::update_header(
+        &mut e.db,
+        &owner,
+        &o.id,
+        PurchaseHeaderPatch {
+            paid: Some(30_000),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    orders::complete(&mut e.db, &owner, &o.id).unwrap();
+    assert_eq!(cost_of(&e, &p), (0, 0));
+    assert_eq!(
+        count(
+            &e,
+            "SELECT COUNT(*) FROM stock_ledger WHERE kind = 'cost_adjust' AND value_delta = -10000"
+        ),
+        1
+    );
+    assert!(ledger::verify_balances(&e.db, &owner).unwrap().is_empty());
+
+    orders::cancel(&mut e.db, &owner, &o.id).unwrap();
+    assert_eq!(cost_of(&e, &p), (-2000, -20000));
+    assert_eq!(
+        count(
+            &e,
+            "SELECT COUNT(*) FROM stock_ledger WHERE kind = 'cost_adjust' AND value_delta = 10000"
+        ),
+        1
+    );
+    assert!(ledger::verify_balances(&e.db, &owner).unwrap().is_empty());
+}
