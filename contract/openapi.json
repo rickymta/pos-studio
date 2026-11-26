@@ -3535,6 +3535,13 @@
           }
         }
       },
+      "SizeParam": {
+        "type": "string",
+        "enum": [
+          "full",
+          "thumb"
+        ]
+      },
       "StoreInfoDto": {
         "type": "object",
         "required": [

@@ -174,6 +174,7 @@ impl Modify for SecuritySchemes {
         dto::ProductRequest,
         dto::UploadImageRequest,
         dto::ImageBytes,
+        routes::images::SizeParam,
         dto::ReorderImagesRequest,
     )),
     modifiers(&SecuritySchemes)

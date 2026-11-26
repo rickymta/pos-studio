@@ -1,0 +1,123 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { useApi } from '@/lib/api/hooks';
+import type { components } from '@/lib/api/schema';
+import { vi } from '@/locales/vi';
+import { useSession } from '@/stores/session';
+
+type SetupRequest = components['schemas']['SetupRequest'];
+type SetupResponse = components['schemas']['SetupResponse'];
+
+const input =
+  'mt-1 w-full rounded border border-slate-300 bg-white px-3 py-2 outline-none focus:border-blue-500';
+
+export function SetupPage() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const [storeName, setStoreName] = useState('');
+  const [username, setUsername] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!storeName.trim() || !username.trim() || !displayName.trim() || !password) {
+      setError(vi.setup.required);
+      return;
+    }
+    if (password !== again) {
+      setError(vi.setup.mismatch);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const body: SetupRequest = {
+        store_name: storeName.trim(),
+        owner_username: username.trim(),
+        owner_display_name: displayName.trim(),
+        owner_password: password,
+        device_name: vi.setup.deviceName,
+      };
+      const out = await api.post<SetupResponse>('/api/v1/setup', body);
+      useSession.getState().setDevice(out.device_token);
+      await queryClient.invalidateQueries({ queryKey: ['health'] });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : vi.error.unknown);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex h-full items-center justify-center">
+      <form
+        onSubmit={(e) => void submit(e)}
+        className="w-96 space-y-3 rounded-lg bg-white p-6 shadow"
+      >
+        <h1 className="text-lg font-semibold">{vi.setup.title}</h1>
+        <label className="block">
+          {vi.setup.storeName}
+          <input
+            className={input}
+            value={storeName}
+            onChange={(e) => setStoreName(e.target.value)}
+          />
+        </label>
+        <label className="block">
+          {vi.setup.username}
+          <input
+            className={input}
+            autoComplete="username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+          />
+        </label>
+        <label className="block">
+          {vi.setup.displayName}
+          <input
+            className={input}
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+          />
+        </label>
+        <label className="block">
+          {vi.setup.password}
+          <input
+            className={input}
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </label>
+        <label className="block">
+          {vi.setup.passwordAgain}
+          <input
+            className={input}
+            type="password"
+            autoComplete="new-password"
+            value={again}
+            onChange={(e) => setAgain(e.target.value)}
+          />
+        </label>
+        {error && (
+          <p role="alert" className="text-red-600">
+            {error}
+          </p>
+        )}
+        <button
+          type="submit"
+          disabled={busy}
+          className="w-full rounded bg-blue-600 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+        >
+          {vi.setup.submit}
+        </button>
+      </form>
+    </div>
+  );
+}

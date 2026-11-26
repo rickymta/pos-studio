@@ -1,0 +1,61 @@
+// Mọi chuỗi giao diện gom tại đây (giao diện chỉ có tiếng Việt).
+export const vi = {
+  app: { name: 'POS Studio', loading: 'Đang tải…' },
+  common: {
+    save: 'Lưu',
+    cancel: 'Huỷ',
+    retry: 'Thử lại',
+    logout: 'Đăng xuất',
+    noPermission: 'Bạn không có quyền xem mục này',
+    comingSoon: 'Sẽ có ở bản sau',
+    underConstruction: 'Mục này đang được xây dựng.',
+  },
+  nav: {
+    products: 'Hàng hoá',
+    categories: 'Nhóm hàng',
+    suppliers: 'Nhà cung cấp',
+    users: 'Người dùng',
+    settings: 'Cài đặt',
+  },
+  mode: {
+    title: 'Chọn chế độ cho thiết bị này',
+    main: 'Máy chính',
+    mainDesc: 'Lưu dữ liệu cửa hàng và phục vụ các thiết bị khác.',
+    counter: 'Máy bán phụ',
+    mobile: 'Điện thoại',
+    failed: 'Không đặt được chế độ máy',
+  },
+  connection: {
+    portInUse: 'Cổng của máy chính đang bị chương trình khác dùng.',
+    serverStartFailed: 'Không khởi động được máy chủ của máy chính.',
+    unreachable: 'Không kết nối được máy chính',
+  },
+  versionMismatch: (server: string) =>
+    `Cần cập nhật ứng dụng trên thiết bị này lên bản phù hợp với máy chính (API ${server})`,
+  setup: {
+    title: 'Thiết lập cửa hàng',
+    storeName: 'Tên cửa hàng',
+    username: 'Tên đăng nhập',
+    displayName: 'Tên hiển thị',
+    password: 'Mật khẩu',
+    passwordAgain: 'Nhập lại mật khẩu',
+    deviceName: 'Máy chính',
+    submit: 'Tạo cửa hàng',
+    mismatch: 'Hai mật khẩu không khớp',
+    required: 'Vui lòng điền đủ thông tin',
+  },
+  login: {
+    title: 'Đăng nhập',
+    username: 'Tên đăng nhập',
+    password: 'Mật khẩu',
+    pin: 'Mã PIN',
+    usePin: 'Dùng mã PIN',
+    usePassword: 'Dùng mật khẩu',
+    submit: 'Đăng nhập',
+    locked: (secs: number) => `Đăng nhập sai quá nhiều lần, thử lại sau ${secs} giây`,
+  },
+  error: {
+    NETWORK_ERROR: 'Không kết nối được máy chính',
+    unknown: 'Đã có lỗi xảy ra',
+  },
+} as const;
