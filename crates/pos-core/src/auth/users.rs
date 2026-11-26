@@ -243,6 +243,7 @@ pub fn update_user(
         if was_owner || becomes_owner {
             require_owner(ctx.tx, ctx.actor)?;
         }
+        require_role_scope(ctx.tx, ctx.actor, &before.role_id)?;
         if role_id != before.role_id {
             require_role_scope(ctx.tx, ctx.actor, &role_id)?;
         }
@@ -296,6 +297,7 @@ pub fn set_password(
         if is_owner_role(ctx.tx, &target.role_id)? {
             require_owner(ctx.tx, ctx.actor)?;
         }
+        require_role_scope(ctx.tx, ctx.actor, &target.role_id)?;
         let s = ctx.stamp();
         ctx.tx.execute(
             "UPDATE users SET password_hash = ?1, updated_at = ?2, row_version = ?3, \
@@ -307,7 +309,7 @@ pub fn set_password(
     })
 }
 
-/// Đặt hoặc xoá (`None`) PIN. Không huỷ phiên.
+/// Đặt hoặc xoá (`None`) PIN; huỷ mọi phiên đang đăng nhập của user đó.
 pub fn set_pin(
     db: &mut Db,
     actor: &Actor,
@@ -324,12 +326,14 @@ pub fn set_pin(
         if is_owner_role(ctx.tx, &before.role_id)? {
             require_owner(ctx.tx, ctx.actor)?;
         }
+        require_role_scope(ctx.tx, ctx.actor, &before.role_id)?;
         let s = ctx.stamp();
         ctx.tx.execute(
             "UPDATE users SET pin_hash = ?1, updated_at = ?2, row_version = ?3, \
              updated_by_device = ?4 WHERE id = ?5",
             params![hash, s.now, s.row_version, s.device_id, id],
         )?;
+        revoke_user_sessions(ctx.tx, id)?;
         let after = get_user_info(ctx.tx, id)?;
         audit::record(
             ctx,

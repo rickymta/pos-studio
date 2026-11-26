@@ -1118,3 +1118,97 @@ fn user_validation_rules() {
         1
     );
 }
+
+/// Người quản lý riêng (không phải `thu_kho`): có `system.users` nhưng không có
+/// `product.view_cost`.
+fn separate_manager(db: &mut Db, ids: &SeedIds) -> Actor {
+    let owner = actor_for(db, &ids.owner_user_id);
+    let mut grants: Vec<PermissionGrant> = [
+        Permission::SystemUsers,
+        Permission::ProductView,
+        Permission::SaleSell,
+        Permission::SaleReturn,
+        Permission::PartnerView,
+        Permission::PartnerEdit,
+        Permission::CashShift,
+    ]
+    .into_iter()
+    .map(|permission| PermissionGrant {
+        permission,
+        value: None,
+    })
+    .collect();
+    grants.push(PermissionGrant {
+        permission: Permission::SaleDiscount,
+        value: Some(10),
+    });
+    let role = roles::create_role(db, &owner, "Quản lý riêng", grants).unwrap();
+    let u = users::create_user(
+        db,
+        &owner,
+        NewUser {
+            username: "quan_ly".into(),
+            display_name: "Quản lý".into(),
+            password: "matkhau123".into(),
+            role_id: role.id,
+            pin: None,
+        },
+    )
+    .unwrap();
+    actor_for(db, &u.id)
+}
+
+#[test]
+fn non_owner_cannot_take_over_user_with_wider_role() {
+    let (mut db, ids) = seeded_db();
+    let mgr = separate_manager(&mut db, &ids);
+
+    // thu_kho có quyền xem giá vốn mà quản lý không có.
+    denied_users(users::set_password(
+        &mut db,
+        &mgr,
+        &ids.warehouse_user_id,
+        "matkhaumoi1",
+    ));
+    denied_users(users::set_pin(
+        &mut db,
+        &mgr,
+        &ids.warehouse_user_id,
+        Some("1234".into()),
+    ));
+    denied_users(users::update_user(
+        &mut db,
+        &mgr,
+        &ids.warehouse_user_id,
+        UserPatch {
+            active: Some(false),
+            ..Default::default()
+        },
+    ));
+    // Người dùng trong phạm vi (thu ngân) thì được.
+    users::set_password(&mut db, &mgr, &ids.cashier_user_id, "matkhaumoi1").unwrap();
+    users::set_pin(&mut db, &mgr, &ids.cashier_user_id, Some("1234".into())).unwrap();
+    users::update_user(
+        &mut db,
+        &mgr,
+        &ids.cashier_user_id,
+        UserPatch {
+            active: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn set_pin_revokes_target_sessions() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let out = login(&mut db, &ids, "thu_ngan", T0);
+    assert!(auth_code(&mut db, &ids, &out.session_token, T0 + 1).is_ok());
+    users::set_pin(&mut db, &owner, &ids.cashier_user_id, Some("4321".into())).unwrap();
+    assert_eq!(
+        auth_code(&mut db, &ids, &out.session_token, T0 + 2).unwrap_err(),
+        "UNAUTHENTICATED"
+    );
+}
