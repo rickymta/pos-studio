@@ -1,7 +1,10 @@
 //! Danh mục hàng hoá: ngành hàng, danh mục, nhà cung cấp (và các phần của Task 6+).
 
 pub mod categories;
+pub mod images;
 pub mod industries;
+pub mod products;
+pub mod search;
 pub mod suppliers;
 
 use base64::Engine;

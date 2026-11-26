@@ -11,7 +11,10 @@ use crate::error::CoreError;
 use crate::hlc::Hlc;
 
 /// Danh sách migration, đánh số liên tục từ 1; số hiện tại nằm ở `PRAGMA user_version`.
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_init.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../migrations/0001_init.sql")),
+    (2, include_str!("../migrations/0002_product_search.sql")),
+];
 
 /// Khoá `settings` lưu `store_id` (giá trị là chuỗi JSON).
 const STORE_ID_KEY: &str = "store_id";
@@ -202,6 +205,9 @@ fn migrate(conn: &mut Connection) -> Result<(), CoreError> {
     for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v > current) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
+        if *version == 2 {
+            backfill_supplier_search_text(&tx)?;
+        }
         tx.execute(
             "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
             rusqlite::params![
@@ -211,6 +217,23 @@ fn migrate(conn: &mut Connection) -> Result<(), CoreError> {
         )?;
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
+    }
+    Ok(())
+}
+
+/// Điền `suppliers.search_text` cho các dòng có sẵn khi lên migration 0002.
+fn backfill_supplier_search_text(conn: &Connection) -> Result<(), CoreError> {
+    let rows: Vec<(String, String)> = {
+        let mut stmt =
+            conn.prepare("SELECT id, name || ' ' || code || ' ' || phone FROM suppliers")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?
+    };
+    for (id, text) in rows {
+        conn.execute(
+            "UPDATE suppliers SET search_text = ?1 WHERE id = ?2",
+            rusqlite::params![crate::text::normalize_search(&text), id],
+        )?;
     }
     Ok(())
 }

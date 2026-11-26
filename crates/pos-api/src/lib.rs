@@ -122,6 +122,12 @@ impl Modify for SecuritySchemes {
         routes::suppliers::create,
         routes::suppliers::update,
         routes::suppliers::delete,
+        routes::products::list,
+        routes::products::create,
+        routes::products::get,
+        routes::products::update,
+        routes::products::delete,
+        routes::products::barcode,
     ),
     components(schemas(
         error::ErrorBody,
@@ -153,6 +159,14 @@ impl Modify for SecuritySchemes {
         dto::SupplierPage,
         dto::CreateSupplierRequest,
         dto::UpdateSupplierRequest,
+        dto::ProductUnitDto,
+        dto::ProductImageDto,
+        dto::ProductDto,
+        dto::ProductListItemDto,
+        dto::ProductPage,
+        dto::BarcodeHitDto,
+        dto::ProductUnitRequest,
+        dto::ProductRequest,
     )),
     modifiers(&SecuritySchemes)
 )]
@@ -195,7 +209,9 @@ async fn not_found() -> ApiError {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    use routes::{auth, categories, health, industries, roles, setup, store, suppliers, users};
+    use routes::{
+        auth, categories, health, industries, products, roles, setup, store, suppliers, users,
+    };
     Router::new()
         .route("/api/v1/health", get(health::health))
         .route("/api/v1/setup", post(setup::setup))
@@ -242,6 +258,17 @@ pub fn build_router(state: AppState) -> Router {
                 .patch(suppliers::update)
                 .delete(suppliers::delete),
         )
+        .route(
+            "/api/v1/products",
+            get(products::list).post(products::create),
+        )
+        .route(
+            "/api/v1/products/{id}",
+            get(products::get)
+                .put(products::update)
+                .delete(products::delete),
+        )
+        .route("/api/v1/barcodes/{code}", get(products::barcode))
         .fallback(not_found)
         .layer(cors())
         .with_state(state)

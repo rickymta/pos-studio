@@ -4,6 +4,7 @@ pub mod auth;
 pub mod categories;
 pub mod health;
 pub mod industries;
+pub mod products;
 pub mod roles;
 pub mod setup;
 pub mod store;

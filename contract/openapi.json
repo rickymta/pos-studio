@@ -149,6 +149,75 @@
         ]
       }
     },
+    "/api/v1/barcodes/{code}": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Tra mã vạch (UPC-A và EAN-13 cùng tìm ra một hàng); không thấy thì 404 `NOT_FOUND`.",
+        "operationId": "barcode",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "description": "Mã vạch",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarcodeHitDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/categories": {
       "get": {
         "tags": [
@@ -731,6 +800,439 @@
             }
           },
           "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/products": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Danh sách / tìm kiếm sản phẩm; cần quyền `product.view`.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "path",
+            "description": "Tìm theo tên, mã hàng, thương hiệu (không dấu, theo tiền tố) hoặc mã vạch chính xác.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "industry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "category_id",
+            "in": "path",
+            "description": "Gồm cả các danh mục con.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "active",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "path",
+            "description": "`next_cursor` của trang trước.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Tạo sản phẩm cùng đơn vị tính và mã vạch; cần quyền `product.edit`.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "DUPLICATE_BARCODE, DUPLICATE_SKU hoặc DUPLICATE_SCALE_PLU",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/products/{id}": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Chi tiết sản phẩm; cần quyền `product.view` (giá nhập chỉ có khi có `product.view_cost`).",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID sản phẩm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Thay toàn bộ sản phẩm; cần `product.edit`, đổi giá bán cần thêm `product.edit_price`.",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID sản phẩm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "DUPLICATE_BARCODE, DUPLICATE_SKU hoặc DUPLICATE_SCALE_PLU",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Xoá mềm sản phẩm cùng đơn vị và mã vạch; cần quyền `product.delete`.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID sản phẩm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Đã xoá"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
             "description": "",
             "content": {
               "application/json": {
@@ -1875,6 +2377,45 @@
   },
   "components": {
     "schemas": {
+      "BarcodeHitDto": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "unit_id",
+          "unit_name",
+          "factor_milli",
+          "sale_price",
+          "product_name"
+        ],
+        "properties": {
+          "factor_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "primary_image_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": "string"
+          },
+          "sale_price": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unit_id": {
+            "type": "string"
+          },
+          "unit_name": {
+            "type": "string"
+          }
+        }
+      },
       "CategoryDto": {
         "type": "object",
         "required": [
@@ -2216,6 +2757,364 @@
           "label": {
             "type": "string",
             "description": "Nhãn tiếng Việt."
+          }
+        }
+      },
+      "ProductDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "sku",
+          "name",
+          "base_unit",
+          "track_lot",
+          "is_weighed",
+          "min_stock_milli",
+          "description",
+          "active",
+          "units",
+          "images",
+          "updated_at"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "base_unit": {
+            "type": "string"
+          },
+          "brand": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductImageDto"
+            }
+          },
+          "is_weighed": {
+            "type": "boolean"
+          },
+          "min_stock_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "primary_image_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scale_plu": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sku": {
+            "type": "string"
+          },
+          "track_lot": {
+            "type": "boolean"
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductUnitDto"
+            }
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "ProductImageDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "sort",
+          "is_primary"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "is_primary": {
+            "type": "boolean"
+          },
+          "sort": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ProductListItemDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "sku",
+          "name",
+          "base_unit",
+          "default_sale_unit_name",
+          "default_sale_price",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "base_unit": {
+            "type": "string"
+          },
+          "default_sale_price": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "default_sale_unit_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "primary_image_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sku": {
+            "type": "string"
+          }
+        }
+      },
+      "ProductPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductListItemDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
+      "ProductRequest": {
+        "type": "object",
+        "description": "Thân của `POST /products` và `PUT /products/{id}` (PUT thay toàn bộ).",
+        "required": [
+          "name",
+          "base_unit",
+          "units"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "default": true
+          },
+          "base_unit": {
+            "type": "string"
+          },
+          "brand": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_weighed": {
+            "type": "boolean"
+          },
+          "min_stock_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scale_plu": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bắt buộc (4–6 chữ số) khi `is_weighed`, ngược lại phải vắng."
+          },
+          "sku": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Để trống thì tự sinh (tạo mới) hoặc giữ nguyên (sửa)."
+          },
+          "track_lot": {
+            "type": "boolean"
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductUnitRequest"
+            }
+          }
+        }
+      },
+      "ProductUnitDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "factor_milli",
+          "sale_price",
+          "for_purchase",
+          "for_sale",
+          "is_default_purchase",
+          "is_default_sale",
+          "sort",
+          "barcodes"
+        ],
+        "properties": {
+          "barcodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "factor_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số phần nghìn đơn vị cơ bản trong một đơn vị này; đơn vị cơ bản có 1000."
+          },
+          "for_purchase": {
+            "type": "boolean"
+          },
+          "for_sale": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_default_purchase": {
+            "type": "boolean"
+          },
+          "is_default_sale": {
+            "type": "boolean"
+          },
+          "last_purchase_price": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Giá nhập gần nhất; bị bỏ hẳn khỏi JSON nếu người xem thiếu quyền `product.view_cost`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "sale_price": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sort": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ProductUnitRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "factor_milli",
+          "sale_price",
+          "for_purchase",
+          "for_sale",
+          "is_default_purchase",
+          "is_default_sale"
+        ],
+        "properties": {
+          "barcodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "factor_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "for_purchase": {
+            "type": "boolean"
+          },
+          "for_sale": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Có `id` = sửa đơn vị có sẵn (khi PUT); vắng = đơn vị mới."
+          },
+          "is_default_purchase": {
+            "type": "boolean"
+          },
+          "is_default_sale": {
+            "type": "boolean"
+          },
+          "last_purchase_price": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Vắng thì giữ giá trị cũ (đơn vị mới: 0). Bị bỏ qua nếu người gọi thiếu `product.view_cost`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "sale_price": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

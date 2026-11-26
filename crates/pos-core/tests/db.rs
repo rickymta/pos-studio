@@ -63,12 +63,12 @@ fn insert_industry(ctx: &pos_core::db::WriteCtx, id: &str, name: &str) -> Result
 #[test]
 fn open_in_memory_applies_all_migrations() {
     let db = Db::open_in_memory().unwrap();
-    assert_eq!(db.schema_version(), 1);
+    assert_eq!(db.schema_version(), 2);
     let versions: i64 = db
         .conn()
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(versions, 1);
+    assert_eq!(versions, 2);
     assert_eq!(db.store_id(), None);
 }
 
@@ -94,7 +94,7 @@ fn file_db_uses_wal_and_foreign_keys() {
     drop(db);
     // Mở lại file đã migrate: không chạy lại migration, không lỗi.
     let db = Db::open(&dir.path().join("pos.db")).unwrap();
-    assert_eq!(db.schema_version(), 1);
+    assert_eq!(db.schema_version(), 2);
 }
 
 #[test]
@@ -134,6 +134,13 @@ fn every_business_table_has_sync_columns_and_triggers() {
         "doc_sequences",
         "device_presence",
         "login_attempts",
+        // FTS5 (virtual table và bảng bóng của nó): cục bộ, không đồng bộ.
+        "product_search",
+        "product_search_data",
+        "product_search_idx",
+        "product_search_content",
+        "product_search_docsize",
+        "product_search_config",
     ];
     let mut synced = 0;
     for t in tables(&db) {

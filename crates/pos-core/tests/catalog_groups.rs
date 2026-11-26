@@ -208,3 +208,87 @@ fn permissions_are_enforced_in_core() {
     assert!(industries::create(&mut db, &warehouse, "X", None).is_ok());
     assert!(suppliers::create(&mut db, &cashier, supplier("NCC")).is_ok());
 }
+
+#[test]
+fn supplier_search_ignores_diacritics_and_case() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    suppliers::create(&mut db, &owner, supplier("Công ty Đường Biên Hoà")).unwrap();
+    suppliers::create(&mut db, &owner, supplier("Công ty Sữa")).unwrap();
+    let find = |q: &str| {
+        suppliers::list(&db, &owner, Some(q), None, 50)
+            .unwrap()
+            .items
+            .len()
+    };
+    assert_eq!(find("cong ty"), 2);
+    assert_eq!(find("DUONG bien"), 1);
+    assert_eq!(find("đường"), 1);
+    assert_eq!(find("ncc000002"), 1);
+    assert_eq!(find("zzz"), 0);
+}
+
+#[test]
+fn migration_0002_backfills_supplier_search_text() {
+    use pos_core::auth::setup::{SetupInput, setup_store};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pos.db");
+    {
+        let mut db = pos_core::db::Db::open(&path).unwrap();
+        setup_store(
+            &mut db,
+            SetupInput {
+                store_name: "Tạp hoá".into(),
+                owner_username: "chu".into(),
+                owner_display_name: "Chủ".into(),
+                owner_password: "matkhau123".into(),
+                device_name: "Máy chính".into(),
+            },
+        )
+        .unwrap();
+        let owner = actor_for(&db, &{
+            let id: String = db
+                .conn()
+                .query_row("SELECT id FROM users", [], |r| r.get(0))
+                .unwrap();
+            id
+        });
+        let mut db = db;
+        suppliers::create(&mut db, &owner, supplier("Nhà phân phối Đại Việt")).unwrap();
+    }
+    // Đưa DB về trạng thái trước migration 0002.
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "DROP TABLE product_search; DROP TRIGGER suppliers_cl_upd; DROP INDEX products_search_text_idx; \
+             ALTER TABLE suppliers DROP COLUMN search_text; \
+             DELETE FROM schema_migrations WHERE version = 2; PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        let before: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM change_log WHERE table_name = 'suppliers'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(before, 1);
+    }
+    let db = pos_core::db::Db::open(&path).unwrap();
+    assert_eq!(db.schema_version(), 2);
+    let text: String = db
+        .conn()
+        .query_row("SELECT search_text FROM suppliers", [], |r| r.get(0))
+        .unwrap();
+    assert!(text.starts_with("nha phan phoi dai viet"), "{text}");
+    // Điền lại không sinh change_log.
+    let after: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM change_log WHERE table_name = 'suppliers'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(after, 1);
+}

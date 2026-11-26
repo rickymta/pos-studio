@@ -1,13 +1,15 @@
 //! DTO của API (JSON) và chuyển đổi từ kiểu của `pos-core`.
 
-use pos_core::auth::Permission;
 use pos_core::auth::roles::{PermissionGrant, RoleInfo};
 use pos_core::auth::session::LoginOutput;
 use pos_core::auth::setup::SetupOutput;
 use pos_core::auth::users::UserInfo;
+use pos_core::auth::{Actor, Permission};
 use pos_core::catalog::Page;
 use pos_core::catalog::categories::Category;
 use pos_core::catalog::industries::Industry;
+use pos_core::catalog::products::{Product, ProductInput, ProductUnitInput};
+use pos_core::catalog::search::{BarcodeHit, ProductListItem};
 use pos_core::catalog::suppliers::Supplier;
 use pos_core::error::CoreError;
 use pos_core::store::StoreInfo;
@@ -389,4 +391,262 @@ pub struct UpdateSupplierRequest {
     #[schema(value_type = Option<String>, nullable)]
     pub tax_code: Option<Option<String>>,
     pub note: Option<String>,
+}
+
+// ===== Sản phẩm =====
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProductUnitDto {
+    pub id: String,
+    pub name: String,
+    /// Số phần nghìn đơn vị cơ bản trong một đơn vị này; đơn vị cơ bản có 1000.
+    pub factor_milli: i64,
+    pub sale_price: i64,
+    /// Giá nhập gần nhất; bị bỏ hẳn khỏi JSON nếu người xem thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_purchase_price: Option<i64>,
+    pub for_purchase: bool,
+    pub for_sale: bool,
+    pub is_default_purchase: bool,
+    pub is_default_sale: bool,
+    pub sort: i64,
+    pub barcodes: Vec<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProductImageDto {
+    pub id: String,
+    pub sort: i64,
+    pub is_primary: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProductDto {
+    pub id: String,
+    pub sku: String,
+    pub name: String,
+    pub category_id: Option<String>,
+    pub brand: Option<String>,
+    pub base_unit: String,
+    pub track_lot: bool,
+    pub is_weighed: bool,
+    pub scale_plu: Option<String>,
+    pub min_stock_milli: i64,
+    pub description: String,
+    pub active: bool,
+    pub units: Vec<ProductUnitDto>,
+    pub images: Vec<ProductImageDto>,
+    pub primary_image_id: Option<String>,
+    pub updated_at: String,
+}
+
+impl ProductDto {
+    /// Lọc trường theo quyền của người xem: thiếu `product.view_cost` thì không có giá nhập.
+    pub fn from_product(p: Product, actor: &Actor) -> ProductDto {
+        let see_cost = actor.permissions.contains(&Permission::ProductViewCost);
+        ProductDto {
+            id: p.id,
+            sku: p.sku,
+            name: p.name,
+            category_id: p.category_id,
+            brand: p.brand,
+            base_unit: p.base_unit,
+            track_lot: p.track_lot,
+            is_weighed: p.is_weighed,
+            scale_plu: p.scale_plu,
+            min_stock_milli: p.min_stock_milli,
+            description: p.description,
+            active: p.active,
+            units: p
+                .units
+                .into_iter()
+                .map(|u| ProductUnitDto {
+                    id: u.id,
+                    name: u.name,
+                    factor_milli: u.factor_milli,
+                    sale_price: u.sale_price,
+                    last_purchase_price: see_cost.then_some(u.last_purchase_price),
+                    for_purchase: u.for_purchase,
+                    for_sale: u.for_sale,
+                    is_default_purchase: u.is_default_purchase,
+                    is_default_sale: u.is_default_sale,
+                    sort: u.sort,
+                    barcodes: u.barcodes,
+                })
+                .collect(),
+            images: p
+                .images
+                .into_iter()
+                .map(|i| ProductImageDto {
+                    id: i.id,
+                    sort: i.sort,
+                    is_primary: i.is_primary,
+                })
+                .collect(),
+            primary_image_id: p.primary_image_id,
+            updated_at: p.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProductListItemDto {
+    pub id: String,
+    pub sku: String,
+    pub name: String,
+    pub base_unit: String,
+    pub default_sale_unit_name: String,
+    pub default_sale_price: i64,
+    pub primary_image_id: Option<String>,
+    pub active: bool,
+}
+
+impl From<ProductListItem> for ProductListItemDto {
+    fn from(i: ProductListItem) -> Self {
+        ProductListItemDto {
+            id: i.id,
+            sku: i.sku,
+            name: i.name,
+            base_unit: i.base_unit,
+            default_sale_unit_name: i.default_sale_unit_name,
+            default_sale_price: i.default_sale_price,
+            primary_image_id: i.primary_image_id,
+            active: i.active,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProductPage {
+    pub items: Vec<ProductListItemDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<ProductListItem>> for ProductPage {
+    fn from(p: Page<ProductListItem>) -> Self {
+        ProductPage {
+            items: p.items.into_iter().map(Into::into).collect(),
+            next_cursor: p.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BarcodeHitDto {
+    pub product_id: String,
+    pub unit_id: String,
+    pub unit_name: String,
+    pub factor_milli: i64,
+    pub sale_price: i64,
+    pub product_name: String,
+    pub primary_image_id: Option<String>,
+}
+
+impl From<BarcodeHit> for BarcodeHitDto {
+    fn from(h: BarcodeHit) -> Self {
+        BarcodeHitDto {
+            product_id: h.product_id,
+            unit_id: h.unit_id,
+            unit_name: h.unit_name,
+            factor_milli: h.factor_milli,
+            sale_price: h.sale_price,
+            product_name: h.product_name,
+            primary_image_id: h.primary_image_id,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ProductUnitRequest {
+    /// Có `id` = sửa đơn vị có sẵn (khi PUT); vắng = đơn vị mới.
+    pub id: Option<String>,
+    pub name: String,
+    pub factor_milli: i64,
+    pub sale_price: i64,
+    /// Vắng thì giữ giá trị cũ (đơn vị mới: 0). Bị bỏ qua nếu người gọi thiếu `product.view_cost`.
+    pub last_purchase_price: Option<i64>,
+    pub for_purchase: bool,
+    pub for_sale: bool,
+    pub is_default_purchase: bool,
+    pub is_default_sale: bool,
+    #[serde(default)]
+    pub barcodes: Vec<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Thân của `POST /products` và `PUT /products/{id}` (PUT thay toàn bộ).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ProductRequest {
+    /// Để trống thì tự sinh (tạo mới) hoặc giữ nguyên (sửa).
+    pub sku: Option<String>,
+    pub name: String,
+    pub category_id: Option<String>,
+    pub brand: Option<String>,
+    pub base_unit: String,
+    #[serde(default)]
+    pub track_lot: bool,
+    #[serde(default)]
+    pub is_weighed: bool,
+    /// Bắt buộc (4–6 chữ số) khi `is_weighed`, ngược lại phải vắng.
+    pub scale_plu: Option<String>,
+    #[serde(default)]
+    pub min_stock_milli: i64,
+    pub description: Option<String>,
+    #[serde(default = "default_true")]
+    #[schema(default = true)]
+    pub active: bool,
+    pub units: Vec<ProductUnitRequest>,
+}
+
+impl ProductRequest {
+    /// Chuyển sang đầu vào của core. Giá nhập chỉ nhận từ người có `product.view_cost`;
+    /// còn lại giữ giá trị cũ của đơn vị (theo `id`) hoặc 0.
+    pub fn into_input(self, actor: &Actor, existing: Option<&Product>) -> ProductInput {
+        let see_cost = actor.permissions.contains(&Permission::ProductViewCost);
+        ProductInput {
+            sku: self.sku,
+            name: self.name,
+            category_id: self.category_id,
+            brand: self.brand,
+            base_unit: self.base_unit,
+            track_lot: self.track_lot,
+            is_weighed: self.is_weighed,
+            scale_plu: self.scale_plu,
+            min_stock_milli: self.min_stock_milli,
+            description: self.description,
+            active: self.active,
+            units: self
+                .units
+                .into_iter()
+                .map(|u| {
+                    let old = u
+                        .id
+                        .as_deref()
+                        .and_then(|id| existing.and_then(|p| p.units.iter().find(|x| x.id == id)));
+                    let kept = old.map_or(0, |x| x.last_purchase_price);
+                    let cost = if see_cost {
+                        u.last_purchase_price.unwrap_or(kept)
+                    } else {
+                        kept
+                    };
+                    ProductUnitInput {
+                        id: u.id,
+                        name: u.name,
+                        factor_milli: u.factor_milli,
+                        sale_price: u.sale_price,
+                        last_purchase_price: cost,
+                        for_purchase: u.for_purchase,
+                        for_sale: u.for_sale,
+                        is_default_purchase: u.is_default_purchase,
+                        is_default_sale: u.is_default_sale,
+                        barcodes: u.barcodes,
+                    }
+                })
+                .collect(),
+        }
+    }
 }

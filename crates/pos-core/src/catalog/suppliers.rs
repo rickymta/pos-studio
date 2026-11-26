@@ -9,6 +9,7 @@ use crate::auth::{Actor, Permission};
 use crate::db::{Db, next_code};
 use crate::error::CoreError;
 use crate::ids::new_id;
+use crate::text::normalize_search;
 
 const CODE_PREFIX: &str = "NCC";
 
@@ -97,6 +98,11 @@ fn clean_tax_code(value: Option<&str>) -> Result<Option<String>, CoreError> {
     }
 }
 
+/// `search_text` = tên + mã + điện thoại, đã bỏ dấu.
+fn search_text(name: &str, code: &str, phone: &str) -> String {
+    normalize_search(&format!("{name} {code} {phone}"))
+}
+
 fn code_taken(conn: &Connection, code: &str) -> Result<bool, CoreError> {
     let n: i64 = conn.query_row(
         "SELECT COUNT(*) FROM suppliers WHERE code = ?1 COLLATE NOCASE AND deleted_at IS NULL",
@@ -122,27 +128,21 @@ pub fn list(
     actor.require(Permission::PartnerView)?;
     let limit = clamp_limit(limit);
     let after = cursor.map(decode_cursor).transpose()?;
-    // Task 6 sẽ chuyển sang `normalize_search`; tạm dùng LIKE (thoát %, _, \).
-    let pattern = q.map(str::trim).filter(|s| !s.is_empty()).map(|s| {
-        let escaped = s
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_");
-        format!("%{escaped}%")
-    });
     let (after_code, after_id) = match &after {
         Some((c, i)) => (Some(c.as_str()), Some(i.as_str())),
         None => (None, None),
     };
+    // `q` đã bỏ dấu, chữ thường phải là một đoạn liền của `search_text` (tên + mã + điện thoại).
+    // `instr` so khớp nguyên văn nên `%` và `_` không cần thoát.
+    let needle = q.map(normalize_search).filter(|s| !s.is_empty());
     let mut stmt = db.conn().prepare(&format!(
         "SELECT {COLS} FROM suppliers WHERE deleted_at IS NULL \
-         AND (?1 IS NULL OR name LIKE ?1 ESCAPE '\\' OR phone LIKE ?1 ESCAPE '\\' \
-              OR code LIKE ?1 ESCAPE '\\') \
+         AND (?1 IS NULL OR instr(search_text, ?1) > 0) \
          AND (?2 IS NULL OR (code, id) > (?2, ?3)) \
          ORDER BY code, id LIMIT ?4"
     ))?;
     let mut items: Vec<Supplier> = stmt
-        .query_map(params![pattern, after_code, after_id, limit + 1], row)?
+        .query_map(params![needle, after_code, after_id, limit + 1], row)?
         .collect::<Result<_, _>>()?;
     let next_cursor = if items.len() as i64 > limit {
         items.truncate(limit as usize);
@@ -184,8 +184,8 @@ pub fn create(db: &mut Db, actor: &Actor, new: NewSupplier) -> Result<Supplier, 
         let s = ctx.stamp();
         ctx.tx.execute(
             "INSERT INTO suppliers(id, store_id, created_at, updated_at, row_version, \
-             updated_by_device, code, name, phone, address, tax_code, note, debt_balance) \
-             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0)",
+             updated_by_device, code, name, phone, address, tax_code, note, debt_balance, \
+             search_text) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12)",
             params![
                 id,
                 ctx.store_id,
@@ -197,7 +197,8 @@ pub fn create(db: &mut Db, actor: &Actor, new: NewSupplier) -> Result<Supplier, 
                 phone,
                 address,
                 tax_code,
-                note
+                note,
+                search_text(&name, &code, &phone)
             ],
         )?;
         let after = load(ctx.tx, &id)?;
@@ -246,16 +247,20 @@ pub fn update(
     };
     db.write(actor, |ctx| {
         let before = load(ctx.tx, id)?;
+        let new_name = name.as_deref().unwrap_or(&before.name);
+        let new_phone = phone.as_deref().unwrap_or(&before.phone);
         let s = ctx.stamp();
         ctx.tx.execute(
             "UPDATE suppliers SET name = ?1, phone = ?2, address = ?3, tax_code = ?4, note = ?5, \
-             updated_at = ?6, row_version = ?7, updated_by_device = ?8 WHERE id = ?9",
+             search_text = ?6, updated_at = ?7, row_version = ?8, updated_by_device = ?9 \
+             WHERE id = ?10",
             params![
-                name.as_deref().unwrap_or(&before.name),
-                phone.as_deref().unwrap_or(&before.phone),
+                new_name,
+                new_phone,
                 address.as_deref().unwrap_or(&before.address),
                 tax_code.as_ref().unwrap_or(&before.tax_code),
                 note.as_deref().unwrap_or(&before.note),
+                search_text(new_name, &before.code, new_phone),
                 s.now,
                 s.row_version,
                 s.device_id,
