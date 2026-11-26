@@ -52,23 +52,42 @@ impl Shell {
         }
     }
 
-    /// Khởi động server nhúng nếu đang ở chế độ máy chính và server chưa chạy.
-    fn start_server_if_main(&self) {
-        let port = {
-            let cfg = lock(&self.config);
-            if cfg.mode != Some(DeviceMode::Main) {
-                return;
+    /// Đưa server nhúng về đúng trạng thái mà cấu hình hiện tại yêu cầu.
+    fn reconcile_server(&self) {
+        let cfg = lock(&self.config).clone();
+        let current = lock(&self.server).as_ref().map(|h| h.local_addr.port());
+        match server_action(current, &cfg) {
+            ServerAction::Keep => {}
+            ServerAction::Stop => {
+                self.stop_server();
+                *lock(&self.error) = None;
             }
-            cfg.port
-        };
-        if lock(&self.server).is_some() {
-            return;
+            ServerAction::Start(port) => self.start_server(port, 1),
+            ServerAction::Restart(port) => {
+                self.stop_server();
+                // Cổng cũ được nhả sau khi server dừng êm nên có thể cần thử lại vài lần.
+                self.start_server(port, 10);
+            }
         }
-        let config = ServerConfig {
-            data_dir: self.data_dir.clone(),
-            bind: SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
-        };
-        match tauri::async_runtime::block_on(pos_api::serve(config)) {
+    }
+
+    fn start_server(&self, port: u16, attempts: u32) {
+        let mut result = Err("chưa thử".into());
+        for attempt in 0..attempts {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            let config = ServerConfig {
+                data_dir: self.data_dir.clone(),
+                bind: SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+            };
+            result = tauri::async_runtime::block_on(pos_api::serve(config));
+            match &result {
+                Err(e) if error_code(e) == "PORT_IN_USE" => {}
+                _ => break,
+            }
+        }
+        match result {
             Ok(handle) => {
                 *lock(&self.server) = Some(handle);
                 *lock(&self.error) = None;
@@ -84,6 +103,27 @@ impl Shell {
         if let Some(handle) = lock(&self.server).take() {
             let _ = handle.shutdown.send(());
         }
+    }
+}
+
+/// Việc cần làm với server nhúng để khớp cấu hình.
+#[derive(Debug, PartialEq, Eq)]
+enum ServerAction {
+    Keep,
+    Start(u16),
+    Stop,
+    Restart(u16),
+}
+
+/// `current` là cổng server đang chạy (nếu có).
+fn server_action(current: Option<u16>, cfg: &DeviceConfig) -> ServerAction {
+    let wanted = (cfg.mode == Some(DeviceMode::Main)).then_some(cfg.port);
+    match (current, wanted) {
+        (None, None) => ServerAction::Keep,
+        (None, Some(p)) => ServerAction::Start(p),
+        (Some(_), None) => ServerAction::Stop,
+        (Some(c), Some(p)) if c == p => ServerAction::Keep,
+        (Some(_), Some(p)) => ServerAction::Restart(p),
     }
 }
 
@@ -106,11 +146,7 @@ fn set_mode(
             .filter(|u| !u.is_empty());
         cfg.save(&shell.config_dir).map_err(|e| e.to_string())?;
     }
-    if mode == DeviceMode::Main {
-        shell.start_server_if_main();
-    } else {
-        *lock(&shell.error) = None;
-    }
+    shell.reconcile_server();
     Ok(shell.info())
 }
 
@@ -127,16 +163,11 @@ fn focus_main(app: &tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
-    // Hai máy chính cùng mở một thư mục dữ liệu sẽ tranh DB. Chỉ bản release: bản dev trùng
-    // identifier sẽ chuyển giao cho bản đã cài đang chạy rồi thoát.
+    // Hai máy chính cùng mở một thư mục dữ liệu sẽ tranh cổng và DB, kể cả khi chạy dev.
     #[cfg(desktop)]
-    let builder = if cfg!(debug_assertions) {
-        builder
-    } else {
-        builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            focus_main(app)
-        }))
-    };
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        focus_main(app)
+    }));
     builder
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
@@ -149,7 +180,7 @@ pub fn run() {
                 server: Mutex::new(None),
                 error: Mutex::new(None),
             };
-            shell.start_server_if_main();
+            shell.reconcile_server();
             app.manage(shell);
             Ok(())
         })
@@ -161,4 +192,32 @@ pub fn run() {
                 app.state::<Shell>().stop_server();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(mode: Option<DeviceMode>, port: u16) -> DeviceConfig {
+        DeviceConfig {
+            mode,
+            port,
+            server_url: None,
+        }
+    }
+
+    #[test]
+    fn server_action_matches_config() {
+        let main = cfg(Some(DeviceMode::Main), 47615);
+        assert_eq!(server_action(None, &main), ServerAction::Start(47615));
+        assert_eq!(server_action(Some(47615), &main), ServerAction::Keep);
+        assert_eq!(
+            server_action(Some(40000), &main),
+            ServerAction::Restart(47615)
+        );
+        let counter = cfg(Some(DeviceMode::Counter), 47615);
+        assert_eq!(server_action(Some(47615), &counter), ServerAction::Stop);
+        assert_eq!(server_action(None, &counter), ServerAction::Keep);
+        assert_eq!(server_action(None, &cfg(None, 47615)), ServerAction::Keep);
+    }
 }
