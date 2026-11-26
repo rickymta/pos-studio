@@ -20,6 +20,50 @@ export function formatQty(milli: number, unit: string): string {
   return `${sign}${num} ${unit}`;
 }
 
+/** Một đơn vị hiển thị tồn: tên và số phần nghìn đơn vị cơ bản trong một đơn vị đó. */
+export interface QtyUnit {
+  name: string;
+  factor_milli: number;
+}
+
+/**
+ * Tồn theo đơn vị lớn kèm lẻ: `234000, [thùng 24000, chai 1000]` → `9 thùng 18 chai`.
+ * Đơn vị nhỏ nhất nhận phần còn lại (có thể lẻ thập phân); số âm có dấu trừ ở đầu.
+ */
+export function formatStockQty(qtyMilli: number, units: readonly QtyUnit[]): string {
+  const sorted = [...units]
+    .filter((u) => u.factor_milli > 0)
+    .sort((a, b) => b.factor_milli - a.factor_milli)
+    .filter((u, i, arr) => i === 0 || arr[i - 1]!.factor_milli !== u.factor_milli);
+  if (sorted.length === 0) return formatQty(qtyMilli, '').trim();
+  const sign = qtyMilli < 0 ? '-' : '';
+  let rest = Math.abs(Math.round(qtyMilli));
+  const parts: string[] = [];
+  sorted.forEach((u, i) => {
+    if (i === sorted.length - 1) {
+      // Phần còn lại theo đơn vị nhỏ nhất, làm tròn tới phần nghìn của đơn vị đó.
+      const milli = Math.round((rest * 1000) / u.factor_milli);
+      if (milli > 0 || parts.length === 0) parts.push(formatQty(milli, u.name));
+      return;
+    }
+    const n = Math.floor(rest / u.factor_milli);
+    if (n > 0) {
+      parts.push(formatQty(n * 1000, u.name));
+      rest -= n * u.factor_milli;
+    }
+  });
+  return sign + parts.join(' ');
+}
+
+/** `1500` → `1,5`; `2000` → `2` (không có dấu phân cách hàng nghìn, gõ lại được). */
+export function milliToText(milli: number): string {
+  const whole = Math.floor(milli / 1000);
+  const frac = String(milli % 1000)
+    .padStart(3, '0')
+    .replace(/0+$/, '');
+  return frac ? `${whole},${frac}` : String(whole);
+}
+
 /** Chấp nhận `1.234.000`, `1234000`, `1,234,000`; không hợp lệ → `null`. */
 export function parseVnd(s: string): number | null {
   const t = s.trim().replace(/đ$/i, '').trim();
@@ -35,4 +79,13 @@ export function formatDate(iso: string): string {
   const dd = String(d.getDate()).padStart(2, '0');
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   return `${dd}/${mm}/${d.getFullYear()}`;
+}
+
+/** ISO-8601 → `dd/MM/yyyy HH:mm` theo giờ máy. */
+export function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${formatDate(iso)} ${hh}:${mi}`;
 }

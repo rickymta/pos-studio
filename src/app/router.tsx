@@ -6,6 +6,9 @@ import { PurchaseFormPage } from '@/features/purchasing/PurchaseFormPage';
 import { PurchaseListPage } from '@/features/purchasing/PurchaseListPage';
 import { PurchaseReturnPage } from '@/features/purchasing/PurchaseReturnPage';
 import { StoreSettingsPage } from '@/features/settings/StoreSettingsPage';
+import { StockPage } from '@/features/stock/StockPage';
+import { StocktakeListPage } from '@/features/stocktake/StocktakeListPage';
+import { StocktakePage } from '@/features/stocktake/StocktakePage';
 import { RolesPage } from '@/features/users/RolesPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { Layout } from './Layout';
@@ -23,6 +26,9 @@ export function createAppRouter() {
         { path: 'purchases', element: <PurchaseListPage /> },
         { path: 'purchases/:id', element: <PurchaseFormPage /> },
         { path: 'purchase-returns/new', element: <PurchaseReturnPage /> },
+        { path: 'stocktakes', element: <StocktakeListPage /> },
+        { path: 'stocktakes/:id', element: <StocktakePage /> },
+        { path: 'stock', element: <StockPage /> },
         { path: 'users', element: <UsersPage /> },
         { path: 'roles', element: <RolesPage /> },
         { path: 'settings', element: <StoreSettingsPage /> },

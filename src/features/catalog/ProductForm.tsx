@@ -7,6 +7,8 @@ import { Field } from '@/components/Field';
 import { Modal } from '@/components/Modal';
 import { MilliInput } from '@/components/NumberInputs';
 import { btnPrimary, btnSecondary, inputCls, inputErrCls } from '@/components/styles';
+import { LedgerTab } from '@/features/stock/LedgerTab';
+import { LotsTab } from '@/features/stock/LotsTab';
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { ApiError } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
@@ -31,13 +33,16 @@ import type { UnitDraft } from './unitsModel';
 
 const t = vi.catalog.form;
 
-type TabId = 'info' | 'units' | 'images';
+export type ProductTab = 'info' | 'units' | 'images' | 'lots' | 'ledger';
+type TabId = ProductTab;
 
 export interface ProductFormProps {
   /** Vắng = tạo mới. */
   productId?: string;
   /** Mã vạch điền sẵn vào đơn vị cơ bản khi tạo mới (từ máy quét). */
   initialBarcode?: string;
+  /** Thẻ mở sẵn với hàng đã có (vd. "Tồn theo lô" khi mở từ màn tồn kho). */
+  initialTab?: ProductTab;
   onClose: () => void;
   onOpenProduct: (id: string) => void;
 }
@@ -401,6 +406,16 @@ function ProductFormBody({
             <Tabs.Trigger value="images" className={tabCls(false)}>
               {t.tabImages}
             </Tabs.Trigger>
+            {product && (
+              <>
+                <Tabs.Trigger value="lots" className={tabCls(false)}>
+                  {t.tabLots}
+                </Tabs.Trigger>
+                <Tabs.Trigger value="ledger" className={tabCls(false)}>
+                  {t.tabLedger}
+                </Tabs.Trigger>
+              </>
+            )}
           </Tabs.List>
           <Tabs.Content value="info">{infoPane}</Tabs.Content>
           <Tabs.Content value="units">
@@ -425,6 +440,16 @@ function ProductFormBody({
               <p className="text-slate-500">{vi.catalog.images.saveFirst}</p>
             )}
           </Tabs.Content>
+          {product && (
+            <>
+              <Tabs.Content value="lots">
+                <LotsTab product={product} />
+              </Tabs.Content>
+              <Tabs.Content value="ledger">
+                <LedgerTab product={product} />
+              </Tabs.Content>
+            </>
+          )}
         </Tabs.Root>
       </Modal>
       <ConfirmDialog
@@ -478,7 +503,7 @@ export function ProductForm(props: ProductFormProps) {
       key={id ?? 'new'}
       {...props}
       product={id !== undefined ? q.data : undefined}
-      initialTab={created ? 'images' : 'info'}
+      initialTab={created ? 'images' : id !== undefined ? (props.initialTab ?? 'info') : 'info'}
       onSaved={(p, isCreated) => {
         if (isCreated) {
           setCreated(true);

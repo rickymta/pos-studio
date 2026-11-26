@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { formatVnd, parseVnd } from '@/lib/format';
+import { formatVnd, milliToText, parseVnd } from '@/lib/format';
 import { inputCls, inputErrCls } from './styles';
 
 interface BaseProps {
@@ -43,14 +43,6 @@ export function MoneyInput({
   );
 }
 
-function toText(milli: number): string {
-  const whole = Math.floor(milli / 1000);
-  const frac = String(milli % 1000)
-    .padStart(3, '0')
-    .replace(/0+$/, '');
-  return frac ? `${whole},${frac}` : String(whole);
-}
-
 /** Ô nhập số lượng thập phân (tối đa 3 chữ số lẻ) lưu theo phần nghìn: `0,5` ↔ 500. */
 export function MilliInput({
   value,
@@ -64,9 +56,9 @@ export function MilliInput({
     <input
       {...rest}
       inputMode="decimal"
-      value={text ?? toText(value)}
+      value={text ?? milliToText(value)}
       onFocus={(e) => {
-        setText(toText(value));
+        setText(milliToText(value));
         e.currentTarget.select();
       }}
       onChange={(e) => {

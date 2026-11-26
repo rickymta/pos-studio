@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import {
+  ClipboardCheck,
   LogOut,
   Package,
   PackagePlus,
@@ -9,6 +10,7 @@ import {
   Truck,
   Undo2,
   Users,
+  Warehouse,
 } from 'lucide-react';
 import { useEffect } from 'react';
 import { NavLink, Outlet } from 'react-router';
@@ -32,6 +34,8 @@ const items = [
     icon: Undo2,
     perm: 'purchase.return',
   },
+  { to: '/stocktakes', label: vi.nav.stocktakes, icon: ClipboardCheck, perm: 'stocktake.count' },
+  { to: '/stock', label: vi.nav.stock, icon: Warehouse, perm: 'product.view' },
   { to: '/users', label: vi.nav.users, icon: Users, perm: 'system.users' },
   { to: '/roles', label: vi.nav.roles, icon: ShieldCheck, perm: 'system.users' },
   { to: '/settings', label: vi.nav.settings, icon: Settings, perm: 'system.settings' },

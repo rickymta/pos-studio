@@ -19,6 +19,25 @@ export interface ApiClient {
   patch<T>(path: string, body?: unknown): Promise<T>;
   del<T>(path: string): Promise<T>;
   upload<T>(path: string, file: File): Promise<T>;
+  /** `GET` lấy file (vd. xlsx) dạng Blob; header và lỗi như mọi request khác. */
+  download(path: string, query?: Query): Promise<Blob>;
+}
+
+/** Lưu Blob thành file qua thẻ `<a download>` tạm thời. */
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  try {
+    a.click();
+  } finally {
+    a.remove();
+    // Thu hồi sau một nhịp để trình duyệt kịp bắt đầu tải.
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
 }
 
 function buildUrl(baseUrl: string, path: string, query?: Query): string {
@@ -36,7 +55,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
   async function request<T>(
     method: string,
     path: string,
-    init: { query?: Query; body?: unknown; file?: File } = {},
+    init: { query?: Query; body?: unknown; file?: File; blob?: boolean } = {},
   ): Promise<T> {
     const headers = new Headers({ 'X-Pos-Api-Version': API_VERSION });
     const { device, session } = opts.getTokens();
@@ -82,6 +101,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
       throw err;
     }
 
+    if (init.blob) return (await res.blob()) as T;
     if (res.status === 204) return undefined as T;
     const text = await res.text();
     return (text ? JSON.parse(text) : undefined) as T;
@@ -94,5 +114,6 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     patch: (path, body) => request('PATCH', path, { body }),
     del: (path) => request('DELETE', path),
     upload: (path, file) => request('POST', path, { file }),
+    download: (path, query) => request<Blob>('GET', path, { query, blob: true }),
   };
 }

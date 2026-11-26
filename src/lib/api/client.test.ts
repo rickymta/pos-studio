@@ -1,4 +1,4 @@
-import { createApiClient } from './client';
+import { createApiClient, saveBlob } from './client';
 import { ApiError } from './errors';
 
 function jsonResponse(status: number, body: unknown) {
@@ -112,5 +112,67 @@ describe('api client upload', () => {
     expect(init.body).toBeInstanceOf(FormData);
     expect((init.body as FormData).get('file')).toBeInstanceOf(File);
     expect(new Headers(init.headers).has('Content-Type')).toBe(false);
+  });
+});
+
+describe('api client download', () => {
+  it('client.download gửi header phiên bản/token và trả Blob', async () => {
+    const f = vi.fn().mockResolvedValue(
+      new Response(new Uint8Array([80, 75, 3, 4]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/vnd.ms-excel' },
+      }),
+    );
+    const { client } = setup(f);
+    const blob = await client.download('/api/v1/exports/products.xlsx');
+    const [url, init] = f.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://x/api/v1/exports/products.xlsx');
+    expect(init.method).toBe('GET');
+    const h = new Headers(init.headers);
+    expect(h.get('X-Pos-Api-Version')).toBe('1');
+    expect(h.get('X-Device-Token')).toBe('d1');
+    expect(h.get('Authorization')).toBe('Bearer s1');
+    expect(blob).toBeInstanceOf(Blob);
+    expect(blob.size).toBe(4);
+  });
+
+  it('client.download lỗi trả ApiError như mọi request', async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValue(
+        jsonResponse(403, { code: 'PERMISSION_DENIED', message: 'Không có quyền' }),
+      );
+    const { client } = setup(f);
+    const err = await client.download('/x').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).code).toBe('PERMISSION_DENIED');
+  });
+
+  it('saveBlob lưu file qua thẻ <a download> rồi dọn dẹp', () => {
+    // jsdom không có createObjectURL / revokeObjectURL.
+    const orig = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    const create = vi.fn(() => 'blob:x');
+    const revoke = vi.fn();
+    URL.createObjectURL = create;
+    URL.revokeObjectURL = revoke;
+    const seen: { download: string; href: string; attached: boolean }[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      seen.push({ download: this.download, href: this.href, attached: this.isConnected });
+    });
+    vi.useFakeTimers();
+    saveBlob(new Blob(['x']), 'hang-hoa.xlsx');
+    expect(seen).toEqual([{ download: 'hang-hoa.xlsx', href: 'blob:x', attached: true }]);
+    expect(document.querySelector('a[download]')).toBeNull();
+    expect(create).toHaveBeenCalledOnce();
+    // Thu hồi URL sau một nhịp để trình duyệt kịp bắt đầu tải.
+    expect(revoke).not.toHaveBeenCalled();
+    vi.runAllTimers();
+    vi.useRealTimers();
+    expect(revoke).toHaveBeenCalledWith('blob:x');
+    click.mockRestore();
+    URL.createObjectURL = orig.create;
+    URL.revokeObjectURL = orig.revoke;
   });
 });

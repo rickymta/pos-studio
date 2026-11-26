@@ -1,4 +1,11 @@
-import { formatDate, formatQty, formatVnd, parseVnd } from './format';
+import {
+  formatDate,
+  formatDateTime,
+  formatQty,
+  formatStockQty,
+  formatVnd,
+  parseVnd,
+} from './format';
 
 describe('format', () => {
   it('formatVnd', () => {
@@ -24,5 +31,34 @@ describe('format', () => {
 
   it('formatDate', () => {
     expect(formatDate('2026-11-26T08:15:30.123Z')).toMatch(/^26\/11\/2026$/);
+  });
+
+  it('formatDateTime theo giờ máy', () => {
+    const d = new Date(2026, 10, 26, 8, 5);
+    expect(formatDateTime(d.toISOString())).toBe('26/11/2026 08:05');
+    expect(formatDateTime('x')).toBe('');
+  });
+
+  it('formatStockQty theo đơn vị lớn kèm lẻ', () => {
+    const crate = [
+      { name: 'thùng', factor_milli: 24000 },
+      { name: 'chai', factor_milli: 1000 },
+    ];
+    expect(formatStockQty(234000, crate)).toBe('9 thùng 18 chai');
+    expect(formatStockQty(240000, crate)).toBe('10 thùng');
+    expect(formatStockQty(18500, crate)).toBe('18,5 chai');
+    expect(formatStockQty(0, crate)).toBe('0 chai');
+    expect(formatStockQty(-5000, [{ name: 'chai', factor_milli: 1000 }])).toBe('-5 chai');
+    expect(formatStockQty(-30000, crate)).toBe('-1 thùng 6 chai');
+    expect(formatStockQty(350, [{ name: 'kg', factor_milli: 1000 }])).toBe('0,35 kg');
+    // Thứ tự truyền vào không quan trọng; đơn vị trùng hệ số chỉ dùng một.
+    expect(
+      formatStockQty(30000, [
+        { name: 'lon', factor_milli: 1000 },
+        { name: 'lốc', factor_milli: 6000 },
+        { name: 'thùng', factor_milli: 24000 },
+      ]),
+    ).toBe('1 thùng 1 lốc');
+    expect(formatStockQty(1234000, [])).toBe('1.234');
   });
 });
