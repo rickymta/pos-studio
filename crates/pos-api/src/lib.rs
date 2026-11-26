@@ -164,6 +164,10 @@ impl Modify for SecuritySchemes {
         routes::stocktakes::cancel,
         routes::supplier_debt::pay,
         routes::supplier_debt::history,
+        routes::imports::template,
+        routes::imports::preview,
+        routes::imports::commit,
+        routes::imports::export_products,
     ),
     components(schemas(
         error::ErrorBody,
@@ -248,6 +252,11 @@ impl Modify for SecuritySchemes {
         dto::CashEntryDto,
         dto::DebtEntryDto,
         dto::DebtPage,
+        dto::ImportFileRequest,
+        dto::XlsxBytes,
+        dto::ImportIssueDto,
+        dto::ImportCountsDto,
+        dto::ImportReportDto,
     )),
     modifiers(&SecuritySchemes)
 )]
@@ -291,8 +300,8 @@ async fn not_found() -> ApiError {
 
 pub fn build_router(state: AppState) -> Router {
     use routes::{
-        auth, categories, health, images, industries, products, purchase_returns, purchases, roles,
-        setup, stock, stocktakes, store, supplier_debt, suppliers, users,
+        auth, categories, health, images, imports, industries, products, purchase_returns,
+        purchases, roles, setup, stock, stocktakes, store, supplier_debt, suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -409,6 +418,19 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/suppliers/{id}/payments", post(supplier_debt::pay))
         .route("/api/v1/suppliers/{id}/debt", get(supplier_debt::history))
+        .route("/api/v1/imports/template.xlsx", get(imports::template))
+        .route(
+            "/api/v1/imports/preview",
+            post(imports::preview).layer(DefaultBodyLimit::max(imports::IMPORT_BODY_LIMIT)),
+        )
+        .route(
+            "/api/v1/imports/commit",
+            post(imports::commit).layer(DefaultBodyLimit::max(imports::IMPORT_BODY_LIMIT)),
+        )
+        .route(
+            "/api/v1/exports/products.xlsx",
+            get(imports::export_products),
+        )
         .fallback(not_found)
         .layer(cors())
         .with_state(state)

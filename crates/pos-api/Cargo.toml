@@ -27,4 +27,5 @@ utoipa.workspace = true
 pos-core = { path = "../pos-core", features = ["testing"] }
 tower.workspace = true
 image.workspace = true
+rust_xlsxwriter.workspace = true
 tempfile.workspace = true

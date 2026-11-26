@@ -8,6 +8,7 @@ pub mod db;
 pub mod error;
 pub mod hlc;
 pub mod ids;
+pub mod import;
 pub mod inventory;
 pub mod purchasing;
 pub mod stocktake;

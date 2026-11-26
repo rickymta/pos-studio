@@ -13,6 +13,7 @@ use pos_core::catalog::products::{Product, ProductInput, ProductUnitInput};
 use pos_core::catalog::search::{BarcodeHit, ProductListItem};
 use pos_core::catalog::suppliers::Supplier;
 use pos_core::error::CoreError;
+use pos_core::import::ImportReport;
 use pos_core::inventory::ledger::BalanceMismatch;
 use pos_core::inventory::settings::InventorySettings;
 use pos_core::inventory::stock::{ExpiringLot, LedgerEntry, LotStatus, LotStock, StockRow};
@@ -1628,4 +1629,81 @@ pub struct SetStocktakeCountRequest {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<i64>, nullable, required = true)]
     pub counted_qty_milli: Option<Option<i64>>,
+}
+
+// ===== Nhập / xuất Excel =====
+
+/// Thân `multipart/form-data` của `POST /imports/preview` và `POST /imports/commit`.
+#[derive(Debug, ToSchema)]
+pub struct ImportFileRequest {
+    /// File Excel `.xlsx` theo mẫu, tối đa 10 MB.
+    #[schema(value_type = String, format = Binary)]
+    pub file: Vec<u8>,
+}
+
+/// Nội dung nhị phân của một file Excel `.xlsx`.
+#[derive(Debug, ToSchema)]
+#[schema(value_type = String, format = Binary)]
+pub struct XlsxBytes(#[allow(dead_code)] pub Vec<u8>);
+
+/// Một lỗi ở một ô (hoặc cả dòng khi `column` là `null`).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ImportIssueDto {
+    /// Tên sheet, ví dụ `HangHoa`; rỗng với thông báo chung của báo cáo.
+    pub sheet: String,
+    /// Số dòng theo Excel (dòng 1 là tiêu đề).
+    pub row: u32,
+    /// Tiêu đề cột; `null` khi lỗi của cả dòng.
+    pub column: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ImportCountsDto {
+    pub industries_created: u32,
+    pub categories_created: u32,
+    pub suppliers_created: u32,
+    pub suppliers_updated: u32,
+    pub products_created: u32,
+    pub products_updated: u32,
+    pub opening_stock_rows: u32,
+    pub opening_debt_rows: u32,
+}
+
+/// Kết quả kiểm tra (`preview`) hoặc nhập (`commit`).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ImportReportDto {
+    /// `true` khi không có lỗi; với `commit` nghĩa là đã ghi xong. `false` thì không ghi gì.
+    pub ok: bool,
+    pub counts: ImportCountsDto,
+    pub errors: Vec<ImportIssueDto>,
+}
+
+impl From<ImportReport> for ImportReportDto {
+    fn from(r: ImportReport) -> Self {
+        let c = r.counts;
+        ImportReportDto {
+            ok: r.ok,
+            counts: ImportCountsDto {
+                industries_created: c.industries_created,
+                categories_created: c.categories_created,
+                suppliers_created: c.suppliers_created,
+                suppliers_updated: c.suppliers_updated,
+                products_created: c.products_created,
+                products_updated: c.products_updated,
+                opening_stock_rows: c.opening_stock_rows,
+                opening_debt_rows: c.opening_debt_rows,
+            },
+            errors: r
+                .errors
+                .into_iter()
+                .map(|e| ImportIssueDto {
+                    sheet: e.sheet,
+                    row: e.row,
+                    column: e.column,
+                    message: e.message,
+                })
+                .collect(),
+        }
+    }
 }

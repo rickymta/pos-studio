@@ -543,34 +543,40 @@ fn audit_json(p: &Product) -> Value {
 
 pub fn create(db: &mut Db, actor: &Actor, input: ProductInput) -> Result<Product, CoreError> {
     actor.require(Permission::ProductEdit)?;
-    let clean = validate(&input)?;
+    let id = db.write(actor, |ctx| create_tx(ctx, &input))?;
+    load(db.conn(), &id)
+}
+
+/// Phần ghi của [`create`], dùng chung với nhập Excel. Không kiểm quyền `product.edit`
+/// (caller kiểm); quyền xem giá nhập vẫn được kiểm ở đây. Trả id mới.
+pub(crate) fn create_tx(ctx: &WriteCtx, input: &ProductInput) -> Result<String, CoreError> {
+    let clean = validate(input)?;
     let id = new_id();
     check_barcodes_unique_in_input(&clean.units, &id, &clean.name)?;
-    db.write(actor, |ctx| {
-        check_category(ctx.tx, clean.category_id.as_deref())?;
-        let sku = match &clean.sku {
-            Some(s) => {
-                if sku_taken(ctx.tx, s, None)? {
-                    return Err(CoreError::DuplicateSku);
-                }
-                s.clone()
+    check_category(ctx.tx, clean.category_id.as_deref())?;
+    let sku = match &clean.sku {
+        Some(s) => {
+            if sku_taken(ctx.tx, s, None)? {
+                return Err(CoreError::DuplicateSku);
             }
-            None => loop {
-                // Bỏ qua mã đã được nhập tay trùng với dãy tự sinh.
-                let c = next_code(ctx, SKU_PREFIX)?;
-                if !sku_taken(ctx.tx, &c, None)? {
-                    break c;
-                }
-            },
-        };
-        if let Some(plu) = &clean.scale_plu
-            && plu_taken(ctx.tx, plu, None)?
-        {
-            return Err(CoreError::DuplicateScalePlu);
+            s.clone()
         }
-        let text = search_text(&clean.name, &sku, clean.brand.as_deref());
-        let s = ctx.stamp();
-        ctx.tx.execute(
+        None => loop {
+            // Bỏ qua mã đã được nhập tay trùng với dãy tự sinh.
+            let c = next_code(ctx, SKU_PREFIX)?;
+            if !sku_taken(ctx.tx, &c, None)? {
+                break c;
+            }
+        },
+    };
+    if let Some(plu) = &clean.scale_plu
+        && plu_taken(ctx.tx, plu, None)?
+    {
+        return Err(CoreError::DuplicateScalePlu);
+    }
+    let text = search_text(&clean.name, &sku, clean.brand.as_deref());
+    let s = ctx.stamp();
+    ctx.tx.execute(
             "INSERT INTO products(id, store_id, created_at, updated_at, row_version, \
              updated_by_device, sku, name, search_text, category_id, brand, base_unit, track_lot, \
              is_weighed, scale_plu, min_stock_milli, description, active) \
@@ -595,26 +601,25 @@ pub fn create(db: &mut Db, actor: &Actor, input: ProductInput) -> Result<Product
                 clean.active
             ],
         )?;
-        for (i, u) in clean.units.iter().enumerate() {
-            let unit_id = new_id();
-            insert_unit(ctx, &id, &unit_id, i, u)?;
-            for code in &u.barcodes {
-                check_barcode_free(ctx.tx, code, &id)?;
-                insert_barcode(ctx, &id, &unit_id, code)?;
-            }
+    for (i, u) in clean.units.iter().enumerate() {
+        let unit_id = new_id();
+        insert_unit(ctx, &id, &unit_id, i, u)?;
+        for code in &u.barcodes {
+            check_barcode_free(ctx.tx, code, &id)?;
+            insert_barcode(ctx, &id, &unit_id, code)?;
         }
-        sync_fts(ctx.tx, &id, Some(&text))?;
-        let after = load(ctx.tx, &id)?;
-        audit::record(
-            ctx,
-            "product.create",
-            "product",
-            &id,
-            None,
-            Some(audit_json(&after)),
-        )
-    })?;
-    load(db.conn(), &id)
+    }
+    sync_fts(ctx.tx, &id, Some(&text))?;
+    let after = load(ctx.tx, &id)?;
+    audit::record(
+        ctx,
+        "product.create",
+        "product",
+        &id,
+        None,
+        Some(audit_json(&after)),
+    )?;
+    Ok(id)
 }
 
 /// Thay toàn bộ sản phẩm: đơn vị khớp theo `id`, đơn vị không còn trong đầu vào bị xoá mềm,
@@ -626,266 +631,342 @@ pub fn update(
     input: ProductInput,
 ) -> Result<Product, CoreError> {
     actor.require(Permission::ProductEdit)?;
-    let clean = validate(&input)?;
-    db.write(actor, |ctx| {
-        let before = load(ctx.tx, id)?;
-        check_barcodes_unique_in_input(&clean.units, id, &clean.name)?;
-        check_category(ctx.tx, clean.category_id.as_deref())?;
-        let sku = match &clean.sku {
-            Some(s) => {
-                if sku_taken(ctx.tx, s, Some(id))? {
-                    return Err(CoreError::DuplicateSku);
-                }
-                s.clone()
-            }
-            None => before.sku.clone(),
-        };
-        if let Some(plu) = &clean.scale_plu
-            && plu_taken(ctx.tx, plu, Some(id))?
-        {
-            return Err(CoreError::DuplicateScalePlu);
-        }
+    db.write(actor, |ctx| update_tx(ctx, id, &input))?;
+    load(db.conn(), id)
+}
 
-        // Khớp đơn vị theo id; mọi thay đổi ảnh hưởng giá bán (đổi giá, xoá/thêm/bật đơn vị
-        // bán, đổi đơn vị bán mặc định) cần `product.edit_price` và được ghi vào `product.price`.
-        let existing: HashMap<&str, &ProductUnit> =
-            before.units.iter().map(|u| (u.id.as_str(), u)).collect();
-        let snap = |name: &str, factor: i64, price: i64, for_sale: bool, default: bool| {
-            json!({"name": name, "factor_milli": factor, "sale_price": price, "for_sale": for_sale,
+/// Kết quả phân tích thay đổi giá bán khi sửa sản phẩm, để ghi vào audit `product.price`.
+struct PriceAudit {
+    before: serde_json::Map<String, Value>,
+    after: serde_json::Map<String, Value>,
+}
+
+/// Các quy tắc quyền khi sửa (R21/R22/F2): đổi giá bán / đơn vị bán / mã vạch giữa các đơn vị
+/// cần `product.edit_price`, đổi giá nhập cần `product.view_cost`. Chỉ đọc, dùng chung với
+/// bước kiểm tra trước khi nhập Excel.
+fn update_rules(
+    conn: &Connection,
+    actor: &Actor,
+    id: &str,
+    before: &Product,
+    clean: &Clean,
+) -> Result<PriceAudit, CoreError> {
+    // Khớp đơn vị theo id; mọi thay đổi ảnh hưởng giá bán (đổi giá, xoá/thêm/bật đơn vị
+    // bán, đổi đơn vị bán mặc định) cần `product.edit_price` và được ghi vào `product.price`.
+    let existing: HashMap<&str, &ProductUnit> =
+        before.units.iter().map(|u| (u.id.as_str(), u)).collect();
+    let snap = |name: &str, factor: i64, price: i64, for_sale: bool, default: bool| {
+        json!({"name": name, "factor_milli": factor, "sale_price": price, "for_sale": for_sale,
                    "is_default_sale": default})
-        };
-        let mut price_before = serde_json::Map::new();
-        let mut price_after = serde_json::Map::new();
-        let mut cost_changed = false;
-        let mut needs_edit_price = false;
-        for u in &clean.units {
-            match &u.id {
-                Some(uid) => {
-                    let old = existing
-                        .get(uid.as_str())
-                        .ok_or_else(|| bad("units", "đơn vị không thuộc sản phẩm này"))?;
-                    if u.last_purchase_price
-                        .is_some_and(|c| c != old.last_purchase_price)
-                    {
-                        cost_changed = true;
-                    }
-                    let factor_changed =
-                        old.factor_milli != u.factor_milli && (old.for_sale || u.for_sale);
-                    let needs = old.sale_price != u.sale_price
-                        || (!old.for_sale && u.for_sale)
-                        || old.is_default_sale != u.is_default_sale
-                        || factor_changed;
-                    needs_edit_price |= needs;
-                    // Tắt for_sale chỉ được ghi vào audit, không cần quyền.
-                    if needs || (old.for_sale && !u.for_sale) {
-                        price_before.insert(
-                            uid.clone(),
-                            snap(
-                                &old.name,
-                                old.factor_milli,
-                                old.sale_price,
-                                old.for_sale,
-                                old.is_default_sale,
-                            ),
-                        );
-                        price_after.insert(
-                            uid.clone(),
-                            snap(
-                                &u.name,
-                                u.factor_milli,
-                                u.sale_price,
-                                u.for_sale,
-                                u.is_default_sale,
-                            ),
-                        );
-                    }
+    };
+    let mut price_before = serde_json::Map::new();
+    let mut price_after = serde_json::Map::new();
+    let mut cost_changed = false;
+    let mut needs_edit_price = false;
+    for u in &clean.units {
+        match &u.id {
+            Some(uid) => {
+                let old = existing
+                    .get(uid.as_str())
+                    .ok_or_else(|| bad("units", "đơn vị không thuộc sản phẩm này"))?;
+                if u.last_purchase_price
+                    .is_some_and(|c| c != old.last_purchase_price)
+                {
+                    cost_changed = true;
                 }
-                None => {
-                    if u.for_sale {
-                        needs_edit_price = true;
-                        price_after.insert(
-                            format!("new:{}", u.name),
-                            snap(
-                                &u.name,
-                                u.factor_milli,
-                                u.sale_price,
-                                true,
-                                u.is_default_sale,
-                            ),
-                        );
-                    }
+                let factor_changed =
+                    old.factor_milli != u.factor_milli && (old.for_sale || u.for_sale);
+                let needs = old.sale_price != u.sale_price
+                    || (!old.for_sale && u.for_sale)
+                    || old.is_default_sale != u.is_default_sale
+                    || factor_changed;
+                needs_edit_price |= needs;
+                // Tắt for_sale chỉ được ghi vào audit, không cần quyền.
+                if needs || (old.for_sale && !u.for_sale) {
+                    price_before.insert(
+                        uid.clone(),
+                        snap(
+                            &old.name,
+                            old.factor_milli,
+                            old.sale_price,
+                            old.for_sale,
+                            old.is_default_sale,
+                        ),
+                    );
+                    price_after.insert(
+                        uid.clone(),
+                        snap(
+                            &u.name,
+                            u.factor_milli,
+                            u.sale_price,
+                            u.for_sale,
+                            u.is_default_sale,
+                        ),
+                    );
                 }
             }
-        }
-        let kept_ids: HashSet<&str> = clean.units.iter().filter_map(|u| u.id.as_deref()).collect();
-        for old in &before.units {
-            if !kept_ids.contains(old.id.as_str()) && old.for_sale {
-                needs_edit_price = true;
-                price_before.insert(
-                    old.id.clone(),
-                    snap(
-                        &old.name,
-                        old.factor_milli,
-                        old.sale_price,
-                        true,
-                        old.is_default_sale,
-                    ),
-                );
-                price_after.insert(old.id.clone(), Value::Null);
-            }
-        }
-        // Mã vạch chuyển giữa các đơn vị (đơn vị cũ hoặc mới đang bán) đổi giá bán khi quét.
-        let unit_name = |uid: &str| existing.get(uid).map(|u| u.name.clone());
-        let for_sale_of = |uid: &str| existing.get(uid).is_some_and(|u| u.for_sale);
-        let current_codes: HashMap<String, String> = barcode_rows(ctx.tx, id)?
-            .into_iter()
-            .map(|(unit_id, code, _)| (code, unit_id))
-            .collect();
-        for u in &clean.units {
-            for code in &u.barcodes {
-                let Some(old_unit) = current_codes.get(code) else {
-                    continue;
-                };
-                if u.id.as_deref() == Some(old_unit.as_str()) {
-                    continue;
-                }
-                if for_sale_of(old_unit) || u.for_sale {
+            None => {
+                if u.for_sale {
                     needs_edit_price = true;
+                    price_after.insert(
+                        format!("new:{}", u.name),
+                        snap(
+                            &u.name,
+                            u.factor_milli,
+                            u.sale_price,
+                            true,
+                            u.is_default_sale,
+                        ),
+                    );
                 }
-                price_before.insert(
-                    format!("barcode:{code}"),
-                    json!({"unit": unit_name(old_unit)}),
-                );
-                price_after.insert(format!("barcode:{code}"), json!({"unit": u.name}));
             }
         }
-        if needs_edit_price {
-            actor.require(Permission::ProductEditPrice)?;
+    }
+    let kept_ids: HashSet<&str> = clean.units.iter().filter_map(|u| u.id.as_deref()).collect();
+    for old in &before.units {
+        if !kept_ids.contains(old.id.as_str()) && old.for_sale {
+            needs_edit_price = true;
+            price_before.insert(
+                old.id.clone(),
+                snap(
+                    &old.name,
+                    old.factor_milli,
+                    old.sale_price,
+                    true,
+                    old.is_default_sale,
+                ),
+            );
+            price_after.insert(old.id.clone(), Value::Null);
         }
-        if cost_changed {
-            actor.require(Permission::ProductViewCost)?;
+    }
+    // Mã vạch chuyển giữa các đơn vị (đơn vị cũ hoặc mới đang bán) đổi giá bán khi quét.
+    let unit_name = |uid: &str| existing.get(uid).map(|u| u.name.clone());
+    let for_sale_of = |uid: &str| existing.get(uid).is_some_and(|u| u.for_sale);
+    let current_codes: HashMap<String, String> = barcode_rows(conn, id)?
+        .into_iter()
+        .map(|(unit_id, code, _)| (code, unit_id))
+        .collect();
+    for u in &clean.units {
+        for code in &u.barcodes {
+            let Some(old_unit) = current_codes.get(code) else {
+                continue;
+            };
+            if u.id.as_deref() == Some(old_unit.as_str()) {
+                continue;
+            }
+            if for_sale_of(old_unit) || u.for_sale {
+                needs_edit_price = true;
+            }
+            price_before.insert(
+                format!("barcode:{code}"),
+                json!({"unit": unit_name(old_unit)}),
+            );
+            price_after.insert(format!("barcode:{code}"), json!({"unit": u.name}));
         }
+    }
+    if needs_edit_price {
+        actor.require(Permission::ProductEditPrice)?;
+    }
+    if cost_changed {
+        actor.require(Permission::ProductViewCost)?;
+    }
+    Ok(PriceAudit {
+        before: price_before,
+        after: price_after,
+    })
+}
 
-        let text = search_text(&clean.name, &sku, clean.brand.as_deref());
-        let s = ctx.stamp();
-        ctx.tx.execute(
-            "UPDATE products SET sku = ?1, name = ?2, search_text = ?3, category_id = ?4, \
+/// Kiểm tra trước (chỉ đọc) một lần tạo (`existing_id = None`) hoặc sửa sản phẩm: đầu vào hợp
+/// lệ, mã hàng / mã cân / mã vạch không trùng, và đủ quyền theo quy tắc của `create`/`update`.
+/// Không kiểm `category_id` (danh mục có thể còn đang được lên kế hoạch tạo) và không kiểm
+/// `product.edit`. Dùng cho bước xem trước của nhập Excel.
+pub(crate) fn precheck(
+    conn: &Connection,
+    actor: &Actor,
+    existing_id: Option<&str>,
+    input: &ProductInput,
+) -> Result<(), CoreError> {
+    let clean = validate(input)?;
+    let own = existing_id.unwrap_or("");
+    check_barcodes_unique_in_input(&clean.units, own, &clean.name)?;
+    if let Some(s) = &clean.sku
+        && sku_taken(conn, s, existing_id)?
+    {
+        return Err(CoreError::DuplicateSku);
+    }
+    if let Some(plu) = &clean.scale_plu
+        && plu_taken(conn, plu, existing_id)?
+    {
+        return Err(CoreError::DuplicateScalePlu);
+    }
+    for code in clean.units.iter().flat_map(|u| &u.barcodes) {
+        check_barcode_free(conn, code, own)?;
+    }
+    match existing_id {
+        None => {
+            if clean
+                .units
+                .iter()
+                .any(|u| u.last_purchase_price.unwrap_or(0) != 0)
+            {
+                actor.require(Permission::ProductViewCost)?;
+            }
+        }
+        Some(id) => {
+            let before = load(conn, id)?;
+            update_rules(conn, actor, id, &before, &clean)?;
+        }
+    }
+    Ok(())
+}
+
+/// Phần ghi của [`update`], dùng chung với nhập Excel. Không kiểm quyền `product.edit`;
+/// các quy tắc R21/R22/F2 vẫn áp dụng theo `ctx.actor`.
+pub(crate) fn update_tx(ctx: &WriteCtx, id: &str, input: &ProductInput) -> Result<(), CoreError> {
+    let actor = ctx.actor;
+    let clean = validate(input)?;
+    let before = load(ctx.tx, id)?;
+    check_barcodes_unique_in_input(&clean.units, id, &clean.name)?;
+    check_category(ctx.tx, clean.category_id.as_deref())?;
+    let sku = match &clean.sku {
+        Some(s) => {
+            if sku_taken(ctx.tx, s, Some(id))? {
+                return Err(CoreError::DuplicateSku);
+            }
+            s.clone()
+        }
+        None => before.sku.clone(),
+    };
+    if let Some(plu) = &clean.scale_plu
+        && plu_taken(ctx.tx, plu, Some(id))?
+    {
+        return Err(CoreError::DuplicateScalePlu);
+    }
+    let PriceAudit {
+        before: price_before,
+        after: price_after,
+    } = update_rules(ctx.tx, actor, id, &before, &clean)?;
+    let existing: HashMap<&str, &ProductUnit> =
+        before.units.iter().map(|u| (u.id.as_str(), u)).collect();
+
+    let text = search_text(&clean.name, &sku, clean.brand.as_deref());
+    let s = ctx.stamp();
+    ctx.tx.execute(
+        "UPDATE products SET sku = ?1, name = ?2, search_text = ?3, category_id = ?4, \
              brand = ?5, base_unit = ?6, track_lot = ?7, is_weighed = ?8, scale_plu = ?9, \
              min_stock_milli = ?10, description = ?11, active = ?12, updated_at = ?13, \
              row_version = ?14, updated_by_device = ?15 WHERE id = ?16",
-            params![
-                sku,
-                clean.name,
-                text,
-                clean.category_id,
-                clean.brand,
-                clean.base_unit,
-                clean.track_lot,
-                clean.is_weighed,
-                clean.scale_plu,
-                clean.min_stock_milli,
-                clean.description,
-                clean.active,
-                s.now,
-                s.row_version,
-                s.device_id,
-                id
-            ],
-        )?;
+        params![
+            sku,
+            clean.name,
+            text,
+            clean.category_id,
+            clean.brand,
+            clean.base_unit,
+            clean.track_lot,
+            clean.is_weighed,
+            clean.scale_plu,
+            clean.min_stock_milli,
+            clean.description,
+            clean.active,
+            s.now,
+            s.row_version,
+            s.device_id,
+            id
+        ],
+    )?;
 
-        // Đơn vị: xoá những đơn vị không còn, sửa đơn vị khớp, thêm đơn vị mới.
-        let kept: HashSet<&str> = clean.units.iter().filter_map(|u| u.id.as_deref()).collect();
-        for old in &before.units {
-            if !kept.contains(old.id.as_str()) {
-                soft_delete(ctx, "product_units", &old.id)?;
-            }
+    // Đơn vị: xoá những đơn vị không còn, sửa đơn vị khớp, thêm đơn vị mới.
+    let kept: HashSet<&str> = clean.units.iter().filter_map(|u| u.id.as_deref()).collect();
+    for old in &before.units {
+        if !kept.contains(old.id.as_str()) {
+            soft_delete(ctx, "product_units", &old.id)?;
         }
-        let mut unit_ids = Vec::with_capacity(clean.units.len());
-        for (i, u) in clean.units.iter().enumerate() {
-            match &u.id {
-                Some(uid) => {
-                    let s = ctx.stamp();
-                    ctx.tx.execute(
-                        "UPDATE product_units SET name = ?1, factor_milli = ?2, sale_price = ?3, \
+    }
+    let mut unit_ids = Vec::with_capacity(clean.units.len());
+    for (i, u) in clean.units.iter().enumerate() {
+        match &u.id {
+            Some(uid) => {
+                let s = ctx.stamp();
+                ctx.tx.execute(
+                    "UPDATE product_units SET name = ?1, factor_milli = ?2, sale_price = ?3, \
                          last_purchase_price = ?4, for_purchase = ?5, for_sale = ?6, \
                          is_default_purchase = ?7, is_default_sale = ?8, sort = ?9, \
                          updated_at = ?10, row_version = ?11, updated_by_device = ?12 \
                          WHERE id = ?13",
-                        params![
-                            u.name,
-                            u.factor_milli,
-                            u.sale_price,
-                            u.last_purchase_price
-                                .unwrap_or_else(|| existing[uid.as_str()].last_purchase_price),
-                            u.for_purchase,
-                            u.for_sale,
-                            u.is_default_purchase,
-                            u.is_default_sale,
-                            i as i64,
-                            s.now,
-                            s.row_version,
-                            s.device_id,
-                            uid
-                        ],
-                    )?;
-                    unit_ids.push(uid.clone());
-                }
-                None => {
-                    let uid = new_id();
-                    insert_unit(ctx, id, &uid, i, u)?;
-                    unit_ids.push(uid);
-                }
+                    params![
+                        u.name,
+                        u.factor_milli,
+                        u.sale_price,
+                        u.last_purchase_price
+                            .unwrap_or_else(|| existing[uid.as_str()].last_purchase_price),
+                        u.for_purchase,
+                        u.for_sale,
+                        u.is_default_purchase,
+                        u.is_default_sale,
+                        i as i64,
+                        s.now,
+                        s.row_version,
+                        s.device_id,
+                        uid
+                    ],
+                )?;
+                unit_ids.push(uid.clone());
+            }
+            None => {
+                let uid = new_id();
+                insert_unit(ctx, id, &uid, i, u)?;
+                unit_ids.push(uid);
             }
         }
+    }
 
-        // Mã vạch: giữ cặp (đơn vị, mã) không đổi, xoá mềm cặp thừa, rồi thêm cặp mới.
-        let current = barcode_rows(ctx.tx, id)?;
-        let wanted: HashSet<(&str, &str)> = clean
-            .units
-            .iter()
-            .zip(&unit_ids)
-            .flat_map(|(u, uid)| u.barcodes.iter().map(move |c| (uid.as_str(), c.as_str())))
-            .collect();
-        let mut have: HashSet<(String, String)> = HashSet::new();
-        for (unit_id, code, row_id) in current {
-            if wanted.contains(&(unit_id.as_str(), code.as_str())) {
-                have.insert((unit_id, code));
-            } else {
-                soft_delete(ctx, "product_barcodes", &row_id)?;
-            }
+    // Mã vạch: giữ cặp (đơn vị, mã) không đổi, xoá mềm cặp thừa, rồi thêm cặp mới.
+    let current = barcode_rows(ctx.tx, id)?;
+    let wanted: HashSet<(&str, &str)> = clean
+        .units
+        .iter()
+        .zip(&unit_ids)
+        .flat_map(|(u, uid)| u.barcodes.iter().map(move |c| (uid.as_str(), c.as_str())))
+        .collect();
+    let mut have: HashSet<(String, String)> = HashSet::new();
+    for (unit_id, code, row_id) in current {
+        if wanted.contains(&(unit_id.as_str(), code.as_str())) {
+            have.insert((unit_id, code));
+        } else {
+            soft_delete(ctx, "product_barcodes", &row_id)?;
         }
-        for (u, uid) in clean.units.iter().zip(&unit_ids) {
-            for code in &u.barcodes {
-                if have.contains(&(uid.clone(), code.clone())) {
-                    continue;
-                }
-                check_barcode_free(ctx.tx, code, id)?;
-                insert_barcode(ctx, id, uid, code)?;
+    }
+    for (u, uid) in clean.units.iter().zip(&unit_ids) {
+        for code in &u.barcodes {
+            if have.contains(&(uid.clone(), code.clone())) {
+                continue;
             }
+            check_barcode_free(ctx.tx, code, id)?;
+            insert_barcode(ctx, id, uid, code)?;
         }
+    }
 
-        sync_fts(ctx.tx, id, Some(&text))?;
-        let after = load(ctx.tx, id)?;
-        if !price_after.is_empty() {
-            audit::record(
-                ctx,
-                "product.price",
-                "product",
-                id,
-                Some(Value::Object(price_before)),
-                Some(Value::Object(price_after)),
-            )?;
-        }
+    sync_fts(ctx.tx, id, Some(&text))?;
+    let after = load(ctx.tx, id)?;
+    if !price_after.is_empty() {
         audit::record(
             ctx,
-            "product.update",
+            "product.price",
             "product",
             id,
-            Some(audit_json(&before)),
-            Some(audit_json(&after)),
-        )
-    })?;
-    load(db.conn(), id)
+            Some(Value::Object(price_before)),
+            Some(Value::Object(price_after)),
+        )?;
+    }
+    audit::record(
+        ctx,
+        "product.update",
+        "product",
+        id,
+        Some(audit_json(&before)),
+        Some(audit_json(&after)),
+    )
 }
 
 /// Xoá mềm sản phẩm cùng đơn vị và mã vạch của nó (mã vạch dùng lại được cho hàng khác).

@@ -108,6 +108,26 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/v1/exports/products.xlsx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Xuất hàng hoá ra Excel theo đúng mẫu nhập. Cần quyền `product.view`; cột `Giá nhập` để
+         *     trống khi thiếu `product.view_cost`.
+         */
+        get: operations["export_products"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -134,6 +154,64 @@ export interface paths {
         };
         /** Ảnh JPEG của sản phẩm. Công khai: không cần header phiên bản, thiết bị hay phiên. */
         get: operations["get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Nhập file Excel (multipart, field `file`). Có lỗi ở bất kỳ dòng nào thì trả `ok = false`
+         *     và không ghi gì; không lỗi thì ghi tất cả trong một giao dịch.
+         */
+        post: operations["commit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Kiểm tra file Excel (multipart, field `file`) mà không ghi gì; báo lỗi theo sheet / dòng /
+         *     cột. Cần quyền `product.import`; file có tồn đầu kỳ cần thêm `stocktake.balance`, có nợ đầu
+         *     kỳ cần thêm `partner.debt`.
+         */
+        post: operations["preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/template.xlsx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tải file mẫu nhập hàng hoá (.xlsx). Cần quyền `product.import`. */
+        get: operations["template"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1108,6 +1186,52 @@ export interface components {
          * @description Nội dung nhị phân của một ảnh JPEG.
          */
         ImageBytes: string;
+        ImportCountsDto: {
+            /** Format: int32 */
+            categories_created: number;
+            /** Format: int32 */
+            industries_created: number;
+            /** Format: int32 */
+            opening_debt_rows: number;
+            /** Format: int32 */
+            opening_stock_rows: number;
+            /** Format: int32 */
+            products_created: number;
+            /** Format: int32 */
+            products_updated: number;
+            /** Format: int32 */
+            suppliers_created: number;
+            /** Format: int32 */
+            suppliers_updated: number;
+        };
+        /** @description Thân `multipart/form-data` của `POST /imports/preview` và `POST /imports/commit`. */
+        ImportFileRequest: {
+            /**
+             * Format: binary
+             * @description File Excel `.xlsx` theo mẫu, tối đa 10 MB.
+             */
+            file: string;
+        };
+        /** @description Một lỗi ở một ô (hoặc cả dòng khi `column` là `null`). */
+        ImportIssueDto: {
+            /** @description Tiêu đề cột; `null` khi lỗi của cả dòng. */
+            column?: string | null;
+            message: string;
+            /**
+             * Format: int32
+             * @description Số dòng theo Excel (dòng 1 là tiêu đề).
+             */
+            row: number;
+            /** @description Tên sheet, ví dụ `HangHoa`; rỗng với thông báo chung của báo cáo. */
+            sheet: string;
+        };
+        /** @description Kết quả kiểm tra (`preview`) hoặc nhập (`commit`). */
+        ImportReportDto: {
+            counts: components["schemas"]["ImportCountsDto"];
+            errors: components["schemas"]["ImportIssueDto"][];
+            /** @description `true` khi không có lỗi; với `commit` nghĩa là đã ghi xong. `false` thì không ghi gì. */
+            ok: boolean;
+        };
         IndustryDto: {
             id: string;
             name: string;
@@ -1742,6 +1866,11 @@ export interface components {
             role_name: string;
             username: string;
         };
+        /**
+         * Format: binary
+         * @description Nội dung nhị phân của một file Excel `.xlsx`.
+         */
+        XlsxBytes: string;
     };
     responses: never;
     parameters: never;
@@ -2087,6 +2216,42 @@ export interface operations {
             };
         };
     };
+    export_products: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description File Excel hàng hoá */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": components["schemas"]["XlsxBytes"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -2139,6 +2304,152 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    commit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ImportFileRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReportDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ImportFileRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReportDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    template: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description File Excel mẫu */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": components["schemas"]["XlsxBytes"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

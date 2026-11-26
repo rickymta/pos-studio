@@ -495,6 +495,54 @@
         ]
       }
     },
+    "/api/v1/exports/products.xlsx": {
+      "get": {
+        "tags": [
+          "import"
+        ],
+        "summary": "Xuất hàng hoá ra Excel theo đúng mẫu nhập. Cần quyền `product.view`; cột `Giá nhập` để\ntrống khi thiếu `product.view_cost`.",
+        "operationId": "export_products",
+        "responses": {
+          "200": {
+            "description": "File Excel hàng hoá",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "$ref": "#/components/schemas/XlsxBytes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -580,6 +628,210 @@
         },
         "security": [
           {}
+        ]
+      }
+    },
+    "/api/v1/imports/commit": {
+      "post": {
+        "tags": [
+          "import"
+        ],
+        "summary": "Nhập file Excel (multipart, field `file`). Có lỗi ở bất kỳ dòng nào thì trả `ok = false`\nvà không ghi gì; không lỗi thì ghi tất cả trong một giao dịch.",
+        "operationId": "commit",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportFileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/imports/preview": {
+      "post": {
+        "tags": [
+          "import"
+        ],
+        "summary": "Kiểm tra file Excel (multipart, field `file`) mà không ghi gì; báo lỗi theo sheet / dòng /\ncột. Cần quyền `product.import`; file có tồn đầu kỳ cần thêm `stocktake.balance`, có nợ đầu\nkỳ cần thêm `partner.debt`.",
+        "operationId": "preview",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportFileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/imports/template.xlsx": {
+      "get": {
+        "tags": [
+          "import"
+        ],
+        "summary": "Tải file mẫu nhập hàng hoá (.xlsx). Cần quyền `product.import`.",
+        "operationId": "template",
+        "responses": {
+          "200": {
+            "description": "File Excel mẫu",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "$ref": "#/components/schemas/XlsxBytes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
         ]
       }
     },
@@ -5647,6 +5899,130 @@
         "format": "binary",
         "description": "Nội dung nhị phân của một ảnh JPEG."
       },
+      "ImportCountsDto": {
+        "type": "object",
+        "required": [
+          "industries_created",
+          "categories_created",
+          "suppliers_created",
+          "suppliers_updated",
+          "products_created",
+          "products_updated",
+          "opening_stock_rows",
+          "opening_debt_rows"
+        ],
+        "properties": {
+          "categories_created": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "industries_created": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "opening_debt_rows": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "opening_stock_rows": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "products_created": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "products_updated": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "suppliers_created": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "suppliers_updated": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ImportFileRequest": {
+        "type": "object",
+        "description": "Thân `multipart/form-data` của `POST /imports/preview` và `POST /imports/commit`.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "File Excel `.xlsx` theo mẫu, tối đa 10 MB."
+          }
+        }
+      },
+      "ImportIssueDto": {
+        "type": "object",
+        "description": "Một lỗi ở một ô (hoặc cả dòng khi `column` là `null`).",
+        "required": [
+          "sheet",
+          "row",
+          "message"
+        ],
+        "properties": {
+          "column": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Tiêu đề cột; `null` khi lỗi của cả dòng."
+          },
+          "message": {
+            "type": "string"
+          },
+          "row": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Số dòng theo Excel (dòng 1 là tiêu đề).",
+            "minimum": 0
+          },
+          "sheet": {
+            "type": "string",
+            "description": "Tên sheet, ví dụ `HangHoa`; rỗng với thông báo chung của báo cáo."
+          }
+        }
+      },
+      "ImportReportDto": {
+        "type": "object",
+        "description": "Kết quả kiểm tra (`preview`) hoặc nhập (`commit`).",
+        "required": [
+          "ok",
+          "counts",
+          "errors"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ImportCountsDto"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportIssueDto"
+            }
+          },
+          "ok": {
+            "type": "boolean",
+            "description": "`true` khi không có lỗi; với `commit` nghĩa là đã ghi xong. `false` thì không ghi gì."
+          }
+        }
+      },
       "IndustryDto": {
         "type": "object",
         "required": [
@@ -7729,6 +8105,11 @@
             "type": "string"
           }
         }
+      },
+      "XlsxBytes": {
+        "type": "string",
+        "format": "binary",
+        "description": "Nội dung nhị phân của một file Excel `.xlsx`."
       }
     },
     "securitySchemes": {

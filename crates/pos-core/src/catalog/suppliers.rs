@@ -6,7 +6,7 @@ use serde_json::json;
 use super::{Page, clamp_limit, clean_name, decode_cursor, encode_cursor, soft_delete};
 use crate::audit;
 use crate::auth::{Actor, Permission};
-use crate::db::{Db, next_code};
+use crate::db::{Db, WriteCtx, next_code};
 use crate::error::CoreError;
 use crate::ids::new_id;
 use crate::text::normalize_search;
@@ -164,6 +164,12 @@ pub fn list(
 
 pub fn create(db: &mut Db, actor: &Actor, new: NewSupplier) -> Result<Supplier, CoreError> {
     actor.require(Permission::PartnerEdit)?;
+    let id = db.write(actor, |ctx| create_tx(ctx, &new))?;
+    Ok(redact(load(db.conn(), &id)?, actor))
+}
+
+/// Phần ghi của [`create`], dùng chung với nhập Excel. Không kiểm quyền; trả id mới.
+pub(crate) fn create_tx(ctx: &WriteCtx, new: &NewSupplier) -> Result<String, CoreError> {
     let name = clean_name("name", &new.name)?;
     let phone = clean_text("phone", new.phone.as_deref().unwrap_or(""), 30)?;
     let address = clean_text("address", new.address.as_deref().unwrap_or(""), 255)?;
@@ -174,53 +180,51 @@ pub fn create(db: &mut Db, actor: &Actor, new: NewSupplier) -> Result<Supplier, 
         Some(c) => Some(clean_text("code", c, 30)?),
     };
     let id = new_id();
-    db.write(actor, |ctx| {
-        let code = match manual_code {
-            Some(c) => {
-                if code_taken(ctx.tx, &c)? {
-                    return Err(CoreError::validation("code", "mã nhà cung cấp đã tồn tại"));
-                }
-                c
+    let code = match manual_code {
+        Some(c) => {
+            if code_taken(ctx.tx, &c)? {
+                return Err(CoreError::validation("code", "mã nhà cung cấp đã tồn tại"));
             }
-            None => loop {
-                // Bỏ qua mã đã được nhập tay trùng với dãy tự sinh.
-                let c = next_code(ctx, CODE_PREFIX)?;
-                if !code_taken(ctx.tx, &c)? {
-                    break c;
-                }
-            },
-        };
-        let s = ctx.stamp();
-        ctx.tx.execute(
-            "INSERT INTO suppliers(id, store_id, created_at, updated_at, row_version, \
-             updated_by_device, code, name, phone, address, tax_code, note, debt_balance, \
-             search_text) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12)",
-            params![
-                id,
-                ctx.store_id,
-                s.now,
-                s.row_version,
-                s.device_id,
-                code,
-                name,
-                phone,
-                address,
-                tax_code,
-                note,
-                search_text(&name, &code, &phone)
-            ],
-        )?;
-        let after = load(ctx.tx, &id)?;
-        audit::record(
-            ctx,
-            "supplier.create",
-            "supplier",
-            &id,
-            None,
-            Some(audit_json(&after)),
-        )
-    })?;
-    Ok(redact(load(db.conn(), &id)?, actor))
+            c
+        }
+        None => loop {
+            // Bỏ qua mã đã được nhập tay trùng với dãy tự sinh.
+            let c = next_code(ctx, CODE_PREFIX)?;
+            if !code_taken(ctx.tx, &c)? {
+                break c;
+            }
+        },
+    };
+    let s = ctx.stamp();
+    ctx.tx.execute(
+        "INSERT INTO suppliers(id, store_id, created_at, updated_at, row_version, \
+         updated_by_device, code, name, phone, address, tax_code, note, debt_balance, \
+         search_text) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12)",
+        params![
+            id,
+            ctx.store_id,
+            s.now,
+            s.row_version,
+            s.device_id,
+            code,
+            name,
+            phone,
+            address,
+            tax_code,
+            note,
+            search_text(&name, &code, &phone)
+        ],
+    )?;
+    let after = load(ctx.tx, &id)?;
+    audit::record(
+        ctx,
+        "supplier.create",
+        "supplier",
+        &id,
+        None,
+        Some(audit_json(&after)),
+    )?;
+    Ok(id)
 }
 
 pub fn update(
@@ -230,6 +234,12 @@ pub fn update(
     patch: SupplierPatch,
 ) -> Result<Supplier, CoreError> {
     actor.require(Permission::PartnerEdit)?;
+    db.write(actor, |ctx| update_tx(ctx, id, &patch))?;
+    Ok(redact(load(db.conn(), id)?, actor))
+}
+
+/// Phần ghi của [`update`], dùng chung với nhập Excel. Không kiểm quyền.
+pub(crate) fn update_tx(ctx: &WriteCtx, id: &str, patch: &SupplierPatch) -> Result<(), CoreError> {
     let name = patch
         .name
         .as_deref()
@@ -254,39 +264,36 @@ pub fn update(
         Some(v) => Some(clean_tax_code(v.as_deref())?),
         None => None,
     };
-    db.write(actor, |ctx| {
-        let before = load(ctx.tx, id)?;
-        let new_name = name.as_deref().unwrap_or(&before.name);
-        let new_phone = phone.as_deref().unwrap_or(&before.phone);
-        let s = ctx.stamp();
-        ctx.tx.execute(
-            "UPDATE suppliers SET name = ?1, phone = ?2, address = ?3, tax_code = ?4, note = ?5, \
-             search_text = ?6, updated_at = ?7, row_version = ?8, updated_by_device = ?9 \
-             WHERE id = ?10",
-            params![
-                new_name,
-                new_phone,
-                address.as_deref().unwrap_or(&before.address),
-                tax_code.as_ref().unwrap_or(&before.tax_code),
-                note.as_deref().unwrap_or(&before.note),
-                search_text(new_name, &before.code, new_phone),
-                s.now,
-                s.row_version,
-                s.device_id,
-                id
-            ],
-        )?;
-        let after = load(ctx.tx, id)?;
-        audit::record(
-            ctx,
-            "supplier.update",
-            "supplier",
-            id,
-            Some(audit_json(&before)),
-            Some(audit_json(&after)),
-        )
-    })?;
-    Ok(redact(load(db.conn(), id)?, actor))
+    let before = load(ctx.tx, id)?;
+    let new_name = name.as_deref().unwrap_or(&before.name);
+    let new_phone = phone.as_deref().unwrap_or(&before.phone);
+    let s = ctx.stamp();
+    ctx.tx.execute(
+        "UPDATE suppliers SET name = ?1, phone = ?2, address = ?3, tax_code = ?4, note = ?5, \
+         search_text = ?6, updated_at = ?7, row_version = ?8, updated_by_device = ?9 \
+         WHERE id = ?10",
+        params![
+            new_name,
+            new_phone,
+            address.as_deref().unwrap_or(&before.address),
+            tax_code.as_ref().unwrap_or(&before.tax_code),
+            note.as_deref().unwrap_or(&before.note),
+            search_text(new_name, &before.code, new_phone),
+            s.now,
+            s.row_version,
+            s.device_id,
+            id
+        ],
+    )?;
+    let after = load(ctx.tx, id)?;
+    audit::record(
+        ctx,
+        "supplier.update",
+        "supplier",
+        id,
+        Some(audit_json(&before)),
+        Some(audit_json(&after)),
+    )
 }
 
 pub fn delete(db: &mut Db, actor: &Actor, id: &str) -> Result<(), CoreError> {

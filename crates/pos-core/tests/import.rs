@@ -1,0 +1,891 @@
+use std::io::Cursor;
+
+use calamine::{Data, Reader, Xlsx};
+use chrono::NaiveDate;
+use pos_core::auth::{Actor, Permission};
+use pos_core::catalog::products::{self, ProductInput, ProductUnitInput};
+use pos_core::db::Db;
+use pos_core::error::CoreError;
+use pos_core::import::{self, ImportReport};
+use pos_core::testing::{actor_for, seeded_db};
+use rust_xlsxwriter::Workbook;
+
+// ===== Dựng file xlsx trong test =====
+
+#[derive(Clone)]
+enum X {
+    T(&'static str),
+    N(f64),
+    E,
+}
+use X::{E, N, T};
+
+const H_DANHMUC: [&str; 3] = ["Ngành hàng", "Danh mục cha", "Danh mục"];
+const H_NCC: [&str; 7] = [
+    "Mã NCC",
+    "Tên NCC",
+    "Điện thoại",
+    "Địa chỉ",
+    "Mã số thuế",
+    "Ghi chú",
+    "Nợ đầu kỳ",
+];
+const H_HANGHOA: [&str; 15] = [
+    "Mã hàng",
+    "Tên hàng",
+    "Ngành hàng",
+    "Danh mục",
+    "Thương hiệu",
+    "Đơn vị cơ bản",
+    "Mã vạch",
+    "Giá bán",
+    "Giá nhập",
+    "Theo lô (C/K)",
+    "Hàng cân (C/K)",
+    "Mã PLU",
+    "Tồn tối thiểu",
+    "Mô tả",
+    "Đang kinh doanh (C/K)",
+];
+const H_DONVI: [&str; 10] = [
+    "Mã hàng",
+    "Đơn vị",
+    "Quy đổi (số đơn vị cơ bản)",
+    "Giá bán",
+    "Giá nhập",
+    "Dùng để bán (C/K)",
+    "Dùng để nhập (C/K)",
+    "Mặc định bán (C/K)",
+    "Mặc định nhập (C/K)",
+    "Mã vạch",
+];
+const H_TON: [&str; 5] = [
+    "Mã hàng",
+    "Số lô",
+    "Hạn dùng",
+    "Số lượng (đơn vị cơ bản)",
+    "Giá vốn / đơn vị cơ bản",
+];
+
+fn hdr(h: &[&'static str]) -> Vec<X> {
+    h.iter().map(|s| T(s)).collect()
+}
+
+fn build(sheets: Vec<(&str, Vec<Vec<X>>)>) -> Vec<u8> {
+    let mut wb = Workbook::new();
+    for (name, rows) in sheets {
+        let ws = wb.add_worksheet();
+        ws.set_name(name).unwrap();
+        for (r, row) in rows.iter().enumerate() {
+            for (c, cell) in row.iter().enumerate() {
+                match cell {
+                    T(s) => {
+                        ws.write_string(r as u32, c as u16, *s).unwrap();
+                    }
+                    N(n) => {
+                        ws.write_number(r as u32, c as u16, *n).unwrap();
+                    }
+                    E => {}
+                }
+            }
+        }
+    }
+    wb.save_to_buffer().unwrap()
+}
+
+fn serial(y: i32, m: u32, d: u32) -> f64 {
+    let base = NaiveDate::from_ymd_opt(1899, 12, 30).unwrap();
+    (NaiveDate::from_ymd_opt(y, m, d).unwrap() - base).num_days() as f64
+}
+
+/// Hàng đủ dữ liệu: 2 ngành, 3 danh mục, 2 NCC, 3 hàng, tồn đầu kỳ và nợ đầu kỳ.
+fn full_sheets(with_opening: bool) -> Vec<(&'static str, Vec<Vec<X>>)> {
+    let mut danh_muc = vec![hdr(&H_DANHMUC)];
+    danh_muc.push(vec![T("Thực phẩm"), E, T("Đồ uống")]);
+    danh_muc.push(vec![T("Thực phẩm"), T("Đồ uống"), T("Nước ngọt")]);
+    danh_muc.push(vec![T("Gia dụng"), E, T("Giấy")]);
+
+    let mut ncc = vec![hdr(&H_NCC)];
+    ncc.push(vec![
+        T("NCC01"),
+        T("Công ty A"),
+        T("0901000001"),
+        T("1 Lê Lợi"),
+        T("0312345678"),
+        E,
+        if with_opening { N(500_000.0) } else { E },
+    ]);
+    ncc.push(vec![T("NCC02"), T("Công ty B")]);
+
+    let mut hang = vec![hdr(&H_HANGHOA)];
+    hang.push(vec![
+        T("SP1"),
+        T("Coca 330ml"),
+        T("Thực phẩm"),
+        T("Nước ngọt"),
+        T("Coca"),
+        T("chai"),
+        T("8934588000011"),
+        N(10_000.0),
+        N(7_000.0),
+        T("C"),
+    ]);
+    hang.push(vec![
+        T("SP2"),
+        T("Gạo ST25"),
+        T("Thực phẩm"),
+        T("Đồ uống"),
+        E,
+        T("kg"),
+        E,
+        N(30_000.0),
+        N(20_000.0),
+        T("K"),
+        T("C"),
+        T("1234"),
+    ]);
+    hang.push(vec![
+        T("SP3"),
+        T("Giấy vệ sinh"),
+        T("Gia dụng"),
+        T("Giấy"),
+        E,
+        T("cuộn"),
+        T("8930000000017"),
+        N(5_000.0),
+        N(3_000.0),
+    ]);
+
+    let mut don_vi = vec![hdr(&H_DONVI)];
+    don_vi.push(vec![
+        T("SP3"),
+        T("lốc"),
+        N(6.0),
+        N(28_000.0),
+        N(17_000.0),
+        T("C"),
+        T("C"),
+        E,
+        E,
+        T("8930000000024;8930000000031"),
+    ]);
+    don_vi.push(vec![
+        T("SP3"),
+        T("thùng"),
+        N(48.0),
+        N(220_000.0),
+        N(130_000.0),
+        T("C"),
+        T("C"),
+        E,
+        T("C"),
+    ]);
+
+    let mut out = vec![
+        ("DanhMuc", danh_muc),
+        ("NhaCungCap", ncc),
+        ("HangHoa", hang),
+        ("DonVi", don_vi),
+    ];
+    if with_opening {
+        let mut ton = vec![hdr(&H_TON)];
+        ton.push(vec![
+            T("SP1"),
+            T("L1"),
+            T("31/01/2027"),
+            N(24.0),
+            N(7_000.0),
+        ]);
+        ton.push(vec![
+            T("SP1"),
+            T("L2"),
+            N(serial(2027, 3, 15)),
+            N(12.0),
+            N(7_500.0),
+        ]);
+        ton.push(vec![T("SP2"), E, E, N(12.5), N(20_000.0)]);
+        ton.push(vec![T("SP3"), E, E, N(100.0), N(2_500.0)]);
+        out.push(("TonDauKy", ton));
+    }
+    out
+}
+
+fn count(db: &Db, sql: &str) -> i64 {
+    db.conn().query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+fn snapshot(db: &Db) -> (i64, i64, i64, i64, i64) {
+    (
+        count(db, "SELECT COUNT(*) FROM change_log"),
+        count(db, "SELECT COUNT(*) FROM products"),
+        count(db, "SELECT COUNT(*) FROM stock_ledger"),
+        count(db, "SELECT COUNT(*) FROM supplier_debt_ledger"),
+        count(db, "SELECT COUNT(*) FROM industries"),
+    )
+}
+
+fn issues(r: &ImportReport) -> String {
+    r.errors
+        .iter()
+        .map(|e| format!("{}!{}:{:?} {}", e.sheet, e.row, e.column, e.message))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn field_of(e: &CoreError) -> Option<&str> {
+    match e {
+        CoreError::ValidationFailed { field, .. } => Some(field),
+        _ => None,
+    }
+}
+
+fn read_sheet(bytes: &[u8], name: &str) -> Vec<Vec<String>> {
+    let mut wb: Xlsx<_> = calamine::open_workbook_from_rs(Cursor::new(bytes.to_vec())).unwrap();
+    let range = wb.worksheet_range(name).unwrap();
+    range
+        .rows()
+        .map(|r| {
+            r.iter()
+                .map(|c| match c {
+                    Data::Empty => String::new(),
+                    Data::String(s) => s.clone(),
+                    Data::Float(f) => f.to_string(),
+                    Data::Int(i) => i.to_string(),
+                    other => format!("{other:?}"),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+// ===== Test =====
+
+#[test]
+fn template_has_exact_sheets_and_headers() {
+    let bytes = import::template_xlsx();
+    let wb: Xlsx<_> = calamine::open_workbook_from_rs(Cursor::new(bytes.clone())).unwrap();
+    assert_eq!(
+        wb.sheet_names(),
+        vec![
+            "DanhMuc",
+            "NhaCungCap",
+            "HangHoa",
+            "DonVi",
+            "TonDauKy",
+            "HuongDan"
+        ]
+    );
+    let expect: [(&str, Vec<&str>); 5] = [
+        ("DanhMuc", H_DANHMUC.to_vec()),
+        ("NhaCungCap", H_NCC.to_vec()),
+        ("HangHoa", H_HANGHOA.to_vec()),
+        ("DonVi", H_DONVI.to_vec()),
+        ("TonDauKy", H_TON.to_vec()),
+    ];
+    for (name, headers) in expect {
+        let rows = read_sheet(&bytes, name);
+        assert_eq!(rows.len(), 1, "{name} chỉ có dòng tiêu đề");
+        assert_eq!(rows[0], headers, "{name}");
+    }
+    // Sheet hướng dẫn có giải thích cho từng cột.
+    let guide = read_sheet(&bytes, "HuongDan");
+    assert!(guide.len() > 30, "HuongDan có {} dòng", guide.len());
+}
+
+#[test]
+fn import_full_catalog_with_opening_stock_and_debt() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let file = build(full_sheets(true));
+
+    let pre = import::preview(&db, &owner, &file).unwrap();
+    assert!(pre.ok, "{}", issues(&pre));
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM products"),
+        0,
+        "preview không ghi"
+    );
+
+    let r = import::commit(&mut db, &owner, &file).unwrap();
+    assert!(r.ok, "{}", issues(&r));
+    assert_eq!(r.counts.industries_created, 2);
+    assert_eq!(r.counts.categories_created, 3);
+    assert_eq!(r.counts.suppliers_created, 2);
+    assert_eq!(r.counts.suppliers_updated, 0);
+    assert_eq!(r.counts.products_created, 3);
+    assert_eq!(r.counts.products_updated, 0);
+    assert_eq!(r.counts.opening_stock_rows, 4);
+    assert_eq!(r.counts.opening_debt_rows, 1);
+    assert_eq!(pre.counts.products_created, 3);
+
+    // Danh mục: "Nước ngọt" nằm dưới "Đồ uống".
+    let parent: Option<String> = db
+        .conn()
+        .query_row(
+            "SELECT p.name FROM categories c JOIN categories p ON p.id = c.parent_id \
+             WHERE c.name = 'Nước ngọt'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(parent.as_deref(), Some("Đồ uống"));
+
+    // Nợ NCC.
+    let debt: i64 = db
+        .conn()
+        .query_row(
+            "SELECT debt_balance FROM suppliers WHERE code = 'NCC01'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(debt, 500_000);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM supplier_debt_ledger WHERE kind = 'opening' AND delta = 500000"
+        ),
+        1
+    );
+
+    // Tồn và giá vốn: SP1 = 24 x 7000 + 12 x 7500 = 258000 cho 36 chai.
+    let cost = |sku: &str| -> (i64, i64) {
+        db.conn()
+            .query_row(
+                "SELECT c.qty_milli, c.value FROM product_cost c JOIN products p \
+                 ON p.id = c.product_id WHERE p.sku = ?1",
+                [sku],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(cost("SP1"), (36_000, 258_000));
+    assert_eq!(cost("SP2"), (12_500, 250_000));
+    assert_eq!(cost("SP3"), (100_000, 250_000));
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM stock_lots l JOIN lots x ON x.id = l.lot_id \
+             WHERE x.expiry_date IN ('2027-01-31', '2027-03-15')"
+        ),
+        2
+    );
+    assert!(
+        pos_core::inventory::ledger::verify_balances(&db, &owner)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Hàng SP3: đơn vị quy đổi, mã vạch, đơn vị nhập mặc định là thùng.
+    let sp3 = pos_core::catalog::search::search_products(&db, &owner, Default::default()).unwrap();
+    let id3 = sp3
+        .items
+        .iter()
+        .find(|p| p.sku == "SP3")
+        .unwrap()
+        .id
+        .clone();
+    let p3 = products::get(&db, &owner, &id3).unwrap();
+    assert_eq!(p3.units.len(), 3);
+    let thung = p3.units.iter().find(|u| u.name == "thùng").unwrap();
+    assert_eq!(thung.factor_milli, 48_000);
+    assert!(thung.is_default_purchase);
+    let loc = p3.units.iter().find(|u| u.name == "lốc").unwrap();
+    assert_eq!(loc.barcodes.len(), 2);
+    let sp2_id = sp3
+        .items
+        .iter()
+        .find(|p| p.sku == "SP2")
+        .unwrap()
+        .id
+        .clone();
+    let p2 = products::get(&db, &owner, &sp2_id).unwrap();
+    assert!(p2.is_weighed);
+    assert_eq!(p2.scale_plu.as_deref(), Some("1234"));
+}
+
+#[test]
+fn second_import_same_file_is_idempotent_or_reports() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let file = build(full_sheets(true));
+    assert!(import::commit(&mut db, &owner, &file).unwrap().ok);
+
+    let before = snapshot(&db);
+    let r = import::commit(&mut db, &owner, &file).unwrap();
+    assert!(!r.ok);
+    assert_eq!(snapshot(&db), before, "lần 2 lỗi nên không ghi gì");
+    assert_eq!(r.counts.products_updated, 3);
+    assert_eq!(r.counts.products_created, 0);
+    let on = |sheet: &str| r.errors.iter().filter(|e| e.sheet == sheet).count();
+    assert_eq!(on("TonDauKy"), 4, "{}", issues(&r));
+    assert_eq!(on("NhaCungCap"), 1, "{}", issues(&r));
+    assert!(r.errors.iter().all(|e| e.row >= 2));
+
+    // Bỏ tồn / nợ đầu kỳ thì chạy lại được: chỉ cập nhật.
+    let again = import::commit(&mut db, &owner, &build(full_sheets(false))).unwrap();
+    assert!(again.ok, "{}", issues(&again));
+    assert_eq!(again.counts.products_created, 0);
+    assert_eq!(again.counts.products_updated, 3);
+    assert_eq!(again.counts.suppliers_updated, 2);
+    assert_eq!(again.counts.suppliers_created, 0);
+    assert_eq!(again.counts.industries_created, 0);
+    assert_eq!(again.counts.categories_created, 0);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM products"), 3);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM product_units"), 5);
+}
+
+#[test]
+fn dirty_file_is_read_or_reported_precisely() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+
+    let hang = vec![
+        // Tiêu đề lộn xộn: khoảng trắng và hoa thường.
+        vec![
+            T("  mã HÀNG "),
+            T("TÊN hàng"),
+            T("đơn vị  cơ bản"),
+            T("Giá bán"),
+            T("Theo lô (c/k)"),
+        ],
+        vec![T("A1"), T("Bánh"), T("gói"), T("12.000"), T("Có")],
+        vec![],
+        vec![T("A2"), T("Kẹo"), T("gói"), N(5000.0), T("x")],
+    ];
+    let ton = vec![
+        vec![
+            T("mã hàng"),
+            T("số lô"),
+            T("hạn dùng"),
+            T("Số lượng (đơn vị cơ bản)"),
+            T("Giá vốn / đơn vị cơ bản"),
+        ],
+        vec![T("A1"), T("L1"), T("31/01/2027"), T("24.000"), T("7.000")],
+        vec![],
+        vec![T("A2"), E, N(serial(2027, 2, 28)), T("1.234,5"), N(100.0)],
+    ];
+    let junk = vec![vec![T("ghi chú linh tinh")], vec![T("khác")]];
+    let file = build(vec![
+        ("Ghi chu", junk.clone()),
+        ("HangHoa", hang.clone()),
+        ("TonDauKy", ton),
+    ]);
+    let r = import::commit(&mut db, &owner, &file).unwrap();
+    assert!(r.ok, "{}", issues(&r));
+    assert_eq!(r.counts.products_created, 2);
+    assert_eq!(r.counts.opening_stock_rows, 2);
+    let q: i64 = db
+        .conn()
+        .query_row(
+            "SELECT c.qty_milli FROM product_cost c JOIN products p ON p.id = c.product_id \
+             WHERE p.sku = 'A1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        q, 24_000_000,
+        "\"24.000\" theo kiểu Việt Nam là hai mươi bốn nghìn"
+    );
+    let price: i64 = db
+        .conn()
+        .query_row(
+            "SELECT u.sale_price FROM product_units u JOIN products p ON p.id = u.product_id \
+             WHERE p.sku = 'A1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(price, 12_000);
+    let q2: i64 = db
+        .conn()
+        .query_row(
+            "SELECT c.qty_milli FROM product_cost c JOIN products p ON p.id = c.product_id \
+             WHERE p.sku = 'A2'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(q2, 1_234_500);
+
+    // Ngày không tồn tại, và số kiểu Anh mơ hồ, báo đúng sheet / dòng / cột.
+    let (mut db2, ids2) = seeded_db();
+    let owner2 = actor_for(&db2, &ids2.owner_user_id);
+    let bad_ton = vec![
+        hdr(&H_TON),
+        vec![T("A1"), T("L1"), T("31/01/2027"), N(1.0), N(1.0)],
+        vec![T("A1"), T("L2"), T("31/02/2027"), N(1.0), N(1.0)],
+        vec![T("A1"), T("L3"), T("01/03/2027"), T("1,234.5"), N(1.0)],
+    ];
+    let file = build(vec![("HangHoa", hang), ("TonDauKy", bad_ton)]);
+    let r = import::commit(&mut db2, &owner2, &file).unwrap();
+    assert!(!r.ok);
+    let hit = |row: u32, col: &str| {
+        r.errors
+            .iter()
+            .any(|e| e.sheet == "TonDauKy" && e.row == row && e.column.as_deref() == Some(col))
+    };
+    assert!(hit(3, "Hạn dùng"), "{}", issues(&r));
+    assert!(hit(4, "Số lượng (đơn vị cơ bản)"), "{}", issues(&r));
+    assert_eq!(count(&db2, "SELECT COUNT(*) FROM products"), 0);
+}
+
+#[test]
+fn errors_roll_back_everything() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let mut sheets = full_sheets(true);
+    // Dòng cuối của HangHoa thiếu đơn vị cơ bản.
+    sheets[2].1.push(vec![T("SP9"), T("Hàng lỗi"), E, E, E, E]);
+    let before = snapshot(&db);
+    let r = import::commit(&mut db, &owner, &build(sheets)).unwrap();
+    assert!(!r.ok);
+    assert!(
+        r.errors.iter().any(|e| e.sheet == "HangHoa"
+            && e.row == 5
+            && e.column.as_deref() == Some("Đơn vị cơ bản")),
+        "{}",
+        issues(&r)
+    );
+    assert_eq!(snapshot(&db), before);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM categories"), 0);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM suppliers"), 0);
+}
+
+#[test]
+fn import_permissions() {
+    let (mut db, ids) = seeded_db();
+    let keeper = actor_for(&db, &ids.warehouse_user_id);
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let file = build(full_sheets(true));
+    for r in [
+        import::preview(&db, &keeper, &file).map(|_| ()),
+        import::commit(&mut db, &keeper, &file).map(|_| ()),
+    ] {
+        match r {
+            Err(CoreError::PermissionDenied { permission }) => {
+                assert_eq!(permission, "product.import")
+            }
+            other => panic!("cần PERMISSION_DENIED, nhận {other:?}"),
+        }
+    }
+
+    // Có product.import nhưng thiếu stocktake.balance / partner.debt.
+    let mut limited: Actor = owner.clone();
+    limited.permissions.remove(&Permission::StocktakeBalance);
+    limited.permissions.remove(&Permission::PartnerDebt);
+    let before = snapshot(&db);
+    let r = import::commit(&mut db, &limited, &file).unwrap();
+    assert!(!r.ok);
+    assert!(
+        r.errors.iter().any(|e| e.sheet == "TonDauKy"),
+        "{}",
+        issues(&r)
+    );
+    assert!(
+        r.errors.iter().any(|e| e.sheet == "NhaCungCap"),
+        "{}",
+        issues(&r)
+    );
+    assert!(
+        r.errors
+            .iter()
+            .any(|e| e.message.contains("stocktake.balance")),
+        "{}",
+        issues(&r)
+    );
+    assert_eq!(snapshot(&db), before);
+
+    // File không có tồn / nợ đầu kỳ thì vai trò hạn chế vẫn nhập được.
+    let r = import::commit(&mut db, &limited, &build(full_sheets(false))).unwrap();
+    assert!(r.ok, "{}", issues(&r));
+
+    // Thiếu product.view_cost: cột Giá nhập có giá trị khác giá hiện tại bị từ chối ở đúng dòng.
+    let mut no_cost = owner.clone();
+    no_cost.permissions.remove(&Permission::ProductViewCost);
+    let mut sheets = full_sheets(false);
+    sheets[2].1[1][8] = N(9_999.0); // SP1 đổi giá nhập
+    let r = import::commit(&mut db, &no_cost, &build(sheets)).unwrap();
+    assert!(!r.ok);
+    assert!(
+        r.errors
+            .iter()
+            .any(|e| e.sheet == "HangHoa" && e.row == 2 && e.message.contains("product.view_cost")),
+        "{}",
+        issues(&r)
+    );
+}
+
+#[test]
+fn non_xlsx_rejected() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    for e in [
+        import::preview(&db, &owner, b"hello").unwrap_err(),
+        import::commit(&mut db, &owner, b"hello").unwrap_err(),
+    ] {
+        assert_eq!(field_of(&e), Some("file"), "{e:?}");
+    }
+}
+
+fn unit(
+    name: &str,
+    factor: i64,
+    price: i64,
+    cost: i64,
+    bc: &[&str],
+    default: bool,
+) -> ProductUnitInput {
+    ProductUnitInput {
+        id: None,
+        name: name.into(),
+        factor_milli: factor,
+        sale_price: price,
+        last_purchase_price: Some(cost),
+        for_purchase: true,
+        for_sale: true,
+        is_default_purchase: default,
+        is_default_sale: default,
+        barcodes: bc.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+#[test]
+fn export_then_import_roundtrip() {
+    let (mut a, ids_a) = seeded_db();
+    let owner_a = actor_for(&a, &ids_a.owner_user_id);
+    // Nguồn: nạp bằng chính file mẫu, thêm một hàng không phân loại và một hàng ngừng bán.
+    assert!(
+        import::commit(&mut a, &owner_a, &build(full_sheets(false)))
+            .unwrap()
+            .ok
+    );
+    products::create(
+        &mut a,
+        &owner_a,
+        ProductInput {
+            sku: Some("SP9".into()),
+            name: "Hàng ngừng bán".into(),
+            category_id: None,
+            brand: Some("Hiệu X".into()),
+            base_unit: "hộp".into(),
+            track_lot: false,
+            is_weighed: false,
+            scale_plu: None,
+            min_stock_milli: 2_500,
+            description: Some("mô tả".into()),
+            active: false,
+            units: vec![
+                unit("hộp", 1000, 15_000, 9_000, &["0012345678905"], true),
+                unit("thùng", 12_000, 170_000, 100_000, &[], false),
+            ],
+        },
+    )
+    .unwrap();
+
+    let bytes = import::export_products_xlsx(&a, &owner_a).unwrap();
+    // Xuất ra có đúng các sheet mẫu.
+    for (name, headers) in [
+        ("DanhMuc", H_DANHMUC.to_vec()),
+        ("HangHoa", H_HANGHOA.to_vec()),
+        ("DonVi", H_DONVI.to_vec()),
+    ] {
+        assert_eq!(read_sheet(&bytes, name)[0], headers);
+    }
+    assert_eq!(read_sheet(&bytes, "HangHoa").len(), 5);
+
+    let (mut b, ids_b) = seeded_db();
+    let owner_b = actor_for(&b, &ids_b.owner_user_id);
+    let pre = import::preview(&b, &owner_b, &bytes).unwrap();
+    assert!(pre.ok, "{}", issues(&pre));
+    let r = import::commit(&mut b, &owner_b, &bytes).unwrap();
+    assert!(r.ok, "{}", issues(&r));
+    assert_eq!(r.counts.products_created, 4);
+
+    let dump = |db: &Db, owner: &Actor| -> Vec<serde_json::Value> {
+        let page =
+            pos_core::catalog::search::search_products(db, owner, Default::default()).unwrap();
+        let mut out: Vec<_> = page
+            .items
+            .iter()
+            .map(|it| {
+                let p = products::get(db, owner, &it.id).unwrap();
+                let mut units: Vec<_> = p
+                    .units
+                    .iter()
+                    .map(|u| {
+                        let mut bc = u.barcodes.clone();
+                        bc.sort();
+                        serde_json::json!([
+                            u.name,
+                            u.factor_milli,
+                            u.sale_price,
+                            u.last_purchase_price,
+                            u.for_sale,
+                            u.for_purchase,
+                            u.is_default_sale,
+                            u.is_default_purchase,
+                            bc
+                        ])
+                    })
+                    .collect();
+                units.sort_by_key(|v| v[1].as_i64());
+                serde_json::json!([
+                    p.sku,
+                    p.name,
+                    p.brand,
+                    p.base_unit,
+                    p.track_lot,
+                    p.is_weighed,
+                    p.scale_plu,
+                    p.min_stock_milli,
+                    p.description,
+                    p.active,
+                    units
+                ])
+            })
+            .collect();
+        out.sort_by_key(|v| v[0].as_str().unwrap().to_string());
+        out
+    };
+    assert_eq!(dump(&a, &owner_a), dump(&b, &owner_b));
+    assert_eq!(
+        count(&b, "SELECT COUNT(*) FROM categories"),
+        count(&a, "SELECT COUNT(*) FROM categories")
+    );
+
+    // Thiếu product.view_cost thì cột Giá nhập để trống.
+    let mut no_cost = owner_a.clone();
+    no_cost.permissions.remove(&Permission::ProductViewCost);
+    let redacted = import::export_products_xlsx(&a, &no_cost).unwrap();
+    let rows = read_sheet(&redacted, "HangHoa");
+    assert!(rows.iter().skip(1).all(|r| r[8].is_empty()), "{rows:?}");
+    let rows = read_sheet(&redacted, "DonVi");
+    assert!(rows.iter().skip(1).all(|r| r[4].is_empty()), "{rows:?}");
+
+    // Xuất cần product.view.
+    let mut blind = owner_a.clone();
+    blind.permissions.remove(&Permission::ProductView);
+    assert!(matches!(
+        import::export_products_xlsx(&a, &blind),
+        Err(CoreError::PermissionDenied { .. })
+    ));
+}
+
+#[test]
+fn ambiguous_or_unknown_category_is_reported_on_the_row() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let danh_muc = vec![
+        hdr(&H_DANHMUC),
+        vec![T("Thực phẩm"), E, T("Đồ uống")],
+        vec![T("Thực phẩm"), E, T("Bánh kẹo")],
+        vec![T("Thực phẩm"), T("Đồ uống"), T("Khác")],
+        vec![T("Thực phẩm"), T("Bánh kẹo"), T("Khác")],
+    ];
+    let hang = vec![
+        hdr(&H_HANGHOA),
+        vec![T("A"), T("Hàng A"), T("Thực phẩm"), T("Khác"), E, T("cái")],
+        vec![
+            T("B"),
+            T("Hàng B"),
+            T("Thực phẩm"),
+            T("Không có"),
+            E,
+            T("cái"),
+        ],
+        vec![
+            T("C"),
+            T("Hàng C"),
+            T("Ngành lạ"),
+            T("Đồ uống"),
+            E,
+            T("cái"),
+        ],
+        vec![
+            T("D"),
+            T("Hàng D"),
+            T("Thực phẩm"),
+            T("Đồ uống"),
+            E,
+            T("cái"),
+        ],
+    ];
+    let r = import::commit(
+        &mut db,
+        &owner,
+        &build(vec![("DanhMuc", danh_muc), ("HangHoa", hang)]),
+    )
+    .unwrap();
+    assert!(!r.ok);
+    let col = |row: u32| {
+        r.errors
+            .iter()
+            .find(|e| e.sheet == "HangHoa" && e.row == row)
+            .and_then(|e| e.column.clone())
+    };
+    assert_eq!(col(2).as_deref(), Some("Danh mục"), "{}", issues(&r));
+    assert_eq!(col(3).as_deref(), Some("Danh mục"));
+    assert_eq!(col(4).as_deref(), Some("Ngành hàng"));
+    assert_eq!(col(5), None, "dòng hợp lệ không có lỗi");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM categories"), 0);
+}
+
+#[test]
+fn update_through_import_keeps_price_permission_rules() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    assert!(
+        import::commit(&mut db, &owner, &build(full_sheets(false)))
+            .unwrap()
+            .ok
+    );
+
+    let mut no_price = owner.clone();
+    no_price.permissions.remove(&Permission::ProductEditPrice);
+
+    // Giữ nguyên giá: không cần product.edit_price.
+    let r = import::commit(&mut db, &no_price, &build(full_sheets(false))).unwrap();
+    assert!(r.ok, "{}", issues(&r));
+
+    // Đổi giá bán SP1: bị chặn ở đúng dòng, và không có gì được ghi.
+    let mut sheets = full_sheets(false);
+    sheets[2].1[1][7] = N(11_000.0);
+    let before = snapshot(&db);
+    let r = import::commit(&mut db, &no_price, &build(sheets.clone())).unwrap();
+    assert!(!r.ok);
+    assert!(
+        r.errors.iter().any(|e| e.sheet == "HangHoa"
+            && e.row == 2
+            && e.message.contains("product.edit_price")),
+        "{}",
+        issues(&r)
+    );
+    assert_eq!(snapshot(&db), before);
+
+    // Chủ cửa hàng đổi được, đơn vị giữ nguyên id.
+    let unit_id = |db: &Db| -> String {
+        db.conn()
+            .query_row(
+                "SELECT u.id FROM product_units u JOIN products p ON p.id = u.product_id \
+                 WHERE p.sku = 'SP1' AND u.factor_milli = 1000",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let id_before = unit_id(&db);
+    let r = import::commit(&mut db, &owner, &build(sheets)).unwrap();
+    assert!(r.ok, "{}", issues(&r));
+    assert_eq!(unit_id(&db), id_before);
+    let price: i64 = db
+        .conn()
+        .query_row(
+            "SELECT sale_price FROM product_units WHERE id = ?1",
+            [&id_before],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(price, 11_000);
+}

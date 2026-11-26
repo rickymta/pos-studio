@@ -6,7 +6,7 @@ use serde_json::json;
 use super::{clean_name, soft_delete};
 use crate::audit;
 use crate::auth::{Actor, Permission};
-use crate::db::Db;
+use crate::db::{Db, WriteCtx};
 use crate::error::CoreError;
 use crate::ids::new_id;
 
@@ -60,33 +60,42 @@ pub fn create(
 ) -> Result<Industry, CoreError> {
     actor.require(Permission::ProductEdit)?;
     let name = clean_name("name", name)?;
-    let id = new_id();
-    db.write(actor, |ctx| {
-        let s = ctx.stamp();
-        ctx.tx.execute(
-            "INSERT INTO industries(id, store_id, created_at, updated_at, row_version, \
-             updated_by_device, name, sort) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                id,
-                ctx.store_id,
-                s.now,
-                s.row_version,
-                s.device_id,
-                name,
-                sort.unwrap_or(0)
-            ],
-        )?;
-        let after = get(ctx.tx, &id)?;
-        audit::record(
-            ctx,
-            "industry.create",
-            "industry",
-            &id,
-            None,
-            Some(audit_json(&after)),
-        )
-    })?;
+    let id = db.write(actor, |ctx| create_tx(ctx, &name, sort))?;
     get(db.conn(), &id)
+}
+
+/// Phần ghi của [`create`], dùng chung với nhập Excel. Không kiểm quyền; trả id mới.
+pub(crate) fn create_tx(
+    ctx: &WriteCtx,
+    name: &str,
+    sort: Option<i64>,
+) -> Result<String, CoreError> {
+    let name = clean_name("name", name)?;
+    let id = new_id();
+    let s = ctx.stamp();
+    ctx.tx.execute(
+        "INSERT INTO industries(id, store_id, created_at, updated_at, row_version, \
+         updated_by_device, name, sort) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            id,
+            ctx.store_id,
+            s.now,
+            s.row_version,
+            s.device_id,
+            name,
+            sort.unwrap_or(0)
+        ],
+    )?;
+    let after = get(ctx.tx, &id)?;
+    audit::record(
+        ctx,
+        "industry.create",
+        "industry",
+        &id,
+        None,
+        Some(audit_json(&after)),
+    )?;
+    Ok(id)
 }
 
 /// Các trường `None` giữ nguyên giá trị cũ.
