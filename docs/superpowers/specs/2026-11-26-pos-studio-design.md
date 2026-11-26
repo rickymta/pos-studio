@@ -342,6 +342,23 @@ Theo khoảng ngày, lọc theo ca / nhân viên / quầy / danh mục:
 - Nhập thẳng file xuất của KiotViet: không làm ở Phase 1, để khi thành sản phẩm.
 - Bước **xem trước** liệt kê lỗi theo dòng; khớp theo mã hàng (`sku`): có thì cập nhật, chưa có thì tạo mới; chạy trong một giao dịch.
 - Xuất danh sách hàng và báo cáo ra `.xlsx`.
+- **Thứ tự làm [Đã chốt 2026-11-26]:** nhập Excel làm trọn một lần ở M2, sau khi đã có bảng kho, lô và công nợ NCC. Phần khách hàng kèm công nợ đầu kỳ thêm vào cùng cơ chế ở M3, khi có bảng khách hàng.
+
+### 7.11 Dữ liệu mẫu [Đã chốt 2026-11-26: file Excel mẫu + nút nạp]
+
+- **Một cơ chế duy nhất:** dữ liệu mẫu là một file `.xlsx` theo đúng mẫu nhập Excel ở 7.10, và được nạp bằng chính bộ nhập Excel đó. File này vừa là dữ liệu demo, vừa là ví dụ điền mẫu cho người dùng.
+- **Nguồn dữ liệu:** lưu trong repo ở dạng đọc được (ví dụ CSV hoặc JSON theo từng sheet). Một script sinh ra file `.xlsx`, và file này được nhúng sẵn vào bản build **[Đề xuất]**.
+- **Nội dung tối thiểu:**
+  - khoảng 6 ngành hàng, 25 danh mục, 8 nhà cung cấp, 200 sản phẩm tạp hoá phổ biến;
+  - đủ các trường hợp: nhiều đơn vị quy đổi (lon / lốc / thùng), hàng theo lô có hạn dùng (sữa, bánh; có lô sắp hết hạn và lô đã hết hạn để thấy cảnh báo), hàng cân có PLU (gạo, thịt), hàng có tồn dưới mức tối thiểu;
+  - tồn đầu kỳ kèm giá vốn, và một vài NCC có công nợ đầu kỳ;
+  - mã vạch là EAN-13 hợp lệ (đúng số kiểm tra), không trùng tiền tố mã cân 20–29.
+- **Nút "Nạp dữ liệu mẫu"** trong Cài đặt:
+  - chỉ chủ cửa hàng dùng được;
+  - chỉ bật khi cửa hàng **chưa có sản phẩm nào**, để không trộn dữ liệu demo vào dữ liệu thật;
+  - hỏi xác nhận trước khi nạp, nạp xong hiện bảng tóm tắt;
+  - **không** tạo tài khoản người dùng.
+- **Lệnh dev `pnpm seed`:** tạo một thư mục dữ liệu dev mới, gồm cửa hàng "Tạp hoá Mẫu", tài khoản chủ và hai nhân viên demo (thu ngân, thủ kho) với mật khẩu dev, rồi nạp file mẫu. Lệnh từ chối chạy nếu thư mục đã có dữ liệu, trừ khi truyền `--force`. Dùng cho phát triển và chụp ảnh màn hình.
 
 ## 8. API
 
