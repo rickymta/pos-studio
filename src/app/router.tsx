@@ -2,6 +2,7 @@ import { createHashRouter, Navigate } from 'react-router';
 import { GroupsPage } from '@/features/catalog/GroupsPage';
 import { ProductListPage } from '@/features/catalog/ProductListPage';
 import { SuppliersPage } from '@/features/catalog/SuppliersPage';
+import { ImportPage } from '@/features/import/ImportPage';
 import { PurchaseFormPage } from '@/features/purchasing/PurchaseFormPage';
 import { PurchaseListPage } from '@/features/purchasing/PurchaseListPage';
 import { PurchaseReturnPage } from '@/features/purchasing/PurchaseReturnPage';
@@ -29,6 +30,7 @@ export function createAppRouter() {
         { path: 'stocktakes', element: <StocktakeListPage /> },
         { path: 'stocktakes/:id', element: <StocktakePage /> },
         { path: 'stock', element: <StockPage /> },
+        { path: 'import', element: <ImportPage /> },
         { path: 'users', element: <UsersPage /> },
         { path: 'roles', element: <RolesPage /> },
         { path: 'settings', element: <StoreSettingsPage /> },

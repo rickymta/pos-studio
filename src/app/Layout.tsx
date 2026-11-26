@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   ClipboardCheck,
+  FileSpreadsheet,
   LogOut,
   Package,
   PackagePlus,
@@ -36,6 +37,7 @@ const items = [
   },
   { to: '/stocktakes', label: vi.nav.stocktakes, icon: ClipboardCheck, perm: 'stocktake.count' },
   { to: '/stock', label: vi.nav.stock, icon: Warehouse, perm: 'product.view' },
+  { to: '/import', label: vi.nav.import, icon: FileSpreadsheet, perm: 'product.import' },
   { to: '/users', label: vi.nav.users, icon: Users, perm: 'system.users' },
   { to: '/roles', label: vi.nav.roles, icon: ShieldCheck, perm: 'system.users' },
   { to: '/settings', label: vi.nav.settings, icon: Settings, perm: 'system.settings' },

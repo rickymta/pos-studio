@@ -1,0 +1,183 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { ApiProvider } from '@/lib/api/hooks';
+import { useToasts } from '@/lib/toast';
+import { vi as t } from '@/locales/vi';
+import { useSession } from '@/stores/session';
+import { StoreSettingsPage } from './StoreSettingsPage';
+
+const s = t.storeSettings;
+
+function json(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+const ROLES = [
+  { id: 'r-owner', name: 'Chủ cửa hàng', is_builtin: true, code: 'owner', permissions: [] },
+  { id: 'r-mgr', name: 'Quản lý', is_builtin: false, code: null, permissions: [] },
+];
+
+const sampleReport = {
+  ok: true,
+  counts: {
+    products_created: 210,
+    products_updated: 0,
+    industries_created: 3,
+    categories_created: 12,
+    suppliers_created: 5,
+    suppliers_updated: 0,
+    opening_stock_rows: 180,
+    opening_debt_rows: 2,
+  },
+  errors: [],
+};
+
+interface Call {
+  method: string;
+  path: string;
+  query: Record<string, string>;
+  body?: string;
+}
+
+function fakeApi({ hasProducts = false } = {}) {
+  const calls: Call[] = [];
+  let inventory = { expiry_warning_days: 30, block_expired_sale: true };
+  const fn = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? 'GET';
+    const body = typeof init?.body === 'string' ? init.body : undefined;
+    calls.push({ method, path: url.pathname, query: Object.fromEntries(url.searchParams), body });
+    switch (url.pathname) {
+      case '/api/v1/settings/store':
+        return Promise.resolve(
+          json(200, { store_id: 's1', name: 'Tạp hoá An', address: '', phone: '' }),
+        );
+      case '/api/v1/settings/inventory':
+        if (method === 'PUT') inventory = JSON.parse(body!) as typeof inventory;
+        return Promise.resolve(json(200, inventory));
+      case '/api/v1/roles':
+        return Promise.resolve(json(200, ROLES));
+      case '/api/v1/products':
+        return Promise.resolve(
+          json(200, { items: hasProducts ? [{ id: 'p1' }] : [], next_cursor: null }),
+        );
+      case '/api/v1/imports/sample':
+        return Promise.resolve(json(200, sampleReport));
+    }
+    return Promise.resolve(json(404, { code: 'NOT_FOUND', message: 'Không tìm thấy' }));
+  });
+  vi.stubGlobal('fetch', fn);
+  return calls;
+}
+
+const ALL = ['system.settings', 'system.users', 'product.view', 'product.import'];
+
+function renderPage(roleId: string, permissions = ALL) {
+  useSession.setState({
+    permissions,
+    user: {
+      id: 'u1',
+      username: 'chu',
+      display_name: 'Chủ',
+      role_id: roleId,
+      role_name: '',
+      active: true,
+      has_pin: false,
+    },
+  });
+  const router = createMemoryRouter([{ path: '/settings', element: <StoreSettingsPage /> }], {
+    initialEntries: ['/settings'],
+  });
+  return render(
+    <ApiProvider baseUrl="http://x">
+      <RouterProvider router={router} />
+    </ApiProvider>,
+  );
+}
+
+beforeEach(() => useToasts.setState({ items: [] }));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('StoreSettingsPage', () => {
+  it('StoreSettingsPage: nút Nạp dữ liệu mẫu disabled khi đã có hàng; chỉ hiện với chủ', async () => {
+    const calls = fakeApi({ hasProducts: true });
+    renderPage('r-owner');
+    expect(await screen.findByText(s.sample.hasProducts)).toBeTruthy();
+    const btn = screen.getByRole('button', { name: s.sample.load });
+    expect((btn as HTMLButtonElement).disabled).toBe(true);
+    expect(calls.find((c) => c.path === '/api/v1/products')?.query.limit).toBe('1');
+  });
+
+  it('không phải chủ thì không thấy phần Dữ liệu mẫu', async () => {
+    const calls = fakeApi();
+    renderPage('r-mgr');
+    expect(
+      await screen.findByLabelText(s.inventory.expiryWarningDays, { exact: false }),
+    ).toBeTruthy();
+    // Danh sách vai trò đã về (vai trò r-mgr không phải chủ) thì phần chủ đã được quyết định.
+    await waitFor(() => expect(calls.some((c) => c.path === '/api/v1/roles')).toBe(true));
+    await screen.findByText(t.storeSettings.inventory.title);
+    expect(screen.queryByText(s.sample.title)).toBeNull();
+    expect(screen.queryByRole('button', { name: s.sample.load })).toBeNull();
+    expect(calls.some((c) => c.path === '/api/v1/products')).toBe(false);
+  });
+
+  it('chủ, cửa hàng trống: xác nhận rồi nạp, hiện bảng tóm tắt', async () => {
+    const calls = fakeApi();
+    renderPage('r-owner');
+    const user = userEvent.setup();
+    const btn = await screen.findByRole('button', { name: s.sample.load });
+    await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
+    await user.click(btn);
+    const dialog = await screen.findByRole('alertdialog');
+    expect(calls.some((c) => c.path === '/api/v1/imports/sample')).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: s.sample.confirm }));
+
+    const summary = await screen.findByRole('table', { name: s.sample.result });
+    expect(
+      within(summary).getByRole('rowheader', { name: t.import.counts.products_created }).nextSibling
+        ?.textContent,
+    ).toBe('210');
+    expect(calls.find((c) => c.path === '/api/v1/imports/sample')?.method).toBe('POST');
+    expect(useToasts.getState().items.map((i) => i.message)).toContain(s.sample.loaded);
+  });
+
+  it('StoreSettingsPage: ngưỡng hạn dùng ngoài 1..365 báo lỗi trên ô', async () => {
+    const calls = fakeApi();
+    renderPage('r-mgr');
+    const user = userEvent.setup();
+    const days = await screen.findByLabelText(s.inventory.expiryWarningDays, { exact: false });
+    await waitFor(() => expect((days as HTMLInputElement).value).toBe('30'));
+    const form = days.closest('form')!;
+
+    await user.clear(days);
+    await user.type(days, '400');
+    await user.click(within(form).getByRole('button', { name: t.common.save }));
+    expect(within(form).getByRole('alert').textContent).toBe(s.inventory.errors.expiryWarningDays);
+    expect(days.className).toContain('border-red-500');
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+
+    await user.clear(days);
+    await user.type(days, '0');
+    await user.click(within(form).getByRole('button', { name: t.common.save }));
+    expect(within(form).getByRole('alert')).toBeTruthy();
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+
+    await user.clear(days);
+    await user.type(days, '45');
+    await user.click(within(form).getByRole('checkbox', { name: s.inventory.blockExpiredSale }));
+    await user.click(within(form).getByRole('button', { name: t.common.save }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    const put = calls.find((c) => c.method === 'PUT')!;
+    expect(put.path).toBe('/api/v1/settings/inventory');
+    expect(JSON.parse(put.body!)).toEqual({ expiry_warning_days: 45, block_expired_sale: false });
+    expect(within(form).queryByRole('alert')).toBeNull();
+  });
+});
