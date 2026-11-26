@@ -718,3 +718,79 @@ fn lots_unique_index_rejects_null_lot_no_duplicate_but_allows_soft_deleted() {
     assert!(insert("l2", None).is_err());
     insert("l3", Some("2026-01-01T00:00:00.000Z")).unwrap();
 }
+
+#[test]
+fn expiry_boundaries_today_warning_days_and_one_past() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let p = make(&mut db, &owner, "Sữa biên", true);
+    let today = date("2026-11-26");
+    // Ngưỡng mặc định 30: hôm nay (0), đúng 30 ngày, 31 ngày.
+    for expiry in ["2026-11-26", "2026-12-26", "2026-12-27"] {
+        post_for_test(
+            &mut db,
+            &owner,
+            mv(&p, by_expiry(expiry), 1_000, Some(1_000)),
+        );
+    }
+    let q = ExpiringQuery {
+        include_expired: false,
+        within_days: None,
+    };
+    let list = expiring_on(&db, &owner, q, today).unwrap();
+    assert_eq!(
+        list.iter().map(|l| l.days_left).collect::<Vec<_>>(),
+        vec![0, 30]
+    );
+    let lots = product_lots_on(&db, &owner, &p, today).unwrap();
+    let st: Vec<(LotStatus, Option<i64>)> = lots.iter().map(|l| (l.status, l.days_left)).collect();
+    assert_eq!(
+        st,
+        vec![
+            (LotStatus::Expiring, Some(0)),
+            (LotStatus::Expiring, Some(30)),
+            (LotStatus::Ok, Some(31)),
+        ]
+    );
+}
+
+#[test]
+fn post_rejects_unit_cost_overflow_without_creating_lot() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let p = make(&mut db, &owner, "Lô tràn", true);
+    let (err, lots) = db
+        .write(&owner, |ctx| {
+            // qty 1 phần nghìn với 1e12 VND -> đơn giá 1e15 trên 1 đơn vị.
+            let m = mv(&p, by_expiry("2027-05-05"), 1, Some(1_000_000_000_000));
+            let err = ledger::post(ctx, &m).unwrap_err();
+            let lots: i64 = ctx
+                .tx
+                .query_row("SELECT COUNT(*) FROM lots", [], |r| r.get(0))?;
+            Ok((err, lots))
+        })
+        .unwrap();
+    assert_eq!(field_of(&err), Some("amount"));
+    assert_eq!(lots, 0);
+}
+
+#[test]
+fn verify_balances_hides_values_without_view_cost() {
+    use pos_core::auth::Permission;
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let p = make(&mut db, &owner, "Muối i-ốt", false);
+    post_for_test(&mut db, &owner, mv(&p, LotRef::None, 5_000, Some(5_000)));
+    db.conn()
+        .execute("UPDATE product_cost SET value = value + 1", [])
+        .unwrap();
+    let mut blind = owner.clone();
+    blind.permissions.remove(&Permission::ProductViewCost);
+    let bad = ledger::verify_balances(&db, &blind).unwrap();
+    assert_eq!(bad.len(), 1);
+    assert_eq!(bad[0].expected_value, None);
+    assert_eq!(bad[0].actual_value, None);
+    assert_eq!(bad[0].expected_qty_milli, 5_000);
+    let bad = ledger::verify_balances(&db, &owner).unwrap();
+    assert_eq!(bad[0].actual_value, Some(5_001));
+}

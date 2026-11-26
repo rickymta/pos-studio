@@ -193,16 +193,6 @@ impl Modify for SecuritySchemes {
         dto::ExpiringLotDto,
         dto::BalanceMismatchDto,
         dto::InventorySettingsDto,
-        dto::UnitFactorDto,
-        dto::StockRowDto,
-        dto::StockPage,
-        dto::LotStatusDto,
-        dto::LotStockDto,
-        dto::LedgerEntryDto,
-        dto::LedgerPage,
-        dto::ExpiringLotDto,
-        dto::BalanceMismatchDto,
-        dto::InventorySettingsDto,
     )),
     modifiers(&SecuritySchemes)
 )]

@@ -2260,7 +2260,7 @@
         "tags": [
           "inventory"
         ],
-        "summary": "Đối chiếu số dư kho với sổ kho; trả danh sách chỗ lệch (rỗng nếu khớp). Cần quyền `system.settings`.",
+        "summary": "Đối chiếu số dư kho với sổ kho; trả danh sách chỗ lệch (rỗng nếu khớp). Cần quyền `system.settings`.\nChỗ lệch theo lô không bao giờ có giá trị; chỗ lệch theo sản phẩm chỉ có giá trị khi người xem có `product.view_cost`.",
         "operationId": "verify",
         "responses": {
           "200": {

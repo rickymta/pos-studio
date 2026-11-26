@@ -413,7 +413,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Đối chiếu số dư kho với sổ kho; trả danh sách chỗ lệch (rỗng nếu khớp). Cần quyền `system.settings`. */
+        /**
+         * Đối chiếu số dư kho với sổ kho; trả danh sách chỗ lệch (rỗng nếu khớp). Cần quyền `system.settings`.
+         *     Chỗ lệch theo lô không bao giờ có giá trị; chỗ lệch theo sản phẩm chỉ có giá trị khi người xem có `product.view_cost`.
+         */
         get: operations["verify"];
         put?: never;
         post?: never;

@@ -127,16 +127,24 @@ fn create_lot(
     Ok(id)
 }
 
-/// Giải `LotRef` ra `lot_id`; tạo lô mới (chỉ khi nhập) nếu cần.
+/// Kết quả giải `LotRef`: lô đã có (`id`) hoặc lô cần tạo sau khi mọi kiểm tra xong.
+struct Resolved {
+    id: Option<String>,
+    /// `(lot_no, expiry_date)` của lô sẽ tạo.
+    create: Option<(Option<String>, String)>,
+}
+
+/// Giải `LotRef`; chỉ đọc, không ghi gì (việc tạo lô để sau khi mọi kiểm tra đã qua).
 fn resolve_lot(
     ctx: &WriteCtx,
     product_id: &str,
     track_lot: bool,
     lot: &LotRef,
     inbound: bool,
-) -> Result<Option<String>, CoreError> {
+) -> Result<Resolved, CoreError> {
+    let found = |id: Option<String>| Resolved { id, create: None };
     match (track_lot, lot) {
-        (false, LotRef::None) => Ok(None),
+        (false, LotRef::None) => Ok(found(None)),
         (false, _) => Err(CoreError::validation(
             "lot",
             "hàng không theo lô không được chỉ định lô",
@@ -152,7 +160,7 @@ fn resolve_lot(
             if ok == 0 {
                 return Err(CoreError::validation("lot", "lô không thuộc sản phẩm này"));
             }
-            Ok(Some(id.clone()))
+            Ok(found(Some(id.clone())))
         }
         (
             true,
@@ -172,8 +180,11 @@ fn resolve_lot(
                 return Err(CoreError::validation("lot_no", "tối đa 50 ký tự"));
             }
             match find_lot(ctx, product_id, lot_no, expiry_date)? {
-                Some(id) => Ok(Some(id)),
-                None if inbound => Ok(Some(create_lot(ctx, product_id, lot_no, expiry_date)?)),
+                Some(id) => Ok(found(Some(id))),
+                None if inbound => Ok(Resolved {
+                    id: None,
+                    create: Some((lot_no.map(str::to_string), expiry_date.clone())),
+                }),
                 // Xuất từ lô chưa từng có: tồn của lô là 0 nên sẽ báo vượt tồn.
                 None => Err(CoreError::validation("qty_milli", "vượt tồn")),
             }
@@ -215,18 +226,21 @@ pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
         )
         .optional()?
         .ok_or(CoreError::NotFound)?;
-    let lot_id = resolve_lot(ctx, m.product_id, track_lot, &m.lot, inbound)?;
+    let resolved = resolve_lot(ctx, m.product_id, track_lot, &m.lot, inbound)?;
 
     // Tồn của lô (hoặc của sản phẩm với hàng không theo lô).
-    let lot_row: Option<(String, i64)> = ctx
-        .tx
-        .query_row(
-            "SELECT id, qty_milli FROM stock_lots WHERE product_id = ?1 \
-             AND COALESCE(lot_id, '') = COALESCE(?2, '') AND deleted_at IS NULL",
-            params![m.product_id, lot_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
+    let lot_row: Option<(String, i64)> = if resolved.create.is_some() {
+        None
+    } else {
+        ctx.tx
+            .query_row(
+                "SELECT id, qty_milli FROM stock_lots WHERE product_id = ?1 \
+                 AND COALESCE(lot_id, '') = COALESCE(?2, '') AND deleted_at IS NULL",
+                params![m.product_id, resolved.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+    };
     let lot_qty = lot_row.as_ref().map_or(0, |(_, q)| *q);
     if !inbound && qty > lot_qty {
         return Err(CoreError::validation("qty_milli", "vượt tồn"));
@@ -252,8 +266,21 @@ pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
         .optional()?;
     let state = cost_row.as_ref().map_or(CostState::default(), |(_, s)| *s);
 
+    let overflow = |field: &str| CoreError::validation(field, "vượt giới hạn cho phép");
+    let new_lot_qty = lot_qty
+        .checked_add(m.qty_delta_milli)
+        .ok_or_else(|| overflow("qty_milli"))?;
     let (new_state, adjust, value_delta) = if inbound {
         let amount = m.amount.unwrap_or(0);
+        state
+            .qty_milli
+            .checked_add(qty)
+            .ok_or_else(|| overflow("qty_milli"))?;
+        state
+            .value
+            .checked_add(amount)
+            .ok_or_else(|| overflow("amount"))?;
+        // `receive` nhân `amount * 1000` bằng i128 nên không tràn.
         let (ns, adj) = receive(state, qty, amount);
         if ns.last_unit_cost > MAX_MONEY {
             return Err(CoreError::validation(
@@ -267,6 +294,11 @@ pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
         (ns, 0, -cost)
     };
 
+    // Mọi kiểm tra đã qua: từ đây mới ghi (kể cả tạo lô).
+    let lot_id = match &resolved.create {
+        Some((lot_no, expiry)) => Some(create_lot(ctx, m.product_id, lot_no.as_deref(), expiry)?),
+        None => resolved.id.clone(),
+    };
     let s = ctx.stamp();
     let ledger_id = new_id();
     let insert_ledger = |id: &str, qty_delta: i64, value: i64, kind: &str| {
@@ -303,13 +335,7 @@ pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
             ctx.tx.execute(
                 "UPDATE stock_lots SET qty_milli = ?1, updated_at = ?2, row_version = ?3, \
                  updated_by_device = ?4 WHERE id = ?5",
-                params![
-                    lot_qty + m.qty_delta_milli,
-                    s.now,
-                    s.row_version,
-                    s.device_id,
-                    id
-                ],
+                params![new_lot_qty, s.now, s.row_version, s.device_id, id],
             )?;
         }
         None => {
@@ -384,9 +410,11 @@ pub struct BalanceMismatch {
     pub actual_value: Option<i64>,
 }
 
-/// Đối chiếu `stock_lots` và `product_cost` với tổng của `stock_ledger`. Cần `system.settings`.
+/// Đối chiếu `stock_lots` và `product_cost` với tổng của `stock_ledger`. Cần `system.settings`. Giá trị (`expected_value`, `actual_value`) chỉ có khi có `product.view_cost`.
 pub fn verify_balances(db: &Db, actor: &Actor) -> Result<Vec<BalanceMismatch>, CoreError> {
     actor.require(Permission::SystemSettings)?;
+    // Giá trị chỉ trả cho người có quyền xem giá vốn.
+    let with_cost = actor.permissions.contains(&Permission::ProductViewCost);
     let conn = db.conn();
     let mut out = Vec::new();
 
@@ -450,8 +478,8 @@ pub fn verify_balances(db: &Db, actor: &Actor) -> Result<Vec<BalanceMismatch>, C
                 lot_id: None,
                 expected_qty_milli: expected.0,
                 actual_qty_milli: actual.0,
-                expected_value: Some(expected.1),
-                actual_value: Some(actual.1),
+                expected_value: with_cost.then_some(expected.1),
+                actual_value: with_cost.then_some(actual.1),
             });
         }
     }

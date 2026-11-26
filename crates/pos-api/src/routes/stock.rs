@@ -180,6 +180,7 @@ pub async fn expiring(
 }
 
 /// Đối chiếu số dư kho với sổ kho; trả danh sách chỗ lệch (rỗng nếu khớp). Cần quyền `system.settings`.
+/// Chỗ lệch theo lô không bao giờ có giá trị; chỗ lệch theo sản phẩm chỉ có giá trị khi người xem có `product.view_cost`.
 #[utoipa::path(
     get,
     path = "/api/v1/stock/verify",
