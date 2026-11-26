@@ -76,6 +76,18 @@ describe('api client', () => {
     expect((err as ApiError).code).toBe('HTTP_502');
   });
 
+  it('lỗi JSON không có message và statusText rỗng → message mặc định', async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ code: 'X' }), { status: 500, statusText: '' }),
+      );
+    const { client } = setup(f);
+    const err = await client.get('/x').catch((e: unknown) => e);
+    expect((err as ApiError).code).toBe('X');
+    expect((err as ApiError).message).toBe('Đã có lỗi xảy ra');
+  });
+
   it('post gửi JSON; 204 trả undefined', async () => {
     const f = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     const { client } = setup(f);

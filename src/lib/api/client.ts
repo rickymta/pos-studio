@@ -1,3 +1,4 @@
+import { vi } from '@/locales/vi';
 import { ApiError } from './errors';
 
 export const API_VERSION = '1';
@@ -55,7 +56,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     try {
       res = await fetch(buildUrl(opts.baseUrl, path, init.query), { method, headers, body });
     } catch {
-      throw new ApiError('NETWORK_ERROR', 'Không kết nối được máy chính', 0);
+      throw new ApiError('NETWORK_ERROR', vi.error.NETWORK_ERROR, 0);
     }
 
     if (!res.ok) {
@@ -66,7 +67,10 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
         parsed = undefined;
       }
       const code = typeof parsed?.code === 'string' ? parsed.code : `HTTP_${res.status}`;
-      const message = typeof parsed?.message === 'string' ? parsed.message : res.statusText;
+      const message =
+        (typeof parsed?.message === 'string' && parsed.message) ||
+        res.statusText ||
+        vi.error.unknown;
       const err = new ApiError(code, message, res.status, parsed?.details);
       if (res.status === 401 && code === 'UNAUTHENTICATED') opts.onUnauthenticated();
       if (res.status === 409 && code === 'API_VERSION_MISMATCH') {

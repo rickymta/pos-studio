@@ -47,7 +47,7 @@ export function SetupPage() {
       useSession.getState().setDevice(out.device_token);
       await queryClient.invalidateQueries({ queryKey: ['health'] });
     } catch (err) {
-      setError(err instanceof Error ? err.message : vi.error.unknown);
+      setError((err instanceof Error && err.message) || vi.error.unknown);
     } finally {
       setBusy(false);
     }

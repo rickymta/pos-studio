@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createContext, createElement, useContext, useMemo, useState } from 'react';
+import { createContext, createElement, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
@@ -23,7 +23,7 @@ const ApiContext = createContext<ApiClient | null>(null);
 
 export function useApi(): ApiClient {
   const c = useContext(ApiContext);
-  if (!c) throw new Error('useApi phải nằm trong ApiProvider');
+  if (!c) throw new Error('useApi must be used inside ApiProvider');
   return c;
 }
 
@@ -43,6 +43,15 @@ export function ApiProvider({ baseUrl, children }: { baseUrl: string; children: 
         onVersionMismatch: setMismatch,
       }),
     [baseUrl],
+  );
+
+  // Phiên đổi/kết thúc: bỏ toàn bộ cache để người dùng sau không thấy dữ liệu của người trước.
+  useEffect(
+    () =>
+      useSession.subscribe((s, prev) => {
+        if (prev.sessionToken && prev.sessionToken !== s.sessionToken) queryClient.clear();
+      }),
+    [queryClient],
   );
 
   const body =

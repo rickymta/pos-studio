@@ -36,4 +36,26 @@ describe('session store', () => {
     expect(useSession.getState().can('product.view')).toBe(true);
     expect(useSession.getState().can('system.users')).toBe(false);
   });
+
+  it('lưu ở localStorage khoá pos.session, chỉ các trường dữ liệu, và nạp lại được', async () => {
+    useSession.getState().setDevice('d1');
+    useSession.getState().setLogin(login);
+    const raw = JSON.parse(localStorage.getItem('pos.session') ?? 'null') as {
+      state: Record<string, unknown>;
+    };
+    expect(Object.keys(raw.state).sort()).toEqual(
+      ['deviceToken', 'permissions', 'sessionToken', 'user'].sort(),
+    );
+    expect(raw.state.sessionToken).toBe('s1');
+
+    const stored = localStorage.getItem('pos.session') ?? '';
+    useSession.setState(useSession.getInitialState(), true);
+    localStorage.setItem('pos.session', stored);
+    expect(useSession.getState().deviceToken).toBeUndefined();
+    await useSession.persist.rehydrate();
+    const s = useSession.getState();
+    expect(s.deviceToken).toBe('d1');
+    expect(s.sessionToken).toBe('s1');
+    expect(s.can('product.edit')).toBe(true);
+  });
 });

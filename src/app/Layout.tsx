@@ -21,13 +21,22 @@ const items = [
 export function Layout() {
   const api = useApi();
   const user = useSession((s) => s.user);
-  const permissions = useSession((s) => s.permissions);
+  const visible = useSession((s) =>
+    items
+      .filter((i) => s.can(i.perm))
+      .map((i) => i.to)
+      .join('|'),
+  );
+  const sessionToken = useSession((s) => s.sessionToken);
   const health = useQuery({
     queryKey: ['health'],
     queryFn: () => api.get<Health>('/api/v1/health'),
   });
   // Làm mới quyền từ máy chính; phiên hết hạn thì 401 sẽ tự đưa về màn đăng nhập.
-  const me = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/api/v1/auth/me') });
+  const me = useQuery({
+    queryKey: ['me', sessionToken],
+    queryFn: () => api.get<Me>('/api/v1/auth/me'),
+  });
 
   useEffect(() => {
     if (me.data) useSession.getState().setMe(me.data);
@@ -48,7 +57,7 @@ export function Layout() {
         <div className="px-4 py-3 text-base font-semibold text-blue-700">{vi.app.name}</div>
         <nav className="space-y-0.5 px-2">
           {items
-            .filter((i) => permissions.includes(i.perm))
+            .filter((i) => visible.split('|').includes(i.to))
             .map(({ to, label, icon: Icon }) => (
               <NavLink
                 key={to}

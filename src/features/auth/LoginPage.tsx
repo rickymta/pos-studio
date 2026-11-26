@@ -41,9 +41,7 @@ export function LoginPage() {
       setError(
         secs !== undefined
           ? vi.login.locked(secs)
-          : err instanceof Error
-            ? err.message
-            : vi.error.unknown,
+          : (err instanceof Error && err.message) || vi.error.unknown,
       );
     } finally {
       setBusy(false);

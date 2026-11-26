@@ -3,7 +3,7 @@ import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
 
 export function RequirePermission({ perm, children }: { perm: string; children: ReactNode }) {
-  const allowed = useSession((s) => s.permissions.includes(perm));
+  const allowed = useSession((s) => s.can(perm));
   if (!allowed) {
     return <div className="p-6 text-slate-500">{vi.common.noPermission}</div>;
   }
