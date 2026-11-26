@@ -626,6 +626,10 @@ pub fn update_header(
         };
         let subtotal = order.subtotal.unwrap_or(0);
         let discount = patch.discount.unwrap_or(order.discount.unwrap_or(0));
+        // Chiết khấu đổi giá vốn thực: đổi giá trị cần `purchase.edit_cost` (gửi lại y nguyên thì không).
+        if discount != order.discount.unwrap_or(0) {
+            ctx.actor.require(Permission::PurchaseEditCost)?;
+        }
         if !(0..=subtotal).contains(&discount) {
             return Err(bad("discount", "chiết khấu phải từ 0 đến tổng tiền hàng"));
         }
@@ -726,6 +730,9 @@ pub fn add_line(
             }
             None => unit.last_purchase_price,
         };
+        if line.discount != 0 {
+            ctx.actor.require(Permission::PurchaseEditCost)?;
+        }
         let (lot_no, expiry) = clean_lot(unit.track_lot, line.lot_no, line.expiry_date)?;
         insert_line(
             ctx,
@@ -813,7 +820,8 @@ pub fn update_line(
         let unit_changed = unit.id != line.unit_id;
         let price = match patch.unit_price {
             Some(p) => {
-                if p != unit.last_purchase_price {
+                let echoed = !unit_changed && Some(p) == line.unit_price;
+                if p != unit.last_purchase_price && !echoed {
                     ctx.actor.require(Permission::PurchaseEditCost)?;
                 }
                 p
@@ -824,6 +832,9 @@ pub fn update_line(
         };
         let qty = patch.qty_milli.unwrap_or(line.qty_milli);
         let discount = patch.discount.unwrap_or(line.discount.unwrap_or(0));
+        if discount != line.discount.unwrap_or(0) {
+            ctx.actor.require(Permission::PurchaseEditCost)?;
+        }
         let (lot_no, expiry) = clean_lot(
             unit.track_lot,
             match &patch.lot_no {
@@ -887,22 +898,20 @@ fn allocate_discount(totals: &[i64], discount: i64) -> Vec<i64> {
     if n == 0 || discount == 0 || subtotal == 0 {
         return alloc;
     }
-    let mut used = 0;
-    for i in 0..n - 1 {
-        alloc[i] = round_div(discount as i128 * totals[i] as i128, subtotal as i128);
+    // Phần nguyên (chia sàn) cho từng dòng; phần dư (< n đồng) phát từng đồng cho các dòng có
+    // phần lẻ lớn nhất, bằng nhau thì dòng sau trước. Mỗi dòng nhận thêm chỉ khi phần lẻ > 0
+    // nên luôn trong 0..=line_total, và tổng đúng bằng `discount`.
+    let mut rems: Vec<(i128, usize)> = Vec::with_capacity(n);
+    let mut used = 0i64;
+    for (i, &t) in totals.iter().enumerate() {
+        let num = discount as i128 * t as i128;
+        alloc[i] = (num / subtotal as i128) as i64;
         used += alloc[i];
+        rems.push((num % subtotal as i128, i));
     }
-    alloc[n - 1] = discount - used;
-    let mut excess = (alloc[n - 1] - totals[n - 1]).max(0);
-    alloc[n - 1] -= excess;
-    for i in (0..n - 1).rev() {
-        if excess == 0 {
-            break;
-        }
-        let room = totals[i] - alloc[i];
-        let take = room.min(excess);
-        alloc[i] += take;
-        excess -= take;
+    rems.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    for &(_, i) in rems.iter().take((discount - used) as usize) {
+        alloc[i] += 1;
     }
     alloc
 }
@@ -1095,18 +1104,35 @@ fn cancel_completed(ctx: &WriteCtx, o: &PurchaseOrder) -> Result<(), CoreError> 
             "phiếu đã có phiếu trả hàng NCC, không thể huỷ",
         ));
     }
-    for l in o.lines.iter().rev() {
+    // Đảo đúng các dòng sổ gốc (cùng hàng, cùng lô, số lượng và giá trị đối nhau), không tính
+    // lại từ hệ số đơn vị hiện tại hay giá bình quân hiện tại (M2-R8).
+    type Original = (String, Option<String>, i64, i64, Option<String>);
+    let originals: Vec<Original> = {
+        let mut stmt = ctx.tx.prepare(
+            "SELECT product_id, lot_id, qty_delta_milli, value_delta, ref_line_id \
+             FROM stock_ledger WHERE ref_type = 'purchase_order' AND ref_id = ?1 \
+             AND kind = 'purchase' AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC",
+        )?;
+        stmt.query_map([&o.id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<Result<_, _>>()?
+    };
+    for (product_id, lot_id, qty, value, line_id) in &originals {
         let res = ledger::post(
             ctx,
             &Movement {
-                product_id: &l.product_id,
-                lot: lot_ref(l)?,
-                qty_delta_milli: -base_qty(l.qty_milli, l.factor_milli)?,
+                product_id,
+                lot: match lot_id {
+                    Some(id) => LotRef::Existing(id.clone()),
+                    None => LotRef::None,
+                },
+                qty_delta_milli: -qty,
                 kind: MovementKind::PurchaseCancel,
                 ref_type: "purchase_order",
                 ref_id: &o.id,
-                ref_line_id: Some(&l.id),
-                amount: None,
+                ref_line_id: line_id.as_deref(),
+                amount: Some(*value),
             },
         );
         match res {
@@ -1114,11 +1140,15 @@ fn cancel_completed(ctx: &WriteCtx, o: &PurchaseOrder) -> Result<(), CoreError> 
             Err(CoreError::ValidationFailed { field, reason })
                 if field == "qty_milli" && reason == "vượt tồn" =>
             {
+                let name = o
+                    .lines
+                    .iter()
+                    .find(|l| &l.product_id == product_id)
+                    .map_or("", |l| l.product_name.as_str());
                 return Err(bad(
                     "status",
                     &format!(
-                        "không đủ tồn của \"{}\" để huỷ phiếu nhập (đã xuất hoặc trả bớt)",
-                        l.product_name
+                        "không đủ tồn của \"{name}\" để huỷ phiếu nhập (đã xuất hoặc trả bớt)"
                     ),
                 ));
             }
@@ -1157,4 +1187,49 @@ fn cancel_completed(ctx: &WriteCtx, o: &PurchaseOrder) -> Result<(), CoreError> 
         )?;
     }
     set_status(ctx, &o.id, PurchaseStatus::Cancelled, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allocate_discount;
+
+    fn check(totals: &[i64], discount: i64) -> Vec<i64> {
+        let a = allocate_discount(totals, discount);
+        assert_eq!(a.iter().sum::<i64>(), discount, "{totals:?} {discount}");
+        for (x, t) in a.iter().zip(totals) {
+            assert!((0..=*t).contains(x), "{a:?} vs {totals:?}");
+        }
+        a
+    }
+
+    #[test]
+    fn four_ones_discount_two() {
+        assert_eq!(check(&[1, 1, 1, 1], 2), [0, 0, 1, 1]);
+    }
+
+    #[test]
+    fn zero_total_line_gets_nothing() {
+        let a = check(&[0, 5, 0, 3], 4);
+        assert_eq!((a[0], a[2]), (0, 0));
+        check(&[0, 1, 0], 1);
+    }
+
+    #[test]
+    fn seven_uneven_lines() {
+        let totals = [13, 7, 101, 1, 55, 2, 999];
+        for d in [0, 1, 2, 7, 100, 555, 1177] {
+            check(&totals, d);
+        }
+    }
+
+    #[test]
+    fn discount_equals_subtotal() {
+        let totals = [3, 0, 9, 1];
+        assert_eq!(check(&totals, 13), totals);
+    }
+
+    #[test]
+    fn proportional_exact() {
+        assert_eq!(check(&[100_000, 200_000], 30_000), [10_000, 20_000]);
+    }
 }

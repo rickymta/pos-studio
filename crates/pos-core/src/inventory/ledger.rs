@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use rusqlite::{OptionalExtension, params};
 
-use super::costing::{CostState, issue, receive};
+use super::costing::{CostState, issue, receive, reverse_in};
 use crate::auth::{Actor, Permission};
 use crate::db::{Db, WriteCtx};
 use crate::error::CoreError;
@@ -66,7 +66,8 @@ pub struct Movement<'a> {
     pub ref_type: &'a str,
     pub ref_id: &'a str,
     pub ref_line_id: Option<&'a str>,
-    /// Tổng giá trị nhập (VND): bắt buộc khi nhập, phải là `None` khi xuất.
+    /// Tổng giá trị nhập (VND): bắt buộc khi nhập. Khi xuất phải là `None`, trừ `PurchaseCancel`
+    /// (đảo đúng dòng sổ gốc) có thể mang giá trị gốc cần trừ ra.
     pub amount: Option<i64>,
 }
 
@@ -208,6 +209,9 @@ pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
             ));
         }
         (false, None) => {}
+        // Bút toán đảo của phiếu nhập: trừ đúng giá trị của dòng sổ gốc.
+        (false, Some(a))
+            if m.kind == MovementKind::PurchaseCancel && (0..=MAX_MONEY).contains(&a) => {}
         (false, Some(_)) => {
             return Err(CoreError::validation("amount", "xuất kho không có giá trị"));
         }
@@ -289,6 +293,9 @@ pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
             ));
         }
         (ns, adj, amount)
+    } else if let Some(v) = m.amount {
+        let (ns, adj) = reverse_in(state, qty, v);
+        (ns, adj, -v)
     } else {
         let (ns, cost) = issue(state, qty);
         (ns, 0, -cost)

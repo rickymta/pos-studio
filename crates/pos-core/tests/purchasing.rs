@@ -838,3 +838,241 @@ fn list_filters_and_pages() {
     assert_eq!(second.items[0].id, a.id);
     assert!(second.next_cursor.is_none());
 }
+
+fn cost_of(e: &Env, p: &str) -> (i64, i64) {
+    e.db.conn()
+        .query_row(
+            "SELECT qty_milli, value FROM product_cost WHERE product_id = ?1",
+            [p],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+
+/// Phiếu 1 thùng, giá `price`, đã hoàn thành (đủ tiền, không NCC).
+fn buy(e: &mut Env, p: &str, price: i64, paid: i64) -> PurchaseOrder {
+    let owner = e.owner.clone();
+    let o = draft(e, None);
+    let o = orders::add_line(&mut e.db, &owner, &o.id, line(p, 1000, Some(price))).unwrap();
+    orders::update_header(
+        &mut e.db,
+        &owner,
+        &o.id,
+        PurchaseHeaderPatch {
+            paid: Some(paid),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    orders::complete(&mut e.db, &owner, &o.id).unwrap()
+}
+
+#[test]
+fn cancel_reverses_original_rows_even_if_unit_factor_changed() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    let p = product(&mut e, "Nước", false, &[]);
+    let o = buy(&mut e, &p, 100_000, 100_000);
+    assert_eq!(cost_of(&e, &p), (24_000, 100_000));
+    // Đổi hệ số của đơn vị đã nhập sau khi hoàn thành.
+    e.db.conn()
+        .execute(
+            "UPDATE product_units SET factor_milli = 12000 WHERE product_id = ?1 AND name = 'thùng'",
+            [&p],
+        )
+        .unwrap();
+    let c = orders::cancel(&mut e.db, &owner, &o.id).unwrap();
+    assert_eq!(c.status, PurchaseStatus::Cancelled);
+    // Đảo đúng 24.000 và đúng 100.000 của dòng gốc.
+    assert_eq!(cost_of(&e, &p), (0, 0));
+    let (q, v): (i64, i64) = e
+        .db
+        .conn()
+        .query_row(
+            "SELECT qty_delta_milli, value_delta FROM stock_ledger WHERE kind = 'purchase_cancel'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((q, v), (-24_000, -100_000));
+    let refund: (String, i64) =
+        e.db.conn()
+            .query_row(
+                "SELECT kind, amount FROM cash_entries WHERE kind = 'receipt'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+    assert_eq!(refund, ("receipt".into(), 100_000));
+    assert!(ledger::verify_balances(&e.db, &owner).unwrap().is_empty());
+}
+
+#[test]
+fn cancel_removes_exact_value_of_that_order_only() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    let p = product(&mut e, "Nước", false, &[]);
+    let a = buy(&mut e, &p, 100_000, 100_000);
+    let b = buy(&mut e, &p, 120_000, 120_000);
+    assert_eq!(cost_of(&e, &p), (48_000, 220_000));
+    orders::cancel(&mut e.db, &owner, &a.id).unwrap();
+    // Không phải giá bình quân (110.000): chỉ trừ giá trị của phiếu A.
+    assert_eq!(cost_of(&e, &p), (24_000, 120_000));
+    assert!(ledger::verify_balances(&e.db, &owner).unwrap().is_empty());
+    orders::cancel(&mut e.db, &owner, &b.id).unwrap();
+    assert_eq!(cost_of(&e, &p), (0, 0));
+    assert!(ledger::verify_balances(&e.db, &owner).unwrap().is_empty());
+}
+
+#[test]
+fn only_purchase_cancel_may_carry_amount_on_outbound() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    let p = product(&mut e, "Nước", false, &[]);
+    buy(&mut e, &p, 100_000, 100_000);
+    let res = e.db.write(&owner, |ctx| {
+        ledger::post(
+            ctx,
+            &Movement {
+                product_id: &p,
+                lot: LotRef::None,
+                qty_delta_milli: -1000,
+                kind: MovementKind::PurchaseReturn,
+                ref_type: "test",
+                ref_id: "x",
+                ref_line_id: None,
+                amount: Some(1),
+            },
+        )
+    });
+    assert_eq!(field_of(&res.unwrap_err()), Some("amount"));
+}
+
+#[test]
+fn discounts_need_edit_cost_but_echoing_unchanged_values_does_not() {
+    let mut e = env();
+    let (owner, keeper) = (e.owner.clone(), e.keeper.clone());
+    let p = product(&mut e, "Nước", false, &[]);
+    let o = draft(&mut e, None);
+    // Chiết khấu dòng khác 0 khi thêm cần quyền.
+    let mut l = line(&p, 1000, None);
+    l.discount = 1_000;
+    let err = orders::add_line(&mut e.db, &keeper, &o.id, l.clone()).unwrap_err();
+    assert_eq!(denied(&err), Some("purchase.edit_cost"));
+    let o = orders::add_line(&mut e.db, &owner, &o.id, l).unwrap();
+    let lid = o.lines[0].id.clone();
+    // Thủ kho gửi lại nguyên giá và chiết khấu: được.
+    let o = orders::update_line(
+        &mut e.db,
+        &keeper,
+        &o.id,
+        &lid,
+        PurchaseLinePatch {
+            qty_milli: Some(2000),
+            unit_price: o.lines[0].unit_price,
+            discount: o.lines[0].discount,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(o.lines[0].qty_milli, 2000);
+    // Đổi chiết khấu dòng: bị chặn.
+    let err = orders::update_line(
+        &mut e.db,
+        &keeper,
+        &o.id,
+        &lid,
+        PurchaseLinePatch {
+            discount: Some(0),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(denied(&err), Some("purchase.edit_cost"));
+    // Giá riêng (đã đặt bởi chủ) gửi lại nguyên vẹn thì được; đổi thì không.
+    let o = orders::update_line(
+        &mut e.db,
+        &owner,
+        &o.id,
+        &lid,
+        PurchaseLinePatch {
+            unit_price: Some(90_000),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        orders::update_line(
+            &mut e.db,
+            &keeper,
+            &o.id,
+            &lid,
+            PurchaseLinePatch {
+                unit_price: Some(90_000),
+                ..Default::default()
+            },
+        )
+        .is_ok()
+    );
+    // Đổi đơn vị mà không nêu giá: giá mặc định, không cần quyền.
+    let chai = unit_id(&e, &p, "chai");
+    let o = orders::update_line(
+        &mut e.db,
+        &keeper,
+        &o.id,
+        &lid,
+        PurchaseLinePatch {
+            unit_id: Some(chai),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(o.lines[0].unit_price, Some(5_000));
+    // Chiết khấu phiếu: đổi cần quyền, gửi lại nguyên vẹn thì không.
+    let err = orders::update_header(
+        &mut e.db,
+        &keeper,
+        &o.id,
+        PurchaseHeaderPatch {
+            discount: Some(500),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(denied(&err), Some("purchase.edit_cost"));
+    assert!(
+        orders::update_header(
+            &mut e.db,
+            &keeper,
+            &o.id,
+            PurchaseHeaderPatch {
+                discount: Some(0),
+                note: Some("ghi chú".into()),
+                ..Default::default()
+            },
+        )
+        .is_ok()
+    );
+    orders::update_header(
+        &mut e.db,
+        &owner,
+        &o.id,
+        PurchaseHeaderPatch {
+            discount: Some(500),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        orders::update_header(
+            &mut e.db,
+            &keeper,
+            &o.id,
+            PurchaseHeaderPatch {
+                discount: Some(500),
+                ..Default::default()
+            },
+        )
+        .is_ok()
+    );
+}

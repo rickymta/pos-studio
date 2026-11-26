@@ -80,6 +80,32 @@ pub fn issue(s: CostState, qty_milli: i64) -> (CostState, i64) {
     )
 }
 
+/// Đảo một lần nhập: trừ đúng `qty_milli > 0` và `amount >= 0` (giá trị của dòng sổ gốc), không
+/// theo giá bình quân hiện tại. Chuẩn hoá như [`receive`]: nếu `qty >= 0` mà `value < 0`, hoặc
+/// `qty == 0`, trả khoản `cost_adjust` đưa `value` về 0. `last_unit_cost` giữ nguyên.
+pub fn reverse_in(s: CostState, qty_milli: i64, amount: i64) -> (CostState, i64) {
+    debug_assert!(qty_milli > 0 && amount >= 0);
+    let qty = s.qty_milli - qty_milli;
+    let mut value = s.value - amount;
+    let mut adjust = 0;
+    if qty >= 0 && value < 0 {
+        adjust = -value;
+        value = 0;
+    }
+    if qty == 0 {
+        adjust += -value;
+        value = 0;
+    }
+    (
+        CostState {
+            qty_milli: qty,
+            value,
+            last_unit_cost: s.last_unit_cost,
+        },
+        adjust,
+    )
+}
+
 /// Giá vốn VND trên 1 đơn vị cơ bản: `value / qty` khi còn tồn, ngược lại giá nhập gần nhất.
 pub fn unit_cost(s: CostState) -> i64 {
     if s.qty_milli > 0 {

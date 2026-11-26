@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use pos_core::db::Db;
-use pos_core::inventory::costing::{CostState, issue, receive, round_div, unit_cost};
+use pos_core::inventory::costing::{CostState, issue, receive, reverse_in, round_div, unit_cost};
 
 fn st(qty_milli: i64, value: i64, last_unit_cost: i64) -> CostState {
     CostState {
@@ -219,4 +219,22 @@ fn receive_into_negative_to_exact_zero_qty_with_large_amount_adjusts_negative() 
     assert_eq!(adj, -10_000);
     assert_eq!(s.qty_milli, 0);
     assert_eq!(s.value, 0);
+}
+
+#[test]
+fn reverse_in_removes_exact_original_value_not_average() {
+    // Hai lần nhập 100 và 120 (tổng 220 / 48): đảo lần nhập đầu trừ đúng 100.
+    let (s, adj) = reverse_in(st(48_000, 220_000, 5_000), 24_000, 100_000);
+    assert_eq!((s.qty_milli, s.value, adj), (24_000, 120_000, 0));
+    assert_eq!(s.last_unit_cost, 5_000);
+}
+
+#[test]
+fn reverse_in_to_zero_qty_and_negative_value_are_normalized() {
+    // Về đúng 0 tồn mà giá trị còn dư (đã làm tròn khi xuất): đưa về 0.
+    let (s, adj) = reverse_in(st(24_000, 100_001, 0), 24_000, 100_000);
+    assert_eq!((s.qty_milli, s.value, adj), (0, 0, -1));
+    // Còn tồn nhưng giá trị gốc lớn hơn giá trị còn lại: không để âm.
+    let (s, adj) = reverse_in(st(10_000, 40_000, 0), 5_000, 50_000);
+    assert_eq!((s.qty_milli, s.value, adj), (5_000, 0, 10_000));
 }
