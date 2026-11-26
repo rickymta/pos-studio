@@ -3444,6 +3444,13 @@
           "permissions"
         ],
         "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Mã vai trò dựng sẵn (`owner`, `cashier`, `warehouse`); vai trò tự tạo là null."
+          },
           "id": {
             "type": "string"
           },

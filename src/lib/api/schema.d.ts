@@ -687,6 +687,8 @@ export interface components {
       ids: string[];
     };
     RoleDto: {
+      /** @description Mã vai trò dựng sẵn (`owner`, `cashier`, `warehouse`); vai trò tự tạo là null. */
+      code?: string | null;
       id: string;
       is_builtin: boolean;
       name: string;

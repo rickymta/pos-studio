@@ -27,6 +27,8 @@ pub struct RoleInfo {
     pub id: String,
     pub name: String,
     pub is_builtin: bool,
+    /// Mã vai trò dựng sẵn (`owner`, `cashier`, `warehouse`); vai trò tự tạo là `None`.
+    pub code: Option<String>,
     pub permissions: Vec<PermissionGrant>,
 }
 
@@ -60,11 +62,11 @@ pub(crate) fn load_grants(
 }
 
 pub(crate) fn role_info(conn: &Connection, id: &str) -> Result<RoleInfo, CoreError> {
-    let (name, builtin): (String, bool) = conn
+    let (name, builtin, code): (String, bool, Option<String>) = conn
         .query_row(
-            "SELECT name, is_builtin FROM roles WHERE id = ?1 AND deleted_at IS NULL",
+            "SELECT name, is_builtin, code FROM roles WHERE id = ?1 AND deleted_at IS NULL",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?
         .ok_or(CoreError::NotFound)?;
@@ -72,6 +74,7 @@ pub(crate) fn role_info(conn: &Connection, id: &str) -> Result<RoleInfo, CoreErr
         id: id.to_string(),
         name,
         is_builtin: builtin,
+        code,
         permissions: load_grants(conn, id)?,
     })
 }

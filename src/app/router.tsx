@@ -2,9 +2,10 @@ import { createHashRouter, Navigate } from 'react-router';
 import { GroupsPage } from '@/features/catalog/GroupsPage';
 import { ProductListPage } from '@/features/catalog/ProductListPage';
 import { SuppliersPage } from '@/features/catalog/SuppliersPage';
-import { vi } from '@/locales/vi';
+import { StoreSettingsPage } from '@/features/settings/StoreSettingsPage';
+import { RolesPage } from '@/features/users/RolesPage';
+import { UsersPage } from '@/features/users/UsersPage';
 import { Layout } from './Layout';
-import { Placeholder } from './Placeholder';
 
 export function createAppRouter() {
   return createHashRouter([
@@ -16,11 +17,9 @@ export function createAppRouter() {
         { path: 'products', element: <ProductListPage /> },
         { path: 'categories', element: <GroupsPage /> },
         { path: 'suppliers', element: <SuppliersPage /> },
-        { path: 'users', element: <Placeholder perm="system.users" title={vi.nav.users} /> },
-        {
-          path: 'settings',
-          element: <Placeholder perm="system.settings" title={vi.nav.settings} />,
-        },
+        { path: 'users', element: <UsersPage /> },
+        { path: 'roles', element: <RolesPage /> },
+        { path: 'settings', element: <StoreSettingsPage /> },
       ],
     },
   ]);

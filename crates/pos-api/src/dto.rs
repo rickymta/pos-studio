@@ -186,6 +186,8 @@ pub struct RoleDto {
     pub id: String,
     pub name: String,
     pub is_builtin: bool,
+    /// Mã vai trò dựng sẵn (`owner`, `cashier`, `warehouse`); vai trò tự tạo là null.
+    pub code: Option<String>,
     pub permissions: Vec<PermissionGrantDto>,
 }
 
@@ -195,6 +197,7 @@ impl From<RoleInfo> for RoleDto {
             id: r.id,
             name: r.name,
             is_builtin: r.is_builtin,
+            code: r.code,
             permissions: r.permissions.into_iter().map(Into::into).collect(),
         }
     }

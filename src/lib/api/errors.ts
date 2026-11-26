@@ -23,5 +23,8 @@ export function retryAfterSecs(e: unknown): number | undefined {
 
 /** Thông báo tiếng Việt để hiển thị cho người dùng. */
 export function errorMessage(e: unknown): string {
+  if (e instanceof ApiError && (e.code === 'LAST_OWNER' || e.code === 'BUILTIN_ROLE_LOCKED')) {
+    return vi.error[e.code];
+  }
   return e instanceof ApiError && e.message ? e.message : vi.error.unknown;
 }
