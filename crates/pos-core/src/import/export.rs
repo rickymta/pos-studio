@@ -96,6 +96,21 @@ pub fn export_products_xlsx(db: &Db, actor: &Actor) -> Result<Vec<u8>, CoreError
         }
     }
 
+    // Đường dẫn "Cha > Con" của danh mục (chỉ tên khi là danh mục gốc), để nhập lại không mơ hồ.
+    let path_of = |id: &str| -> String {
+        let mut parts: Vec<&str> = Vec::new();
+        let mut cur = raw.iter().find(|c| c.0 == id);
+        while let Some(c) = cur {
+            parts.push(c.3.as_str());
+            if parts.len() > 64 {
+                break;
+            }
+            cur = c.2.as_deref().and_then(|p| raw.iter().find(|x| x.0 == p));
+        }
+        parts.reverse();
+        parts.join(" > ")
+    };
+
     // Danh mục của từng hàng: (ngành, danh mục).
     let category_of: HashMap<String, (String, String)> = raw
         .iter()
@@ -108,7 +123,7 @@ pub fn export_products_xlsx(db: &Db, actor: &Actor) -> Result<Vec<u8>, CoreError
                         .copied()
                         .unwrap_or("")
                         .to_string(),
-                    c.3.clone(),
+                    path_of(&c.0),
                 ),
             )
         })

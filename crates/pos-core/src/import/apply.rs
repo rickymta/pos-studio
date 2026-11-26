@@ -182,6 +182,40 @@ impl Cats {
             .collect()
     }
 
+    /// Danh mục theo tên đơn, hoặc theo đường dẫn `Cha > Con > ...` tính từ danh mục gốc của ngành
+    /// (M2-R13). Lỗi là thông điệp tiếng Việt nêu rõ phần bị thiếu.
+    fn resolve(&self, industry: usize, cat: &str, industry_name: &str) -> Result<usize, String> {
+        if cat.contains('>') {
+            let mut parent: Option<usize> = None;
+            let mut walked: Vec<&str> = Vec::new();
+            for seg in cat.split('>').map(str::trim) {
+                if seg.is_empty() {
+                    return Err(format!("đường dẫn danh mục \"{cat}\" có phần để trống"));
+                }
+                walked.push(seg);
+                match self.child(industry, parent, &norm_header(seg)) {
+                    Some(n) => parent = Some(n),
+                    None => {
+                        return Err(format!(
+                            "không tìm thấy danh mục \"{seg}\" (đường dẫn \"{}\") trong ngành \"{industry_name}\" (thêm vào sheet DanhMuc)",
+                            walked.join(" > ")
+                        ));
+                    }
+                }
+            }
+            return parent.ok_or_else(|| format!("đường dẫn danh mục \"{cat}\" không hợp lệ"));
+        }
+        match self.named(industry, &norm_header(cat)).as_slice() {
+            [] => Err(format!(
+                "danh mục \"{cat}\" chưa có trong ngành \"{industry_name}\" (thêm vào sheet DanhMuc)"
+            )),
+            [one] => Ok(*one),
+            _ => Err(format!(
+                "có nhiều danh mục tên \"{cat}\" trong ngành \"{industry_name}\"; hãy ghi đường dẫn đầy đủ, ví dụ \"Cha > {cat}\""
+            )),
+        }
+    }
+
     fn child(&self, industry: usize, parent: Option<usize>, key: &str) -> Option<usize> {
         self.nodes.iter().position(|n| {
             n.industry == industry && n.parent == parent && norm_header(&n.name) == key
@@ -629,25 +663,10 @@ fn plan_products(
                     ok = false;
                     None
                 }
-                Some(i) => match cats.named(i, &norm_header(cat)).as_slice() {
-                    [] => {
-                        issues.add(
-                            S_HANG_HOA,
-                            p.row,
-                            Some(h::CATEGORY),
-                            format!("danh mục \"{cat}\" chưa có trong ngành \"{ind}\" (thêm vào sheet DanhMuc)"),
-                        );
-                        ok = false;
-                        None
-                    }
-                    [one] => Some(*one),
-                    _ => {
-                        issues.add(
-                            S_HANG_HOA,
-                            p.row,
-                            Some(h::CATEGORY),
-                            format!("có nhiều danh mục tên \"{cat}\" trong ngành \"{ind}\"; hãy đổi tên cho khác nhau"),
-                        );
+                Some(i) => match cats.resolve(i, cat, ind) {
+                    Ok(node) => Some(node),
+                    Err(message) => {
+                        issues.add(S_HANG_HOA, p.row, Some(h::CATEGORY), message);
                         ok = false;
                         None
                     }

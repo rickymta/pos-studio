@@ -145,7 +145,7 @@ pub(crate) const SHEETS: &[SheetDef] = &[
                 h::CATEGORY,
                 20.0,
                 false,
-                "Tên danh mục. Nếu trùng tên ở hai danh mục cha khác nhau trong cùng ngành thì phải đổi tên cho khác nhau.",
+                "Tên danh mục, hoặc đường dẫn từ danh mục gốc viết bằng \" > \", ví dụ Đồ uống > Nước ngọt > Khác. Bắt buộc dùng đường dẫn khi cùng một tên xuất hiện ở nhiều danh mục cha trong ngành. File xuất ra luôn ghi đường dẫn đầy đủ cho danh mục có cha.",
             ),
             col(h::BRAND, 16.0, false, "Thương hiệu."),
             col(

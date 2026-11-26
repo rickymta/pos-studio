@@ -656,11 +656,33 @@ fn export_then_import_roundtrip() {
     let (mut a, ids_a) = seeded_db();
     let owner_a = actor_for(&a, &ids_a.owner_user_id);
     // Nguồn: nạp bằng chính file mẫu, thêm một hàng không phân loại và một hàng ngừng bán.
-    assert!(
-        import::commit_bytes(&mut a, &owner_a, &build(full_sheets(false)))
-            .unwrap()
-            .ok
-    );
+    // Hai danh mục cùng tên "Khác" dưới hai cha khác nhau, mỗi nơi một hàng (M2-R13).
+    let mut sheets = full_sheets(false);
+    sheets[0]
+        .1
+        .push(vec![T("Thực phẩm"), T("Nước ngọt"), T("Khác")]);
+    sheets[0].1.push(vec![T("Thực phẩm"), E, T("Bánh kẹo")]);
+    sheets[0]
+        .1
+        .push(vec![T("Thực phẩm"), T("Bánh kẹo"), T("Khác")]);
+    sheets[2].1.push(vec![
+        T("SP7"),
+        T("Nước chanh"),
+        T("Thực phẩm"),
+        T("Đồ uống > Nước ngọt > Khác"),
+        E,
+        T("chai"),
+    ]);
+    sheets[2].1.push(vec![
+        T("SP8"),
+        T("Kẹo dẻo"),
+        T("Thực phẩm"),
+        T("Bánh kẹo  >  Khác"),
+        E,
+        T("gói"),
+    ]);
+    let first = import::commit_bytes(&mut a, &owner_a, &build(sheets)).unwrap();
+    assert!(first.ok, "{}", issues(&first));
     products::create(
         &mut a,
         &owner_a,
@@ -693,7 +715,7 @@ fn export_then_import_roundtrip() {
     ] {
         assert_eq!(read_sheet(&bytes, name)[0], headers);
     }
-    assert_eq!(read_sheet(&bytes, "HangHoa").len(), 5);
+    assert_eq!(read_sheet(&bytes, "HangHoa").len(), 7);
 
     let (mut b, ids_b) = seeded_db();
     let owner_b = actor_for(&b, &ids_b.owner_user_id);
@@ -701,8 +723,45 @@ fn export_then_import_roundtrip() {
     assert!(pre.ok, "{}", issues(&pre));
     let r = import::commit_bytes(&mut b, &owner_b, &bytes).unwrap();
     assert!(r.ok, "{}", issues(&r));
-    assert_eq!(r.counts.products_created, 4);
+    assert_eq!(r.counts.products_created, 6);
 
+    // (ngành, đường dẫn danh mục) của một hàng, đi ngược từ danh mục lên gốc.
+    let category_path = |db: &Db, sku: &str| -> (String, String) {
+        let cat: Option<String> = db
+            .conn()
+            .query_row(
+                "SELECT category_id FROM products WHERE sku = ?1",
+                [sku],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let Some(mut id) = cat else {
+            return (String::new(), String::new());
+        };
+        let mut parts = Vec::new();
+        let industry: String;
+        loop {
+            let (name, parent, ind): (String, Option<String>, String) = db
+                .conn()
+                .query_row(
+                    "SELECT c.name, c.parent_id, i.name FROM categories c \
+                     JOIN industries i ON i.id = c.industry_id WHERE c.id = ?1",
+                    [&id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            parts.push(name);
+            match parent {
+                Some(p) => id = p,
+                None => {
+                    industry = ind;
+                    break;
+                }
+            }
+        }
+        parts.reverse();
+        (industry, parts.join(" > "))
+    };
     let dump = |db: &Db, owner: &Actor| -> Vec<serde_json::Value> {
         let page =
             pos_core::catalog::search::search_products(db, owner, Default::default()).unwrap();
@@ -732,6 +791,7 @@ fn export_then_import_roundtrip() {
                     .collect();
                 units.sort_by_key(|v| v[1].as_i64());
                 serde_json::json!([
+                    category_path(db, &p.sku),
                     p.sku,
                     p.name,
                     p.brand,
@@ -746,10 +806,26 @@ fn export_then_import_roundtrip() {
                 ])
             })
             .collect();
-        out.sort_by_key(|v| v[0].as_str().unwrap().to_string());
+        out.sort_by_key(|v| v[1].as_str().unwrap().to_string());
         out
     };
     assert_eq!(dump(&a, &owner_a), dump(&b, &owner_b));
+    assert_eq!(
+        category_path(&b, "SP7"),
+        (
+            "Thực phẩm".to_string(),
+            "Đồ uống > Nước ngọt > Khác".to_string()
+        )
+    );
+    assert_eq!(
+        category_path(&b, "SP8"),
+        ("Thực phẩm".to_string(), "Bánh kẹo > Khác".to_string())
+    );
+    // Export ghi đường dẫn đầy đủ cho danh mục có cha.
+    let hang = read_sheet(&bytes, "HangHoa");
+    let cell = |sku: &str| hang.iter().find(|r| r[0] == sku).unwrap()[3].clone();
+    assert_eq!(cell("SP7"), "Đồ uống > Nước ngọt > Khác");
+    assert_eq!(cell("SP2"), "Đồ uống", "danh mục gốc chỉ ghi tên");
     assert_eq!(
         count(&b, "SELECT COUNT(*) FROM categories"),
         count(&a, "SELECT COUNT(*) FROM categories")
@@ -913,4 +989,50 @@ fn supplier_rows_need_partner_edit() {
     sheets.retain(|(n, _)| *n != "NhaCungCap");
     let r = import::commit_bytes(&mut db, &no_partner, &build(sheets)).unwrap();
     assert!(r.ok, "{}", issues(&r));
+}
+
+#[test]
+fn category_path_resolution_and_errors() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let danh_muc = vec![
+        hdr(&H_DANHMUC),
+        vec![T("Thực phẩm"), E, T("Đồ uống")],
+        vec![T("Thực phẩm"), E, T("Bánh kẹo")],
+        vec![T("Thực phẩm"), T("Đồ uống"), T("Khác")],
+        vec![T("Thực phẩm"), T("Bánh kẹo"), T("Khác")],
+    ];
+    let row = |sku: &'static str, cat: &'static str| {
+        vec![T(sku), T("Hàng"), T("Thực phẩm"), T(cat), E, T("cái")]
+    };
+    let hang = vec![
+        hdr(&H_HANGHOA),
+        row("A", "Khác"),               // 2: mơ hồ, gợi ý đường dẫn
+        row("B", "Đồ uống > Không có"), // 3: thiếu phần "Không có"
+        row("C", "Đồ uống >  > Khác"),  // 4: phần trống
+        row("D", "Khác > Khác"),        // 5: "Khác" không phải danh mục gốc
+        row("E", " bánh KẸO>khác "),    // 6: hợp lệ, không phân biệt hoa thường / khoảng trắng
+        row("F", "Đồ uống"),            // 7: hợp lệ
+    ];
+    let r = import::commit_bytes(
+        &mut db,
+        &owner,
+        &build(vec![("DanhMuc", danh_muc), ("HangHoa", hang)]),
+    )
+    .unwrap();
+    assert!(!r.ok);
+    let msg = |row: u32| {
+        r.errors
+            .iter()
+            .find(|e| {
+                e.sheet == "HangHoa" && e.row == row && e.column.as_deref() == Some("Danh mục")
+            })
+            .map(|e| e.message.clone())
+    };
+    assert!(msg(2).unwrap().contains("Cha > Khác"), "{}", issues(&r));
+    assert!(msg(3).unwrap().contains("\"Không có\""), "{}", issues(&r));
+    assert!(msg(4).is_some());
+    assert!(msg(5).unwrap().contains("\"Khác\""));
+    assert!(msg(6).is_none() && msg(7).is_none(), "{}", issues(&r));
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM products"), 0);
 }
