@@ -99,3 +99,18 @@ describe('api client', () => {
     expect(new Headers(init.headers).get('Content-Type')).toBe('application/json');
   });
 });
+
+describe('api client upload', () => {
+  it('gửi multipart với trường file, không tự đặt Content-Type', async () => {
+    const f = vi.fn().mockResolvedValue(jsonResponse(201, { id: 'i1' }));
+    const { client } = setup(f);
+    await client.upload(
+      '/api/v1/products/p/images',
+      new File(['x'], 'a.png', { type: 'image/png' }),
+    );
+    const [, init] = f.mock.calls[0] as [string, RequestInit];
+    expect(init.body).toBeInstanceOf(FormData);
+    expect((init.body as FormData).get('file')).toBeInstanceOf(File);
+    expect(new Headers(init.headers).has('Content-Type')).toBe(false);
+  });
+});

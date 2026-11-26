@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { LogOut, Package, Settings, Tags, Truck, Users } from 'lucide-react';
 import { useEffect } from 'react';
 import { NavLink, Outlet } from 'react-router';
+import { Toaster } from '@/components/Toaster';
 import { useApi } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
 import { vi } from '@/locales/vi';
@@ -93,6 +94,7 @@ export function Layout() {
           <Outlet />
         </main>
       </div>
+      <Toaster />
     </div>
   );
 }

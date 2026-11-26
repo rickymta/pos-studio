@@ -20,6 +20,17 @@ export function createQueryClient(): QueryClient {
 }
 
 const ApiContext = createContext<ApiClient | null>(null);
+const BaseUrlContext = createContext<string>('');
+
+/** Địa chỉ máy chính, để dựng URL ảnh (`<img src>` không đi qua `ApiClient`). */
+export function useBaseUrl(): string {
+  return useContext(BaseUrlContext);
+}
+
+/** URL ảnh sản phẩm; endpoint ảnh không cần xác thực. */
+export function imageUrl(baseUrl: string, id: string, size: 'thumb' | 'full'): string {
+  return `${baseUrl.replace(/\/+$/, '')}/api/v1/images/${id}?size=${size}`;
+}
 
 export function useApi(): ApiClient {
   const c = useContext(ApiContext);
@@ -66,6 +77,10 @@ export function ApiProvider({ baseUrl, children }: { baseUrl: string; children: 
   return createElement(
     QueryClientProvider,
     { client: queryClient },
-    createElement(ApiContext.Provider, { value: client }, body),
+    createElement(
+      BaseUrlContext.Provider,
+      { value: baseUrl },
+      createElement(ApiContext.Provider, { value: client }, body),
+    ),
   );
 }

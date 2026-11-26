@@ -1,3 +1,5 @@
+import { vi } from '@/locales/vi';
+
 export class ApiError extends Error {
   code: string;
   status: number;
@@ -17,4 +19,9 @@ export function retryAfterSecs(e: unknown): number | undefined {
   if (!(e instanceof ApiError) || e.code !== 'LOGIN_LOCKED') return undefined;
   const d = e.details as { retry_after_secs?: unknown } | undefined;
   return typeof d?.retry_after_secs === 'number' ? d.retry_after_secs : undefined;
+}
+
+/** Thông báo tiếng Việt để hiển thị cho người dùng. */
+export function errorMessage(e: unknown): string {
+  return e instanceof ApiError && e.message ? e.message : vi.error.unknown;
 }

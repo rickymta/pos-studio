@@ -45,8 +45,10 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
 
     let body: BodyInit | undefined;
     if (init.file) {
-      headers.set('Content-Type', init.file.type || 'application/octet-stream');
-      body = init.file;
+      // multipart/form-data với trường `file`; để trình duyệt tự đặt Content-Type (kèm boundary).
+      const form = new FormData();
+      form.append('file', init.file);
+      body = form;
     } else if (init.body !== undefined) {
       headers.set('Content-Type', 'application/json');
       body = JSON.stringify(init.body);
