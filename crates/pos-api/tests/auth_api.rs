@@ -394,3 +394,35 @@ async fn cors_allows_tauri_origin() {
         "http://tauri.localhost"
     );
 }
+
+#[tokio::test]
+async fn roles_expose_builtin_code_and_null_for_custom() {
+    let app = TestApp::new();
+    let t = app.login("chu").await;
+    let (status, created) = app
+        .call(
+            Method::POST,
+            "/api/v1/roles",
+            Some(json!({"name": "Giữ xe", "permissions": []})),
+            Some(&t),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert!(created["code"].is_null(), "{created}");
+
+    let (status, roles) = app.call(Method::GET, "/api/v1/roles", None, Some(&t)).await;
+    assert_eq!(status, StatusCode::OK);
+    let code_of = |name: &str| {
+        roles
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == name)
+            .unwrap_or_else(|| panic!("thiếu vai trò {name}"))["code"]
+            .clone()
+    };
+    assert_eq!(code_of("Chủ cửa hàng"), "owner");
+    assert_eq!(code_of("Thu ngân"), "cashier");
+    assert_eq!(code_of("Thủ kho"), "warehouse");
+    assert!(code_of("Giữ xe").is_null());
+}

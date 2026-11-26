@@ -108,7 +108,15 @@ function UserDialog({
     } catch (e) {
       const d =
         e instanceof ApiError ? (e.details as { field?: string; reason?: string }) : undefined;
-      if (e instanceof ApiError && e.code === 'VALIDATION_FAILED' && d?.field) {
+      const shown = user
+        ? ['display_name', 'role_id']
+        : ['username', 'display_name', 'role_id', 'password', 'pin'];
+      if (
+        e instanceof ApiError &&
+        e.code === 'VALIDATION_FAILED' &&
+        d?.field &&
+        shown.includes(d.field)
+      ) {
         setErrors({ [d.field]: d.reason ?? e.message });
       } else toast.error(errorMessage(e));
     } finally {

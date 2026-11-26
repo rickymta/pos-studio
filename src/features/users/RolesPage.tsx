@@ -183,7 +183,7 @@ function RoleEditor({
         <Field label={t.name} error={errors.name} className="w-72">
           <input
             value={name}
-            disabled={owner}
+            disabled={readOnly}
             onChange={(e) => setName(e.target.value)}
             className={`${inputCls} ${errors.name ? inputErrCls : ''}`}
           />
