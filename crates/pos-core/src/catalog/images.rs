@@ -228,12 +228,17 @@ fn remove_files(images_dir: &Path, image_id: &str) {
     }
 }
 
-/// Ghi `bytes` ra `<path>.tmp` rồi đổi tên thành `path`.
+/// Ghi `bytes` ra `<path>.tmp`, fsync, rồi đổi tên thành `path`.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), CoreError> {
     let mut tmp = path.to_path_buf().into_os_string();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes).map_err(io_err)?;
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp).map_err(io_err)?;
+        f.write_all(bytes).map_err(io_err)?;
+        f.sync_all().map_err(io_err)?;
+    }
     std::fs::rename(&tmp, path).map_err(io_err)
 }
 
