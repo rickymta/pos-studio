@@ -19,6 +19,7 @@ const STORE_ID_KEY: &str = "store_id";
 pub struct Db {
     conn: Connection,
     hlc: Hlc,
+    wall_override: Option<i64>,
     store_id: Option<String>,
 }
 
@@ -36,13 +37,17 @@ pub struct WriteCtx<'a> {
     pub actor: &'a Actor,
     pub store_id: String,
     hlc: RefCell<&'a mut Hlc>,
+    wall_override: Option<i64>,
 }
 
 impl WriteCtx<'_> {
     /// Mỗi lần gọi, HLC tăng nên `row_version` luôn tăng dần.
     pub fn stamp(&self) -> Stamp {
         let t = Utc::now();
-        let row_version = self.hlc.borrow_mut().tick(t.timestamp_millis());
+        let row_version = self
+            .hlc
+            .borrow_mut()
+            .tick(self.wall_override.unwrap_or_else(|| t.timestamp_millis()));
         Stamp {
             now: t.to_rfc3339_opts(SecondsFormat::Millis, true),
             row_version,
@@ -69,17 +74,31 @@ impl Db {
             conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))?;
         }
         migrate(&mut conn)?;
-        create_change_log_triggers(&conn)?;
+        regenerate_change_log_triggers(&conn)?;
+        let mut hlc = Hlc::new("local");
+        let max_version: Option<String> =
+            conn.query_row("SELECT MAX(row_version) FROM change_log", [], |r| r.get(0))?;
+        if let Some(v) = max_version {
+            hlc.observe(&v);
+        }
         let store_id = read_store_id(&conn)?;
         Ok(Db {
             conn,
-            hlc: Hlc::new("local"),
+            hlc,
+            wall_override: None,
             store_id,
         })
     }
 
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Ép đồng hồ treo tường (mili-giây) dùng cho HLC; `None` = dùng giờ thật. Chỉ để test.
+    #[cfg(feature = "testing")]
+    #[doc(hidden)]
+    pub fn set_wall_clock_for_test(&mut self, ms: Option<i64>) {
+        self.wall_override = ms;
     }
 
     pub fn schema_version(&self) -> i64 {
@@ -135,6 +154,7 @@ impl Db {
                 actor,
                 store_id,
                 hlc: RefCell::new(&mut self.hlc),
+                wall_override: self.wall_override,
             };
             f(&ctx)
         };
@@ -195,8 +215,10 @@ fn migrate(conn: &mut Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Sinh trigger `<bảng>_cl_ins` / `<bảng>_cl_upd` cho mọi bảng có cột `row_version`.
-fn create_change_log_triggers(conn: &Connection) -> Result<(), CoreError> {
+/// Sinh lại (DROP + CREATE) trigger `<bảng>_cl_ins` / `<bảng>_cl_upd` cho mọi bảng đồng bộ,
+/// để cột thêm ở migration sau được ghi nhận. Chạy mỗi lần mở CSDL, sau migration.
+#[doc(hidden)]
+pub fn regenerate_change_log_triggers(conn: &Connection) -> Result<(), CoreError> {
     let tables: Vec<String> = {
         let mut stmt = conn.prepare(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \
@@ -226,13 +248,13 @@ fn create_change_log_triggers(conn: &Connection) -> Result<(), CoreError> {
             .join(" UNION ALL ");
         let now = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
         conn.execute_batch(&format!(
-            "CREATE TRIGGER IF NOT EXISTS \"{table}_cl_ins\" AFTER INSERT ON \"{table}\" BEGIN \
+            "DROP TRIGGER IF EXISTS \"{table}_cl_ins\"; DROP TRIGGER IF EXISTS \"{table}_cl_upd\"; \n             CREATE TRIGGER \"{table}_cl_ins\" AFTER INSERT ON \"{table}\" BEGIN \
                INSERT INTO change_log(table_name, row_id, op, changed_fields_json, row_version, \
                                       changed_at, device_id) \
                VALUES ('{table}', NEW.id, 'insert', NULL, NEW.row_version, {now}, \
                        NEW.updated_by_device); \
              END; \
-             CREATE TRIGGER IF NOT EXISTS \"{table}_cl_upd\" AFTER UPDATE ON \"{table}\" BEGIN \
+             CREATE TRIGGER \"{table}_cl_upd\" AFTER UPDATE ON \"{table}\" BEGIN \
                INSERT INTO change_log(table_name, row_id, op, changed_fields_json, row_version, \
                                       changed_at, device_id) \
                VALUES ('{table}', NEW.id, 'update', \

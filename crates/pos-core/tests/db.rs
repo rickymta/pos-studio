@@ -290,3 +290,62 @@ fn error_codes_and_messages_are_defined() {
     assert!(e.message().contains("893") && e.message().contains("Sữa"));
     assert_eq!(CoreError::Database("x".into()).code(), "DATABASE");
 }
+
+#[test]
+fn hlc_is_seeded_from_change_log_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pos.db");
+    let actor = Actor::system("dev-1".into());
+    {
+        let mut db = Db::open(&path).unwrap();
+        db.write_setup("s", &actor, |ctx| insert_industry(ctx, "i1", "A"))
+            .unwrap();
+    }
+    let mut db = Db::open(&path).unwrap();
+    db.set_wall_clock_for_test(Some(1)); // đồng hồ bị lùi về quá khứ
+    db.write_setup("s", &actor, |ctx| insert_industry(ctx, "i2", "B"))
+        .unwrap();
+    let v: Vec<String> = {
+        let mut stmt = db
+            .conn()
+            .prepare("SELECT row_version FROM change_log ORDER BY seq")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(v.len(), 2);
+    assert!(v[0] < v[1], "{v:?}");
+}
+
+#[test]
+fn regenerating_triggers_picks_up_new_columns() {
+    let mut db = Db::open_in_memory().unwrap();
+    let actor = Actor::system("dev-1".into());
+    db.write_setup("s", &actor, |ctx| insert_industry(ctx, "i1", "A"))
+        .unwrap();
+    db.conn()
+        .execute_batch("ALTER TABLE industries ADD COLUMN extra TEXT")
+        .unwrap();
+    pos_core::db::regenerate_change_log_triggers(db.conn()).unwrap();
+    db.write_setup("s", &actor, |ctx| {
+        let s = ctx.stamp();
+        ctx.tx.execute(
+            "UPDATE industries SET extra = 'x', row_version = ?1 WHERE id = 'i1'",
+            [s.row_version],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let json: String = db
+        .conn()
+        .query_row(
+            "SELECT changed_fields_json FROM change_log WHERE op = 'update'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let fields: Vec<String> = serde_json::from_str(&json).unwrap();
+    assert!(fields.iter().any(|f| f == "extra"), "{fields:?}");
+}
