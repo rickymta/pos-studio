@@ -587,7 +587,6 @@ dependencies = [
  "axum",
  "chrono",
  "pos-core",
- "rusqlite",
  "serde",
  "serde_json",
  "tokio",

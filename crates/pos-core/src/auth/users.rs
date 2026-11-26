@@ -342,3 +342,8 @@ pub fn set_pin(
     })?;
     get_user_info(db.conn(), id)
 }
+
+/// Thông tin một người dùng theo id (không kiểm quyền; dùng cho `GET /auth/me`).
+pub fn get_user(db: &Db, id: &str) -> Result<UserInfo, CoreError> {
+    get_user_info(db.conn(), id)
+}

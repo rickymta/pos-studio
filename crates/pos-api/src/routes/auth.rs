@@ -2,11 +2,11 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use pos_core::auth::session::{Credential, login as core_login, logout as core_logout};
+use pos_core::auth::users::get_user;
 use pos_core::error::CoreError;
-use rusqlite::OptionalExtension;
 
 use crate::AppState;
-use crate::dto::{LoginRequest, LoginResponse, MeResponse, UserDto, permission_keys};
+use crate::dto::{LoginRequest, LoginResponse, MeResponse, permission_keys};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, Auth, DeviceAuth, bearer_token};
 use crate::now_ms;
@@ -80,28 +80,7 @@ pub async fn me(
         .db(move |db| {
             let user_id = actor.user_id.clone().ok_or(CoreError::Unauthenticated)?;
             // Đọc trực tiếp: `get_user_info` của pos-core không công khai.
-            let user = db
-                .conn()
-                .query_row(
-                    "SELECT u.id, u.username, u.display_name, u.role_id, r.name, u.active, \
-                            u.pin_hash IS NOT NULL \
-                     FROM users u JOIN roles r ON r.id = u.role_id \
-                     WHERE u.id = ?1 AND u.deleted_at IS NULL",
-                    [&user_id],
-                    |r| {
-                        Ok(UserDto {
-                            id: r.get(0)?,
-                            username: r.get(1)?,
-                            display_name: r.get(2)?,
-                            role_id: r.get(3)?,
-                            role_name: r.get(4)?,
-                            active: r.get(5)?,
-                            has_pin: r.get(6)?,
-                        })
-                    },
-                )
-                .optional()?
-                .ok_or(CoreError::Unauthenticated)?;
+            let user = get_user(db, &user_id)?.into();
             let mut perms: Vec<_> = actor.permissions.iter().copied().collect();
             perms.sort();
             Ok(MeResponse {
