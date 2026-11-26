@@ -75,8 +75,16 @@ fn wipe_data_dir(dir: &Path) -> std::io::Result<()> {
     if images.is_dir() {
         std::fs::remove_dir_all(&images)?;
     }
+    let token = dir.join(DEV_DEVICE_TOKEN_FILE);
+    if token.is_file() {
+        std::fs::remove_file(token)?;
+    }
     Ok(())
 }
+
+/// Token thiết bị "Máy chính" của dữ liệu demo. `vite.config.ts` đọc file này khi chạy `pnpm dev`
+/// trên trình duyệt để giao diện đăng nhập được (trên trình duyệt không có bước setup trao token).
+const DEV_DEVICE_TOKEN_FILE: &str = "device-token.txt";
 
 /// Tạo thư mục dữ liệu demo: cửa hàng "Tạp hoá Mẫu", chủ `chu`, `thu_ngan`, `thu_kho`, rồi nạp
 /// dữ liệu mẫu bằng actor của chủ.
@@ -174,6 +182,8 @@ fn seed_demo(dir: &Path, force: bool) -> Result<ImportReport, String> {
             lines.join("\n")
         ));
     }
+    std::fs::write(dir.join(DEV_DEVICE_TOKEN_FILE), &setup.device_token)
+        .map_err(|e| format!("không ghi được token thiết bị: {e}"))?;
     Ok(report)
 }
 
@@ -191,6 +201,10 @@ fn print_seed_summary(dir: &Path, r: &ImportReport) {
     println!("  chu       Chủ cửa hàng");
     println!("  thu_ngan  Thu ngân (PIN {DEMO_CASHIER_PIN})");
     println!("  thu_kho   Thủ kho");
+    println!(
+        "Token thiết bị máy chính: {} (pnpm dev đọc file này; khởi động lại vite sau khi seed)",
+        dir.join(DEV_DEVICE_TOKEN_FILE).display()
+    );
 }
 
 #[tokio::main]
