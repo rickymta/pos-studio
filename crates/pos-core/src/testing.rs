@@ -1,12 +1,11 @@
 //! Dữ liệu mẫu cho test (bật bằng feature `testing`).
 
-use std::collections::HashSet;
-
 use rusqlite::params;
 
+use crate::auth::Actor;
 use crate::auth::password;
+use crate::auth::roles::build_actor;
 use crate::auth::setup::{SetupInput, setup_store};
-use crate::auth::{Actor, Permission};
 use crate::db::Db;
 use crate::ids::new_id;
 
@@ -109,31 +108,5 @@ pub fn actor_for(db: &Db, user_id: &str) -> Actor {
             r.get(0)
         })
         .expect("user");
-    let mut stmt = db
-        .conn()
-        .prepare(
-            "SELECT permission, value FROM role_permissions \
-             WHERE role_id = ?1 AND deleted_at IS NULL",
-        )
-        .expect("prepare");
-    let rows: Vec<(String, Option<i64>)> = stmt
-        .query_map([&role_id], |r| Ok((r.get(0)?, r.get(1)?)))
-        .expect("query")
-        .map(|r| r.expect("row"))
-        .collect();
-    let mut permissions = HashSet::new();
-    let mut discount_max_pct = None;
-    for (key, value) in rows {
-        let p: Permission = key.parse().expect("quyền hợp lệ");
-        if p == Permission::SaleDiscount {
-            discount_max_pct = value.map(|v| v as u8);
-        }
-        permissions.insert(p);
-    }
-    Actor {
-        user_id: Some(user_id.to_string()),
-        device_id,
-        permissions,
-        discount_max_pct,
-    }
+    build_actor(db.conn(), user_id, &role_id, &device_id).expect("dựng actor")
 }

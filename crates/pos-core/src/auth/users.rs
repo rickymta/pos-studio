@@ -198,8 +198,8 @@ fn active_owner_count(conn: &Connection) -> Result<i64, CoreError> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM users u JOIN roles r ON r.id = u.role_id \
          WHERE u.active = 1 AND u.deleted_at IS NULL AND r.deleted_at IS NULL \
-           AND r.is_builtin = 1 AND r.name = ?1",
-        [super::roles::OWNER_ROLE_NAME],
+           AND r.code = ?1",
+        [super::roles::OWNER_ROLE_CODE],
         |r| r.get(0),
     )?)
 }

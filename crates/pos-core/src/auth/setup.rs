@@ -28,8 +28,12 @@ pub struct SetupOutput {
     pub device_token: String,
 }
 
-/// Vai trò dựng sẵn: (tên, danh sách (quyền, giá trị)); `None` = mọi quyền.
-type BuiltinRole = (&'static str, Option<&'static [(Permission, Option<i64>)]>);
+/// Vai trò dựng sẵn: (mã, tên, danh sách (quyền, giá trị)); `None` = mọi quyền.
+type BuiltinRole = (
+    &'static str,
+    &'static str,
+    Option<&'static [(Permission, Option<i64>)]>,
+);
 
 const CASHIER: &[(Permission, Option<i64>)] = &[
     (Permission::ProductView, None),
@@ -53,9 +57,9 @@ const WAREHOUSE: &[(Permission, Option<i64>)] = &[
 ];
 
 const ROLES: [BuiltinRole; 3] = [
-    ("Chủ cửa hàng", None),
-    ("Thu ngân", Some(CASHIER)),
-    ("Thủ kho", Some(WAREHOUSE)),
+    ("owner", "Chủ cửa hàng", None),
+    ("cashier", "Thu ngân", Some(CASHIER)),
+    ("warehouse", "Thủ kho", Some(WAREHOUSE)),
 ];
 
 pub fn is_setup_done(db: &Db) -> bool {
@@ -119,9 +123,9 @@ pub fn setup_store(db: &mut Db, input: SetupInput) -> Result<SetupOutput, CoreEr
         )?;
 
         let mut owner_role_id = String::new();
-        for (name, perms) in ROLES {
+        for (code, name, perms) in ROLES {
             let role_id = new_id();
-            insert_role(ctx, &role_id, name)?;
+            insert_role(ctx, &role_id, code, name)?;
             match perms {
                 None => {
                     owner_role_id = role_id.clone();
@@ -180,12 +184,20 @@ pub fn setup_store(db: &mut Db, input: SetupInput) -> Result<SetupOutput, CoreEr
     })
 }
 
-fn insert_role(ctx: &WriteCtx, id: &str, name: &str) -> Result<(), CoreError> {
+fn insert_role(ctx: &WriteCtx, id: &str, code: &str, name: &str) -> Result<(), CoreError> {
     let s = ctx.stamp();
     ctx.tx.execute(
         "INSERT INTO roles(id, store_id, created_at, updated_at, row_version, \
-         updated_by_device, name, is_builtin) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, 1)",
-        params![id, ctx.store_id, s.now, s.row_version, s.device_id, name],
+         updated_by_device, name, is_builtin, code) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, 1, ?7)",
+        params![
+            id,
+            ctx.store_id,
+            s.now,
+            s.row_version,
+            s.device_id,
+            name,
+            code
+        ],
     )?;
     Ok(())
 }

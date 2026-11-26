@@ -12,8 +12,8 @@ use crate::db::{Db, WriteCtx};
 use crate::error::CoreError;
 use crate::ids::new_id;
 
-/// Tên vai trò chủ cửa hàng dựng sẵn (xem `setup.rs`); vai trò này bị khoá.
-pub(crate) const OWNER_ROLE_NAME: &str = "Chủ cửa hàng";
+/// Mã (`roles.code`) của vai trò chủ cửa hàng dựng sẵn (xem `setup.rs`); vai trò này bị khoá.
+pub(crate) const OWNER_ROLE_CODE: &str = "owner";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermissionGrant {
@@ -79,14 +79,13 @@ pub(crate) fn role_info(conn: &Connection, id: &str) -> Result<RoleInfo, CoreErr
 /// `true` nếu `role_id` là vai trò chủ cửa hàng dựng sẵn.
 pub(crate) fn is_owner_role(conn: &Connection, role_id: &str) -> Result<bool, CoreError> {
     Ok(conn.query_row(
-        "SELECT COUNT(*) FROM roles WHERE id = ?1 AND is_builtin = 1 AND name = ?2 \
-         AND deleted_at IS NULL",
-        params![role_id, OWNER_ROLE_NAME],
+        "SELECT COUNT(*) FROM roles WHERE id = ?1 AND code = ?2 AND deleted_at IS NULL",
+        params![role_id, OWNER_ROLE_CODE],
         |r| r.get::<_, i64>(0),
     )? > 0)
 }
 
-/// Dựng `Actor` từ vai trò của user. Chủ cửa hàng có mức giảm giá tối đa 100%;
+/// Dựng `Actor` từ vai trò của user (dùng chung cho `authenticate` và `testing::actor_for`). Chủ cửa hàng có mức giảm giá tối đa 100%;
 /// vai trò khác lấy từ `value` của quyền `sale.discount` (`None` nếu không có quyền đó).
 pub(crate) fn build_actor(
     conn: &Connection,
@@ -289,9 +288,6 @@ pub fn update_role(
         Some(n) => Some(validate_name(&n)?),
         None => None,
     };
-    if before.is_builtin && new_name.as_deref().is_some_and(|n| n != before.name) {
-        return Err(CoreError::BuiltinRoleLocked);
-    }
     if let Some(g) = &grants {
         validate_grants(g)?;
     }

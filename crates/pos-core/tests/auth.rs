@@ -254,7 +254,7 @@ fn seeded_db_has_cashier_and_warehouse() {
     let wh = actor_for(&db, &ids.warehouse_user_id);
     assert!(wh.require(Permission::PurchaseCreate).is_ok());
     let owner = actor_for(&db, &ids.owner_user_id);
-    assert_eq!(owner.discount_max_pct, None);
+    assert_eq!(owner.discount_max_pct, Some(100));
     assert_eq!(owner.permissions.len(), 30);
     let hash: String = db
         .conn()
@@ -396,14 +396,18 @@ fn authenticate_rejects_bad_tokens_and_updates_last_seen() {
     let err = session::authenticate(&mut db, "token-la", &out.session_token, T0).unwrap_err();
     assert_eq!(err.code(), "UNAUTHENTICATED");
     db.conn()
-        .execute("UPDATE devices SET last_seen_at = NULL", [])
+        .execute("DELETE FROM device_presence", [])
         .unwrap();
     auth_code(&mut db, &ids, &out.session_token, T0 + MIN).unwrap();
-    let seen: Option<String> = db
+    let seen: String = db
         .conn()
-        .query_row("SELECT last_seen_at FROM devices", [], |r| r.get(0))
+        .query_row(
+            "SELECT last_seen_at FROM device_presence WHERE device_id = ?1",
+            [&ids.device_id],
+            |r| r.get(0),
+        )
         .unwrap();
-    assert!(seen.is_some());
+    assert!(seen.starts_with("2027-"));
     session::logout(&mut db, &out.session_token).unwrap();
     assert_eq!(
         auth_code(&mut db, &ids, &out.session_token, T0 + 2 * MIN).unwrap_err(),
@@ -675,6 +679,71 @@ fn custom_role_grants_apply_after_relogin() {
             "thiếu audit {action}"
         );
     }
+}
+
+#[test]
+fn builtin_rename_rules_follow_role_code() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let renamed = roles::update_role(
+        &mut db,
+        &owner,
+        &ids.cashier_role_id,
+        Some("Bán hàng".into()),
+        None,
+    )
+    .unwrap();
+    assert_eq!(renamed.name, "Bán hàng");
+    assert!(renamed.is_builtin);
+    // Đổi tên vai trò dựng sẵn không làm mất nhận diện chủ cửa hàng (khoá theo code, không theo tên).
+    let err = roles::update_role(
+        &mut db,
+        &owner,
+        &ids.owner_role_id,
+        Some("Sếp".into()),
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "BUILTIN_ROLE_LOCKED");
+    let err = roles::delete_role(&mut db, &owner, &ids.cashier_role_id).unwrap_err();
+    assert_eq!(err.code(), "BUILTIN_ROLE_LOCKED");
+    // Vai trò tự tạo không mang code, nên không thể giả danh chủ cửa hàng bằng cách đặt tên.
+    let fake = roles::create_role(&mut db, &owner, "Sếp", vec![]).unwrap();
+    let fake_user = users::create_user(
+        &mut db,
+        &owner,
+        NewUser {
+            username: "nv_sep".into(),
+            display_name: "Sếp giả".into(),
+            password: "matkhau123".into(),
+            role_id: fake.id,
+            pin: None,
+        },
+    )
+    .unwrap();
+    let err = users::update_user(
+        &mut db,
+        &owner,
+        &ids.owner_user_id,
+        UserPatch {
+            role_id: Some(ids.warehouse_role_id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "LAST_OWNER");
+    assert_eq!(fake_user.role_name, "Sếp");
+}
+
+#[test]
+fn authenticate_does_not_churn_change_log() {
+    let (mut db, ids) = seeded_db();
+    let out = login(&mut db, &ids, "chu", T0);
+    let before = count(&db, "SELECT COUNT(*) FROM change_log");
+    for i in 1..=3 {
+        auth_code(&mut db, &ids, &out.session_token, T0 + i * MIN).unwrap();
+    }
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM change_log"), before);
 }
 
 #[test]

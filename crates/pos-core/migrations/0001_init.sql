@@ -2,7 +2,7 @@
 -- Mọi bảng đồng bộ có 7 cột chung: id, store_id, created_at, updated_at, deleted_at,
 -- row_version, updated_by_device. Trigger change_log được sinh trong db.rs.
 -- Bảng cục bộ (không đồng bộ, không trigger): sessions, change_log, schema_migrations,
--- doc_sequences.
+-- doc_sequences, device_presence.
 
 CREATE TABLE schema_migrations (
     version    INTEGER PRIMARY KEY,
@@ -33,9 +33,11 @@ CREATE TABLE roles (
     row_version       TEXT NOT NULL,
     updated_by_device TEXT NOT NULL,
     name              TEXT NOT NULL,
-    is_builtin        INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0, 1))
+    is_builtin        INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0, 1)),
+    code              TEXT
 );
 CREATE UNIQUE INDEX roles_name_uq ON roles(name COLLATE NOCASE) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX roles_code_uq ON roles(code) WHERE code IS NOT NULL AND deleted_at IS NULL;
 
 CREATE TABLE role_permissions (
     id                TEXT PRIMARY KEY,
@@ -80,8 +82,13 @@ CREATE TABLE devices (
     name              TEXT NOT NULL,
     kind              TEXT NOT NULL CHECK (kind IN ('main', 'counter', 'mobile')),
     token_hash        TEXT NOT NULL,
-    last_seen_at      TEXT,
     revoked_at        TEXT
+);
+
+-- Cục bộ, không đồng bộ: lần cuối mỗi thiết bị hoạt động (không ghi change_log).
+CREATE TABLE device_presence (
+    device_id    TEXT PRIMARY KEY,
+    last_seen_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX devices_token_uq ON devices(token_hash);
 

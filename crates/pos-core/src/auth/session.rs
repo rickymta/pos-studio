@@ -56,8 +56,9 @@ fn find_device(conn: &Connection, device_token: &str) -> Result<String, CoreErro
 
 fn touch_device(conn: &Connection, device_id: &str, now_ms: i64) -> Result<(), CoreError> {
     conn.execute(
-        "UPDATE devices SET last_seen_at = ?1 WHERE id = ?2",
-        params![iso(now_ms), device_id],
+        "INSERT INTO device_presence(device_id, last_seen_at) VALUES (?1, ?2) \
+         ON CONFLICT(device_id) DO UPDATE SET last_seen_at = excluded.last_seen_at",
+        params![device_id, iso(now_ms)],
     )?;
     Ok(())
 }
@@ -135,7 +136,7 @@ pub fn login(
 }
 
 /// Xác thực phiên và dựng `Actor`. Phiên hết hạn, bị huỷ hoặc user bị khoá → `UNAUTHENTICATED`.
-/// Thành công thì gia hạn phiên thêm 12 giờ và cập nhật `devices.last_seen_at`.
+/// Thành công thì gia hạn phiên thêm 12 giờ và cập nhật `device_presence`.
 pub fn authenticate(
     db: &mut Db,
     device_token: &str,
