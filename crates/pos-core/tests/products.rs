@@ -22,7 +22,7 @@ fn base_unit(name: &str, price: i64, barcodes: &[&str]) -> ProductUnitInput {
         name: name.into(),
         factor_milli: 1000,
         sale_price: price,
-        last_purchase_price: price / 2,
+        last_purchase_price: Some(price / 2),
         for_purchase: true,
         for_sale: true,
         is_default_purchase: true,
@@ -57,7 +57,7 @@ fn coca() -> ProductInput {
             name: "chai".into(),
             factor_milli: 1000,
             sale_price: 10_000,
-            last_purchase_price: 7_000,
+            last_purchase_price: Some(7_000),
             for_purchase: false,
             for_sale: true,
             is_default_purchase: false,
@@ -69,7 +69,7 @@ fn coca() -> ProductInput {
             name: "lốc".into(),
             factor_milli: 6000,
             sale_price: 58_000,
-            last_purchase_price: 0,
+            last_purchase_price: Some(0),
             for_purchase: false,
             for_sale: true,
             is_default_purchase: false,
@@ -81,7 +81,7 @@ fn coca() -> ProductInput {
             name: "thùng".into(),
             factor_milli: 24000,
             sale_price: 230_000,
-            last_purchase_price: 160_000,
+            last_purchase_price: Some(160_000),
             for_purchase: true,
             for_sale: false,
             is_default_purchase: true,
@@ -771,4 +771,185 @@ fn search_perf_20k() {
     );
     assert!(barcode_ms < 5.0, "tra mã vạch {barcode_ms} ms");
     assert!(name_ms < 50.0, "tìm theo tên {name_ms} ms");
+}
+
+/// Đầu vào giống hệt sản phẩm đang lưu (đơn vị khớp theo id, giữ giá nhập).
+fn input_of(p: &products::Product) -> ProductInput {
+    ProductInput {
+        sku: Some(p.sku.clone()),
+        name: p.name.clone(),
+        category_id: p.category_id.clone(),
+        brand: p.brand.clone(),
+        base_unit: p.base_unit.clone(),
+        track_lot: p.track_lot,
+        is_weighed: p.is_weighed,
+        scale_plu: p.scale_plu.clone(),
+        min_stock_milli: p.min_stock_milli,
+        description: Some(p.description.clone()),
+        active: p.active,
+        units: p
+            .units
+            .iter()
+            .map(|u| ProductUnitInput {
+                id: Some(u.id.clone()),
+                name: u.name.clone(),
+                factor_milli: u.factor_milli,
+                sale_price: u.sale_price,
+                last_purchase_price: None,
+                for_purchase: u.for_purchase,
+                for_sale: u.for_sale,
+                is_default_purchase: u.is_default_purchase,
+                is_default_sale: u.is_default_sale,
+                barcodes: u.barcodes.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn denied(e: &CoreError, perm: &str) -> bool {
+    matches!(e, CoreError::PermissionDenied { permission } if permission == perm)
+}
+
+#[test]
+fn sale_price_affecting_changes_need_edit_price() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let kho = actor_for(&db, &ids.warehouse_user_id);
+    let p = products::create(&mut db, &owner, coca()).unwrap();
+    let unit = |n: &str| p.units.iter().position(|u| u.name == n).unwrap();
+    let (chai, loc, thung) = (unit("chai"), unit("lốc"), unit("thùng"));
+
+    // (a) đổi giá bán của đơn vị có sẵn.
+    let mut i = input_of(&p);
+    i.units[loc].sale_price += 1000;
+    let e = products::update(&mut db, &kho, &p.id, i).unwrap_err();
+    assert!(denied(&e, "product.edit_price"), "(a) {e:?}");
+
+    // (b) xoá đơn vị bán.
+    let mut i = input_of(&p);
+    i.units.remove(loc);
+    let e = products::update(&mut db, &kho, &p.id, i).unwrap_err();
+    assert!(denied(&e, "product.edit_price"), "(b) {e:?}");
+
+    // (c) thêm đơn vị bán mới (cùng tên/hệ số với đơn vị bị thay thế).
+    let mut i = input_of(&p);
+    i.units.remove(loc);
+    let mut replacement = i.units[0].clone();
+    replacement.id = None;
+    replacement.name = "lốc".into();
+    replacement.factor_milli = 6000;
+    replacement.sale_price = 1;
+    replacement.is_default_sale = false;
+    replacement.barcodes = vec![];
+    i.units.push(replacement);
+    let e = products::update(&mut db, &kho, &p.id, i).unwrap_err();
+    assert!(denied(&e, "product.edit_price"), "(c) {e:?}");
+
+    // (d) bật for_sale trên đơn vị chỉ nhập.
+    let mut i = input_of(&p);
+    i.units[thung].for_sale = true;
+    let e = products::update(&mut db, &kho, &p.id, i).unwrap_err();
+    assert!(denied(&e, "product.edit_price"), "(d) {e:?}");
+
+    // (e) đổi đơn vị bán mặc định.
+    let mut i = input_of(&p);
+    i.units[chai].is_default_sale = false;
+    i.units[loc].is_default_sale = true;
+    let e = products::update(&mut db, &kho, &p.id, i).unwrap_err();
+    assert!(denied(&e, "product.edit_price"), "(e) {e:?}");
+
+    // Thêm đơn vị chỉ nhập thì thủ kho được phép.
+    let mut i = input_of(&p);
+    i.units.push(ProductUnitInput {
+        id: None,
+        name: "két".into(),
+        factor_milli: 12_000,
+        sale_price: 0,
+        last_purchase_price: Some(80_000),
+        for_purchase: true,
+        for_sale: false,
+        is_default_purchase: false,
+        is_default_sale: false,
+        barcodes: vec![],
+    });
+    let updated = products::update(&mut db, &kho, &p.id, i).unwrap();
+    assert_eq!(updated.units.len(), 4);
+
+    // Không có thay đổi nào bị ghi nửa chừng sau các lần từ chối.
+    let p2 = products::get(&db, &owner, &p.id).unwrap();
+    assert_eq!(p2.units[loc].sale_price, 58_000);
+
+    // Có quyền thì làm được và được ghi audit (kể cả đơn vị thêm/xoá).
+    let mut i = input_of(&p2);
+    i.units.retain(|u| u.name != "lốc");
+    let mut added = i.units[0].clone();
+    added.id = None;
+    added.name = "gói".into();
+    added.factor_milli = 500;
+    added.sale_price = 6_000;
+    added.is_default_sale = false;
+    added.barcodes = vec![];
+    i.units.push(added);
+    products::update(&mut db, &owner, &p.id, i).unwrap();
+    let (before, after): (String, String) = db
+        .conn()
+        .query_row(
+            "SELECT before_json, after_json FROM audit_log WHERE action = 'product.price'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!(before.contains("58000"), "{before}");
+    assert!(
+        after.contains("null") && after.contains("\"gói\""),
+        "{after}"
+    );
+}
+
+#[test]
+fn purchase_cost_needs_view_cost_in_core() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let mut editor = actor_for(&db, &ids.warehouse_user_id);
+    editor
+        .permissions
+        .remove(&pos_core::auth::Permission::ProductViewCost);
+    let p = products::create(&mut db, &owner, coca()).unwrap();
+    let chai = p.units.iter().position(|u| u.name == "chai").unwrap();
+
+    // Some(khác) bị từ chối.
+    let mut i = input_of(&p);
+    i.units[chai].last_purchase_price = Some(1);
+    let e = products::update(&mut db, &editor, &p.id, i).unwrap_err();
+    assert!(denied(&e, "product.view_cost"), "{e:?}");
+
+    // Some(đúng giá trị đang lưu) và None đều giữ nguyên.
+    let mut i = input_of(&p);
+    i.name = "Coca Cola 2".into();
+    i.units[chai].last_purchase_price = Some(7_000);
+    products::update(&mut db, &editor, &p.id, i).unwrap();
+    let mut i = input_of(&p);
+    i.name = "Coca Cola 3".into();
+    let u = products::update(&mut db, &editor, &p.id, i).unwrap();
+    assert_eq!(u.units[chai].last_purchase_price, 7_000);
+
+    // Đơn vị mới: Some(khác 0) bị từ chối, None thì 0.
+    let mut i = input_of(&p);
+    i.units.push(ProductUnitInput {
+        id: None,
+        name: "két".into(),
+        factor_milli: 12_000,
+        sale_price: 0,
+        last_purchase_price: Some(5),
+        for_purchase: true,
+        for_sale: false,
+        is_default_purchase: false,
+        is_default_sale: false,
+        barcodes: vec![],
+    });
+    let e = products::update(&mut db, &editor, &p.id, i.clone()).unwrap_err();
+    assert!(denied(&e, "product.view_cost"), "{e:?}");
+    i.units[3].last_purchase_price = None;
+    let u = products::update(&mut db, &editor, &p.id, i).unwrap();
+    assert_eq!(u.units[3].last_purchase_price, 0);
 }

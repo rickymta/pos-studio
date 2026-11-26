@@ -86,7 +86,7 @@ pub async fn create(
 ) -> Result<(StatusCode, Json<ProductDto>), ApiError> {
     let dto = state
         .db(move |db| {
-            let input = req.into_input(&actor, None);
+            let input = req.into_input(&actor);
             let p = products::create(db, &actor, input)?;
             Ok(ProductDto::from_product(p, &actor))
         })
@@ -147,9 +147,7 @@ pub async fn update(
 ) -> Result<Json<ProductDto>, ApiError> {
     let dto = state
         .db(move |db| {
-            // Giá nhập vắng trong thân thì giữ giá trị hiện có của đơn vị.
-            let existing = products::get(db, &actor, &id)?;
-            let input = req.into_input(&actor, Some(&existing));
+            let input = req.into_input(&actor);
             let p = products::update(db, &actor, &id, input)?;
             Ok(ProductDto::from_product(p, &actor))
         })

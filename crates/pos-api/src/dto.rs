@@ -603,9 +603,9 @@ pub struct ProductRequest {
 }
 
 impl ProductRequest {
-    /// Chuyển sang đầu vào của core. Giá nhập chỉ nhận từ người có `product.view_cost`;
-    /// còn lại giữ giá trị cũ của đơn vị (theo `id`) hoặc 0.
-    pub fn into_input(self, actor: &Actor, existing: Option<&Product>) -> ProductInput {
+    /// Chuyển sang đầu vào của core. Giá nhập chỉ chuyển tiếp khi người gọi có
+    /// `product.view_cost`; ngược lại là `None` (giữ giá trị đang lưu).
+    pub fn into_input(self, actor: &Actor) -> ProductInput {
         let see_cost = actor.permissions.contains(&Permission::ProductViewCost);
         ProductInput {
             sku: self.sku,
@@ -622,29 +622,21 @@ impl ProductRequest {
             units: self
                 .units
                 .into_iter()
-                .map(|u| {
-                    let old = u
-                        .id
-                        .as_deref()
-                        .and_then(|id| existing.and_then(|p| p.units.iter().find(|x| x.id == id)));
-                    let kept = old.map_or(0, |x| x.last_purchase_price);
-                    let cost = if see_cost {
-                        u.last_purchase_price.unwrap_or(kept)
+                .map(|u| ProductUnitInput {
+                    id: u.id,
+                    name: u.name,
+                    factor_milli: u.factor_milli,
+                    sale_price: u.sale_price,
+                    last_purchase_price: if see_cost {
+                        u.last_purchase_price
                     } else {
-                        kept
-                    };
-                    ProductUnitInput {
-                        id: u.id,
-                        name: u.name,
-                        factor_milli: u.factor_milli,
-                        sale_price: u.sale_price,
-                        last_purchase_price: cost,
-                        for_purchase: u.for_purchase,
-                        for_sale: u.for_sale,
-                        is_default_purchase: u.is_default_purchase,
-                        is_default_sale: u.is_default_sale,
-                        barcodes: u.barcodes,
-                    }
+                        None
+                    },
+                    for_purchase: u.for_purchase,
+                    for_sale: u.for_sale,
+                    is_default_purchase: u.is_default_purchase,
+                    is_default_sale: u.is_default_sale,
+                    barcodes: u.barcodes,
                 })
                 .collect(),
         }

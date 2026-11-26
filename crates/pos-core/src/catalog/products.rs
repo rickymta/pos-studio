@@ -25,7 +25,9 @@ pub struct ProductUnitInput {
     pub name: String,
     pub factor_milli: i64,
     pub sale_price: i64,
-    pub last_purchase_price: i64,
+    /// `None` giữ giá trị đang lưu (đơn vị mới: 0). `Some(v)` khác giá trị đang lưu cần
+    /// quyền `product.view_cost`.
+    pub last_purchase_price: Option<i64>,
     pub for_purchase: bool,
     pub for_sale: bool,
     pub is_default_purchase: bool,
@@ -180,7 +182,7 @@ struct CleanUnit {
     name: String,
     factor_milli: i64,
     sale_price: i64,
-    last_purchase_price: i64,
+    last_purchase_price: Option<i64>,
     for_purchase: bool,
     for_sale: bool,
     is_default_purchase: bool,
@@ -291,7 +293,10 @@ fn validate_units(input: &ProductInput, base_unit: &str) -> Result<Vec<CleanUnit
         {
             return Err(bad_units("trùng id đơn vị"));
         }
-        for price in [u.sale_price, u.last_purchase_price] {
+        for price in [Some(u.sale_price), u.last_purchase_price]
+            .into_iter()
+            .flatten()
+        {
             if !(0..=MAX_PRICE).contains(&price) {
                 return Err(bad_units("giá phải trong khoảng 0 đến 1.000.000.000.000"));
             }
@@ -452,6 +457,10 @@ fn insert_unit(
     sort: usize,
     u: &CleanUnit,
 ) -> Result<(), CoreError> {
+    let cost = u.last_purchase_price.unwrap_or(0);
+    if cost != 0 {
+        ctx.actor.require(Permission::ProductViewCost)?;
+    }
     let s = ctx.stamp();
     ctx.tx.execute(
         "INSERT INTO product_units(id, store_id, created_at, updated_at, row_version, \
@@ -468,7 +477,7 @@ fn insert_unit(
             u.name,
             u.factor_milli,
             u.sale_price,
-            u.last_purchase_price,
+            cost,
             u.for_purchase,
             u.for_sale,
             u.is_default_purchase,
@@ -637,27 +646,67 @@ pub fn update(
             return Err(CoreError::DuplicateScalePlu);
         }
 
-        // Khớp đơn vị theo id và phát hiện đổi giá bán.
+        // Khớp đơn vị theo id; mọi thay đổi ảnh hưởng giá bán (đổi giá, xoá/thêm/bật đơn vị
+        // bán, đổi đơn vị bán mặc định) cần `product.edit_price` và được ghi vào `product.price`.
         let existing: HashMap<&str, &ProductUnit> =
             before.units.iter().map(|u| (u.id.as_str(), u)).collect();
+        let snap = |name: &str, price: i64, for_sale: bool, default: bool| {
+            json!({"name": name, "sale_price": price, "for_sale": for_sale,
+                   "is_default_sale": default})
+        };
         let mut price_before = serde_json::Map::new();
         let mut price_after = serde_json::Map::new();
+        let mut cost_changed = false;
         for u in &clean.units {
-            let Some(uid) = &u.id else { continue };
-            let old = existing
-                .get(uid.as_str())
-                .ok_or_else(|| bad("units", "đơn vị không thuộc sản phẩm này"))?;
-            if old.sale_price != u.sale_price {
-                actor.require(Permission::ProductEditPrice)?;
-                price_before.insert(
-                    uid.clone(),
-                    json!({"name": old.name, "sale_price": old.sale_price}),
-                );
-                price_after.insert(
-                    uid.clone(),
-                    json!({"name": u.name, "sale_price": u.sale_price}),
-                );
+            match &u.id {
+                Some(uid) => {
+                    let old = existing
+                        .get(uid.as_str())
+                        .ok_or_else(|| bad("units", "đơn vị không thuộc sản phẩm này"))?;
+                    if u.last_purchase_price
+                        .is_some_and(|c| c != old.last_purchase_price)
+                    {
+                        cost_changed = true;
+                    }
+                    let changed = old.sale_price != u.sale_price
+                        || (!old.for_sale && u.for_sale)
+                        || old.is_default_sale != u.is_default_sale;
+                    if changed {
+                        price_before.insert(
+                            uid.clone(),
+                            snap(&old.name, old.sale_price, old.for_sale, old.is_default_sale),
+                        );
+                        price_after.insert(
+                            uid.clone(),
+                            snap(&u.name, u.sale_price, u.for_sale, u.is_default_sale),
+                        );
+                    }
+                }
+                None => {
+                    if u.for_sale {
+                        price_after.insert(
+                            format!("new:{}", u.name),
+                            snap(&u.name, u.sale_price, true, u.is_default_sale),
+                        );
+                    }
+                }
             }
+        }
+        let kept_ids: HashSet<&str> = clean.units.iter().filter_map(|u| u.id.as_deref()).collect();
+        for old in &before.units {
+            if !kept_ids.contains(old.id.as_str()) && old.for_sale {
+                price_before.insert(
+                    old.id.clone(),
+                    snap(&old.name, old.sale_price, true, old.is_default_sale),
+                );
+                price_after.insert(old.id.clone(), Value::Null);
+            }
+        }
+        if !price_after.is_empty() {
+            actor.require(Permission::ProductEditPrice)?;
+        }
+        if cost_changed {
+            actor.require(Permission::ProductViewCost)?;
         }
 
         let text = search_text(&clean.name, &sku, clean.brand.as_deref());
@@ -709,7 +758,8 @@ pub fn update(
                             u.name,
                             u.factor_milli,
                             u.sale_price,
-                            u.last_purchase_price,
+                            u.last_purchase_price
+                                .unwrap_or_else(|| existing[uid.as_str()].last_purchase_price),
                             u.for_purchase,
                             u.for_sale,
                             u.is_default_purchase,
