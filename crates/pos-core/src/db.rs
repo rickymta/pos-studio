@@ -1,0 +1,245 @@
+//! Kết nối SQLite, migration, trigger `change_log` và giao dịch ghi.
+
+use std::cell::RefCell;
+use std::path::Path;
+
+use chrono::{SecondsFormat, Utc};
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+
+use crate::auth::Actor;
+use crate::error::CoreError;
+use crate::hlc::Hlc;
+
+/// Danh sách migration, đánh số liên tục từ 1; số hiện tại nằm ở `PRAGMA user_version`.
+const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_init.sql"))];
+
+/// Khoá `settings` lưu `store_id` (giá trị là chuỗi JSON).
+const STORE_ID_KEY: &str = "store_id";
+
+pub struct Db {
+    conn: Connection,
+    hlc: Hlc,
+    store_id: Option<String>,
+}
+
+/// Dấu thời gian cho một dòng ghi: `now` (UTC, mili-giây), `row_version` (HLC), `device_id`.
+#[derive(Debug, Clone)]
+pub struct Stamp {
+    pub now: String,
+    pub row_version: String,
+    pub device_id: String,
+}
+
+/// Ngữ cảnh của một giao dịch ghi.
+pub struct WriteCtx<'a> {
+    pub tx: &'a Transaction<'a>,
+    pub actor: &'a Actor,
+    pub store_id: String,
+    hlc: RefCell<&'a mut Hlc>,
+}
+
+impl WriteCtx<'_> {
+    /// Mỗi lần gọi, HLC tăng nên `row_version` luôn tăng dần.
+    pub fn stamp(&self) -> Stamp {
+        let t = Utc::now();
+        let row_version = self.hlc.borrow_mut().tick(t.timestamp_millis());
+        Stamp {
+            now: t.to_rfc3339_opts(SecondsFormat::Millis, true),
+            row_version,
+            device_id: self.actor.device_id.clone(),
+        }
+    }
+}
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Db, CoreError> {
+        let conn = Connection::open(path)?;
+        Db::init(conn, true)
+    }
+
+    pub fn open_in_memory() -> Result<Db, CoreError> {
+        Db::init(Connection::open_in_memory()?, false)
+    }
+
+    fn init(mut conn: Connection, on_disk: bool) -> Result<Db, CoreError> {
+        conn.pragma_update(None, "busy_timeout", 5000)?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        if on_disk {
+            conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))?;
+        }
+        migrate(&mut conn)?;
+        create_change_log_triggers(&conn)?;
+        let store_id = read_store_id(&conn)?;
+        Ok(Db {
+            conn,
+            hlc: Hlc::new("local"),
+            store_id,
+        })
+    }
+
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub fn schema_version(&self) -> i64 {
+        self.conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap_or(0)
+    }
+
+    /// `store_id` đã lưu trong `settings` (khoá `store_id`); `None` nếu chưa setup.
+    pub fn store_id(&self) -> Option<String> {
+        self.store_id.clone()
+    }
+
+    /// Chạy `f` trong một transaction `IMMEDIATE`; lỗi thì rollback.
+    /// Chưa setup (chưa có `store_id`) thì trả `SETUP_REQUIRED`.
+    pub fn write<T>(
+        &mut self,
+        actor: &Actor,
+        f: impl FnOnce(&WriteCtx) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        let store_id = self.store_id.clone().ok_or(CoreError::SetupRequired)?;
+        self.run(store_id, actor, f)
+    }
+
+    /// Như [`Db::write`] nhưng với `store_id` truyền vào, dùng cho setup và test.
+    /// Sau khi commit, `store_id` được đọc lại từ `settings` (closure của setup là nơi ghi
+    /// dòng `settings` khoá `store_id`).
+    #[doc(hidden)]
+    pub fn write_setup<T>(
+        &mut self,
+        store_id: &str,
+        actor: &Actor,
+        f: impl FnOnce(&WriteCtx) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        let out = self.run(store_id.to_string(), actor, f)?;
+        self.store_id = read_store_id(&self.conn)?;
+        Ok(out)
+    }
+
+    fn run<T>(
+        &mut self,
+        store_id: String,
+        actor: &Actor,
+        f: impl FnOnce(&WriteCtx) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        self.hlc.set_node(&actor.device_id);
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = {
+            let ctx = WriteCtx {
+                tx: &tx,
+                actor,
+                store_id,
+                hlc: RefCell::new(&mut self.hlc),
+            };
+            f(&ctx)
+        };
+        match result {
+            Ok(v) => {
+                tx.commit()?;
+                Ok(v)
+            }
+            Err(e) => {
+                // Drop của Transaction tự rollback; lỗi rollback không che lỗi gốc.
+                let _ = tx.rollback();
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Tăng số trong `doc_sequences` và trả mã dạng `{prefix}{n:06}` (ví dụ `SP000001`).
+pub fn next_code(ctx: &WriteCtx, prefix: &str) -> Result<String, CoreError> {
+    let next: i64 = ctx.tx.query_row(
+        "INSERT INTO doc_sequences(prefix, next_value) VALUES (?1, 2) \
+         ON CONFLICT(prefix) DO UPDATE SET next_value = next_value + 1 \
+         RETURNING next_value",
+        [prefix],
+        |r| r.get(0),
+    )?;
+    Ok(format!("{prefix}{:06}", next - 1))
+}
+
+fn read_store_id(conn: &Connection) -> Result<Option<String>, CoreError> {
+    let json: Option<String> = match conn.query_row(
+        "SELECT value_json FROM settings WHERE key = ?1 AND deleted_at IS NULL",
+        [STORE_ID_KEY],
+        |r| r.get(0),
+    ) {
+        Ok(v) => Some(v),
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(e) => return Err(e.into()),
+    };
+    Ok(json.map(|j| j.trim().trim_matches('"').to_string()))
+}
+
+fn migrate(conn: &mut Connection) -> Result<(), CoreError> {
+    let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v > current) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
+            rusqlite::params![
+                version,
+                Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+            ],
+        )?;
+        tx.pragma_update(None, "user_version", version)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+/// Sinh trigger `<bảng>_cl_ins` / `<bảng>_cl_upd` cho mọi bảng có cột `row_version`.
+fn create_change_log_triggers(conn: &Connection) -> Result<(), CoreError> {
+    let tables: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \
+             ORDER BY name",
+        )?;
+        stmt.query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<_, _>>()?
+    };
+    for table in tables {
+        let cols: Vec<String> = {
+            let mut stmt = conn.prepare(&format!("PRAGMA table_info(\"{table}\")"))?;
+            stmt.query_map([], |r| r.get::<_, String>(1))?
+                .collect::<Result<_, _>>()?
+        };
+        // Bảng đồng bộ = có đủ id + row_version + updated_by_device (change_log có
+        // row_version nhưng không phải bảng nghiệp vụ nên không có trigger).
+        let synced = ["id", "row_version", "updated_by_device"]
+            .iter()
+            .all(|need| cols.iter().any(|c| c == need));
+        if !synced {
+            continue;
+        }
+        let changed = cols
+            .iter()
+            .map(|c| format!("SELECT '{c}' AS n WHERE OLD.\"{c}\" IS NOT NEW.\"{c}\""))
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ");
+        let now = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+        conn.execute_batch(&format!(
+            "CREATE TRIGGER IF NOT EXISTS \"{table}_cl_ins\" AFTER INSERT ON \"{table}\" BEGIN \
+               INSERT INTO change_log(table_name, row_id, op, changed_fields_json, row_version, \
+                                      changed_at, device_id) \
+               VALUES ('{table}', NEW.id, 'insert', NULL, NEW.row_version, {now}, \
+                       NEW.updated_by_device); \
+             END; \
+             CREATE TRIGGER IF NOT EXISTS \"{table}_cl_upd\" AFTER UPDATE ON \"{table}\" BEGIN \
+               INSERT INTO change_log(table_name, row_id, op, changed_fields_json, row_version, \
+                                      changed_at, device_id) \
+               VALUES ('{table}', NEW.id, 'update', \
+                       (SELECT json_group_array(n) FROM ({changed})), \
+                       NEW.row_version, {now}, NEW.updated_by_device); \
+             END;"
+        ))?;
+    }
+    Ok(())
+}

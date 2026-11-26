@@ -1,0 +1,292 @@
+use std::collections::BTreeSet;
+
+use pos_core::auth::Actor;
+use pos_core::db::{Db, next_code};
+use pos_core::error::CoreError;
+use pos_core::hlc::Hlc;
+use pos_core::ids::new_id;
+use uuid::Uuid;
+
+const COMMON: [&str; 7] = [
+    "id",
+    "store_id",
+    "created_at",
+    "updated_at",
+    "deleted_at",
+    "row_version",
+    "updated_by_device",
+];
+
+fn tables(db: &Db) -> Vec<String> {
+    let mut stmt = db
+        .conn()
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+        .unwrap();
+    stmt.query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn columns(db: &Db, table: &str) -> BTreeSet<String> {
+    let mut stmt = db
+        .conn()
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .unwrap();
+    stmt.query_map([], |r| r.get::<_, String>(1))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn triggers(db: &Db) -> BTreeSet<String> {
+    let mut stmt = db
+        .conn()
+        .prepare("SELECT name FROM sqlite_master WHERE type='trigger'")
+        .unwrap();
+    stmt.query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn insert_industry(ctx: &pos_core::db::WriteCtx, id: &str, name: &str) -> Result<(), CoreError> {
+    let s = ctx.stamp();
+    ctx.tx.execute(
+        "INSERT INTO industries(id, store_id, created_at, updated_at, row_version, \
+         updated_by_device, name, sort) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, 0)",
+        rusqlite::params![id, ctx.store_id, s.now, s.row_version, s.device_id, name],
+    )?;
+    Ok(())
+}
+
+#[test]
+fn open_in_memory_applies_all_migrations() {
+    let db = Db::open_in_memory().unwrap();
+    assert_eq!(db.schema_version(), 1);
+    let versions: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(versions, 1);
+    assert_eq!(db.store_id(), None);
+}
+
+#[test]
+fn file_db_uses_wal_and_foreign_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(&dir.path().join("pos.db")).unwrap();
+    let mode: String = db
+        .conn()
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    let fk: i64 = db
+        .conn()
+        .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+        .unwrap();
+    let sync: i64 = db
+        .conn()
+        .query_row("PRAGMA synchronous", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal");
+    assert_eq!(fk, 1);
+    assert_eq!(sync, 2);
+    drop(db);
+    // Mở lại file đã migrate: không chạy lại migration, không lỗi.
+    let db = Db::open(&dir.path().join("pos.db")).unwrap();
+    assert_eq!(db.schema_version(), 1);
+}
+
+#[test]
+fn new_id_is_v7_and_sortable() {
+    let a = new_id();
+    let b = new_id();
+    assert_eq!(Uuid::parse_str(&a).unwrap().get_version_num(), 7);
+    assert!(a < b);
+}
+
+#[test]
+fn hlc_monotonic_when_wall_clock_goes_back() {
+    let mut h = Hlc::new("devA1234xyz");
+    let a = h.tick(1000);
+    let b = h.tick(900);
+    let c = h.tick(900);
+    assert!(a < b && b < c);
+    assert!(a.ends_with("-devA1234"));
+    assert_eq!(a, "0000000001000-00000-devA1234");
+}
+
+#[test]
+fn hlc_observe_moves_past_remote() {
+    let mut h = Hlc::new("a");
+    h.observe("0000000005000-00003-zzzzzzzz");
+    assert!(h.tick(1000).as_str() > "0000000005000-00003-zzzzzzzz");
+}
+
+#[test]
+fn every_business_table_has_sync_columns_and_triggers() {
+    let db = Db::open_in_memory().unwrap();
+    let trig = triggers(&db);
+    let local = [
+        "sessions",
+        "change_log",
+        "schema_migrations",
+        "doc_sequences",
+    ];
+    let mut synced = 0;
+    for t in tables(&db) {
+        let cols = columns(&db, &t);
+        if local.contains(&t.as_str()) {
+            assert!(!cols.contains("store_id"), "{t} là bảng cục bộ");
+            assert!(!trig.contains(&format!("{t}_cl_ins")), "{t}");
+            assert!(!trig.contains(&format!("{t}_cl_upd")), "{t}");
+        } else {
+            for c in COMMON {
+                assert!(cols.contains(c), "bảng {t} thiếu cột {c}");
+            }
+            assert!(
+                trig.contains(&format!("{t}_cl_ins")),
+                "{t} thiếu trigger insert"
+            );
+            assert!(
+                trig.contains(&format!("{t}_cl_upd")),
+                "{t} thiếu trigger update"
+            );
+            synced += 1;
+        }
+    }
+    assert_eq!(synced, 13);
+}
+
+#[test]
+fn update_records_changed_fields() {
+    let mut db = Db::open_in_memory().unwrap();
+    let actor = Actor::system("dev-1".into());
+    db.write_setup("store-1", &actor, |ctx| {
+        insert_industry(ctx, "i1", "Đồ uống")
+    })
+    .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5)); // để updated_at khác lần insert
+    db.write_setup("store-1", &actor, |ctx| {
+        let s = ctx.stamp();
+        ctx.tx.execute(
+            "UPDATE industries SET name = 'Bia', updated_at = ?1, row_version = ?2 WHERE id = 'i1'",
+            rusqlite::params![s.now, s.row_version],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let rows: Vec<(String, Option<String>, String)> = {
+        let mut stmt = db
+            .conn()
+            .prepare("SELECT op, changed_fields_json, device_id FROM change_log ORDER BY seq")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0, "insert");
+    assert_eq!(rows[1].0, "update");
+    assert_eq!(rows[1].2, "dev-1");
+    let fields: Vec<String> = serde_json::from_str(rows[1].1.as_deref().unwrap()).unwrap();
+    for f in ["name", "updated_at", "row_version"] {
+        assert!(fields.iter().any(|x| x == f), "thiếu {f}: {fields:?}");
+    }
+    assert!(!fields.iter().any(|x| x == "created_at"), "{fields:?}");
+}
+
+#[test]
+fn write_rolls_back_on_error() {
+    let mut db = Db::open_in_memory().unwrap();
+    let actor = Actor::system("dev-1".into());
+    let r: Result<(), CoreError> = db.write_setup("store-1", &actor, |ctx| {
+        insert_industry(ctx, "i1", "Đồ uống")?;
+        Err(CoreError::NotFound)
+    });
+    assert_eq!(r.unwrap_err().code(), "NOT_FOUND");
+    for t in ["industries", "change_log"] {
+        let n: i64 = db
+            .conn()
+            .query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "{t}");
+    }
+}
+
+#[test]
+fn write_requires_setup() {
+    let mut db = Db::open_in_memory().unwrap();
+    let actor = Actor::system("dev-1".into());
+    let r = db.write(&actor, |_| Ok(()));
+    assert_eq!(r.unwrap_err().code(), "SETUP_REQUIRED");
+}
+
+#[test]
+fn store_id_is_read_from_settings_and_enables_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pos.db");
+    let actor = Actor::system("dev-1".into());
+    {
+        let mut db = Db::open(&path).unwrap();
+        db.write_setup("store-9", &actor, |ctx| {
+            let s = ctx.stamp();
+            ctx.tx.execute(
+                "INSERT INTO settings(id, store_id, created_at, updated_at, row_version, \
+                 updated_by_device, key, value_json) VALUES (?1, ?2, ?3, ?3, ?4, ?5, 'store_id', ?6)",
+                rusqlite::params![new_id(), ctx.store_id, s.now, s.row_version, s.device_id, "\"store-9\""],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(db.store_id().as_deref(), Some("store-9"));
+        let id = db.write(&actor, |ctx| Ok(ctx.store_id.clone())).unwrap();
+        assert_eq!(id, "store-9");
+    }
+    let db = Db::open(&path).unwrap();
+    assert_eq!(db.store_id().as_deref(), Some("store-9"));
+}
+
+#[test]
+fn stamp_row_versions_strictly_increase() {
+    let mut db = Db::open_in_memory().unwrap();
+    let actor = Actor::system("device-abcdef".into());
+    let v = db
+        .write_setup("s", &actor, |ctx| {
+            Ok((0..50).map(|_| ctx.stamp().row_version).collect::<Vec<_>>())
+        })
+        .unwrap();
+    assert!(v.windows(2).all(|w| w[0] < w[1]));
+    assert!(v[0].ends_with("-device-a"));
+}
+
+#[test]
+fn next_code_increments_per_prefix() {
+    let mut db = Db::open_in_memory().unwrap();
+    let actor = Actor::system("d".into());
+    let codes = db
+        .write_setup("s", &actor, |ctx| {
+            Ok(vec![
+                next_code(ctx, "SP")?,
+                next_code(ctx, "SP")?,
+                next_code(ctx, "HD")?,
+                next_code(ctx, "SP")?,
+            ])
+        })
+        .unwrap();
+    assert_eq!(codes, ["SP000001", "SP000002", "HD000001", "SP000003"]);
+}
+
+#[test]
+fn error_codes_and_messages_are_defined() {
+    let e = CoreError::DuplicateBarcode {
+        barcode: "893".into(),
+        product_id: "p".into(),
+        product_name: "Sữa".into(),
+    };
+    assert_eq!(e.code(), "DUPLICATE_BARCODE");
+    assert!(e.message().contains("893") && e.message().contains("Sữa"));
+    assert_eq!(CoreError::Database("x".into()).code(), "DATABASE");
+}
