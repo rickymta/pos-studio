@@ -358,3 +358,24 @@ fn regenerating_triggers_picks_up_new_columns() {
     let fields: Vec<String> = serde_json::from_str(&json).unwrap();
     assert!(fields.iter().any(|f| f == "extra"), "{fields:?}");
 }
+
+#[test]
+fn opening_a_newer_schema_fails_with_schema_too_new() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pos.db");
+    drop(Db::open(&path).unwrap());
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.pragma_update(None, "user_version", 999).unwrap();
+    }
+    let err = Db::open(&path).err().expect("phải lỗi");
+    assert_eq!(err.code(), "SCHEMA_TOO_NEW");
+    assert!(matches!(
+        err,
+        CoreError::SchemaTooNew {
+            found: 999,
+            supported: 2
+        }
+    ));
+    assert!(err.message().contains("cập nhật ứng dụng"));
+}

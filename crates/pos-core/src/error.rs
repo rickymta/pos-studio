@@ -42,6 +42,8 @@ pub enum CoreError {
     ImageInvalid,
     #[error("Ảnh quá lớn (tối đa 10 MB).")]
     ImageTooLarge,
+    #[error("Dữ liệu được tạo bởi phiên bản mới hơn, hãy cập nhật ứng dụng")]
+    SchemaTooNew { found: i64, supported: i64 },
     #[error("Lỗi cơ sở dữ liệu: {0}")]
     Database(String),
 }
@@ -67,6 +69,7 @@ impl CoreError {
             CoreError::LastOwner => "LAST_OWNER",
             CoreError::ImageInvalid => "IMAGE_INVALID",
             CoreError::ImageTooLarge => "IMAGE_TOO_LARGE",
+            CoreError::SchemaTooNew { .. } => "SCHEMA_TOO_NEW",
             CoreError::Database(_) => "DATABASE",
         }
     }

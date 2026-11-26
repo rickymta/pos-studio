@@ -92,7 +92,9 @@ fn status_of(e: &CoreError) -> StatusCode {
         | CoreError::LastOwner => StatusCode::CONFLICT,
         CoreError::ImageTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         CoreError::LoginLocked { .. } => StatusCode::TOO_MANY_REQUESTS,
-        CoreError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        CoreError::Database(_) | CoreError::SchemaTooNew { .. } => {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
     }
 }
 

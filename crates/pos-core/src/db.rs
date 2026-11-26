@@ -202,6 +202,13 @@ fn read_store_id(conn: &Connection) -> Result<Option<String>, CoreError> {
 
 fn migrate(conn: &mut Connection) -> Result<(), CoreError> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let supported = MIGRATIONS.iter().map(|(v, _)| *v).max().unwrap_or(0);
+    if current > supported {
+        return Err(CoreError::SchemaTooNew {
+            found: current,
+            supported,
+        });
+    }
     for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v > current) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
