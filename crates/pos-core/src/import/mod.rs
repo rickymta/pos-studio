@@ -1,11 +1,13 @@
 //! Nhập / xuất Excel: danh mục, nhà cung cấp, hàng hoá, tồn đầu kỳ và nợ đầu kỳ.
 //!
 //! `read` đọc file thành các dòng có kiểu; `apply::validate` kiểm tra trên một `&Connection`
-//! (dùng chung cho `preview` và `commit`); `apply::apply` ghi tất cả trong một transaction.
+//! (dùng chung cho `preview` và `commit`); `apply::apply` ghi tất cả trong một transaction;
+//! `sample` sinh file dữ liệu mẫu từ CSV nhúng sẵn và nạp bằng chính `commit`.
 
 mod apply;
 mod export;
 mod read;
+mod sample;
 pub(crate) mod template;
 
 use crate::auth::{Actor, Permission};
@@ -14,6 +16,7 @@ use crate::error::CoreError;
 
 pub use export::export_products_xlsx;
 pub use read::{ParsedWorkbook, parse};
+pub use sample::{load_sample, sample_xlsx};
 
 /// Kích thước tối đa của file nhập (10 MB).
 pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;

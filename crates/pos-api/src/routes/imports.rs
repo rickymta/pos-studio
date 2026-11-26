@@ -1,4 +1,4 @@
-//! Nhập / xuất Excel: file mẫu, kiểm tra, nhập, xuất hàng hoá.
+//! Nhập / xuất Excel: file mẫu, kiểm tra, nhập, dữ liệu mẫu, xuất hàng hoá.
 
 use axum::Json;
 use axum::extract::State;
@@ -146,6 +146,53 @@ pub async fn commit(
     let parsed = parse_upload(&actor, multipart).await?;
     let report = state
         .db(move |db| import::commit(db, &actor, &parsed))
+        .await?;
+    Ok(Json(report.into()))
+}
+
+/// Tải file dữ liệu mẫu (.xlsx, theo đúng mẫu nhập; hạn dùng tính từ hôm nay). Cần quyền
+/// `product.import`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/imports/sample.xlsx",
+    tag = "import",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    responses(
+        (status = 200, description = "File Excel dữ liệu mẫu", content_type = XLSX, body = XlsxBytes),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+    )
+)]
+pub async fn sample_file(Auth(actor): Auth) -> Result<Response, ApiError> {
+    actor.require(Permission::ProductImport)?;
+    let today = Local::now().date_naive();
+    let bytes = tokio::task::spawn_blocking(move || import::sample_xlsx(today))
+        .await
+        .map_err(|e| ApiError::internal(&e.to_string()))?;
+    Ok(xlsx_response(bytes, "du-lieu-mau.xlsx"))
+}
+
+/// Nạp dữ liệu mẫu bằng bộ nhập Excel. Chỉ chủ cửa hàng; cửa hàng đã có hàng hoá thì trả
+/// `VALIDATION_FAILED` field `catalog`. Không tạo tài khoản người dùng.
+#[utoipa::path(
+    post,
+    path = "/api/v1/imports/sample",
+    tag = "import",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    responses(
+        (status = 200, body = ImportReportDto),
+        (status = 400, body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+    )
+)]
+pub async fn load_sample(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+) -> Result<Json<ImportReportDto>, ApiError> {
+    let today = Local::now().date_naive();
+    let report = state
+        .db(move |db| import::load_sample(db, &actor, today))
         .await?;
     Ok(Json(report.into()))
 }

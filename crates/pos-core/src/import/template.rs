@@ -1,5 +1,5 @@
 //! Định nghĩa các sheet / cột của file Excel nhập xuất, và bộ ghi file dùng chung cho
-//! file mẫu, file xuất và (Task 7) file dữ liệu mẫu.
+//! file mẫu, file xuất và file dữ liệu mẫu.
 
 use std::collections::BTreeMap;
 

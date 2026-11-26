@@ -167,6 +167,8 @@ impl Modify for SecuritySchemes {
         routes::imports::template,
         routes::imports::preview,
         routes::imports::commit,
+        routes::imports::sample_file,
+        routes::imports::load_sample,
         routes::imports::export_products,
     ),
     components(schemas(
@@ -427,6 +429,8 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/imports/commit",
             post(imports::commit).layer(DefaultBodyLimit::max(imports::IMPORT_BODY_LIMIT)),
         )
+        .route("/api/v1/imports/sample.xlsx", get(imports::sample_file))
+        .route("/api/v1/imports/sample", post(imports::load_sample))
         .route(
             "/api/v1/exports/products.xlsx",
             get(imports::export_products),

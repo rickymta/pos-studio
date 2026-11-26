@@ -347,3 +347,65 @@ async fn import_rejects_bad_input_and_enforces_limits() {
     assert!(h["content-type"].to_str().unwrap().contains("json"));
     assert_eq!(json_of(&b)["code"], "FILE_TOO_LARGE");
 }
+
+#[tokio::test]
+async fn sample_endpoint_owner_only() {
+    let app = TestApp::new();
+    let owner = app.login("chu").await;
+    let keeper = app.login("thu_kho").await;
+
+    // File dữ liệu mẫu: cần product.import.
+    let (s, h, bytes) = raw(
+        &app,
+        Method::GET,
+        "/api/v1/imports/sample.xlsx",
+        None,
+        &owner,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h["content-type"], XLSX);
+    assert!(
+        h["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains("filename=\"du-lieu-mau.xlsx\"")
+    );
+    assert_eq!(&bytes[..2], b"PK");
+    let (s, _, b) = raw(
+        &app,
+        Method::GET,
+        "/api/v1/imports/sample.xlsx",
+        None,
+        &keeper,
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(json_of(&b)["code"], "PERMISSION_DENIED");
+
+    // Nạp: chỉ chủ cửa hàng.
+    let (s, b) = app
+        .call(Method::POST, "/api/v1/imports/sample", None, Some(&keeper))
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{b}");
+    assert_eq!(b["code"], "PERMISSION_DENIED");
+    assert_eq!(product_count(&app, &owner).await, 0);
+
+    let (s, b) = app
+        .call(Method::POST, "/api/v1/imports/sample", None, Some(&owner))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["ok"], true, "{b}");
+    assert_eq!(b["errors"], json!([]));
+    assert!(b["counts"]["products_created"].as_u64().unwrap() >= 200);
+    assert_eq!(b["counts"]["suppliers_created"], 8);
+    assert!(product_count(&app, &owner).await > 0);
+
+    // Lần hai: cửa hàng đã có hàng hoá.
+    let (s, b) = app
+        .call(Method::POST, "/api/v1/imports/sample", None, Some(&owner))
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    assert_eq!(b["code"], "VALIDATION_FAILED");
+    assert_eq!(b["details"]["field"], "catalog");
+}

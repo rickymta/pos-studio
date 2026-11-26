@@ -1,17 +1,32 @@
-//! Máy chủ POS Studio chạy độc lập: `pos-server --data-dir <dir> [--port 47615] [--print-openapi]`.
+//! Máy chủ POS Studio chạy độc lập:
+//! `pos-server --data-dir <dir> [--port 47615] [--print-openapi] [--seed-demo [--force]]`.
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use pos_api::{ServerConfig, openapi, serve};
+use pos_api::{ServerConfig, now_ms, openapi, serve};
+use pos_core::auth::roles::list_roles;
+use pos_core::auth::session::{Credential, authenticate, login, logout};
+use pos_core::auth::setup::{SetupInput, setup_store};
+use pos_core::auth::users::{NewUser, create_user};
+use pos_core::db::Db;
+use pos_core::import::{ImportReport, load_sample};
 
 const DEFAULT_PORT: u16 = 47615;
+const USAGE: &str = "Cách dùng: pos-server --data-dir <dir> [--port 47615] [--print-openapi] \
+                     [--seed-demo [--force]]";
+
+/// Mật khẩu dev của các tài khoản demo do `--seed-demo` tạo.
+const DEMO_PASSWORD: &str = "matkhau123";
+const DEMO_CASHIER_PIN: &str = "1234";
 
 struct Args {
     data_dir: Option<PathBuf>,
     port: u16,
     print_openapi: bool,
+    seed_demo: bool,
+    force: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -19,6 +34,8 @@ fn parse_args() -> Result<Args, String> {
         data_dir: None,
         port: DEFAULT_PORT,
         print_openapi: false,
+        seed_demo: false,
+        force: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -34,10 +51,146 @@ fn parse_args() -> Result<Args, String> {
                     .map_err(|_| "--port phải là số từ 0 đến 65535")?;
             }
             "--print-openapi" => args.print_openapi = true,
+            "--seed-demo" => args.seed_demo = true,
+            "--force" => args.force = true,
             other => return Err(format!("tham số không hợp lệ: {other}")),
         }
     }
+    if args.force && !args.seed_demo {
+        return Err("--force chỉ dùng cùng --seed-demo".into());
+    }
     Ok(args)
+}
+
+/// Xoá `pos.db*` (kèm `-wal`, `-shm`) và `images/` trong đúng thư mục `dir`.
+fn wipe_data_dir(dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with("pos.db") && entry.file_type()?.is_file() {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    let images = dir.join("images");
+    if images.is_dir() {
+        std::fs::remove_dir_all(&images)?;
+    }
+    Ok(())
+}
+
+/// Tạo thư mục dữ liệu demo: cửa hàng "Tạp hoá Mẫu", chủ `chu`, `thu_ngan`, `thu_kho`, rồi nạp
+/// dữ liệu mẫu bằng actor của chủ.
+fn seed_demo(dir: &Path, force: bool) -> Result<ImportReport, String> {
+    let db_path = dir.join("pos.db");
+    if db_path.exists() {
+        if !force {
+            return Err(format!(
+                "Thư mục {} đã có dữ liệu (pos.db). Thêm --force để xoá và tạo lại.",
+                dir.display()
+            ));
+        }
+        wipe_data_dir(dir).map_err(|e| format!("không xoá được dữ liệu cũ: {e}"))?;
+    }
+    std::fs::create_dir_all(dir.join("images"))
+        .map_err(|e| format!("không tạo được thư mục dữ liệu: {e}"))?;
+    let fail = |what: &str, e: pos_core::error::CoreError| format!("{what}: {e}");
+
+    let mut db = Db::open(&db_path).map_err(|e| fail("không mở được CSDL", e))?;
+    let setup = setup_store(
+        &mut db,
+        SetupInput {
+            store_name: "Tạp hoá Mẫu".into(),
+            owner_username: "chu".into(),
+            owner_display_name: "Chủ cửa hàng".into(),
+            owner_password: DEMO_PASSWORD.into(),
+            device_name: "Máy chính".into(),
+        },
+    )
+    .map_err(|e| fail("không setup được cửa hàng", e))?;
+
+    // Actor của chủ dựng qua đúng luồng đăng nhập, rồi đăng xuất khi xong.
+    let session = login(
+        &mut db,
+        &setup.device_token,
+        "chu",
+        Credential::Password(DEMO_PASSWORD.into()),
+        now_ms(),
+    )
+    .map_err(|e| fail("không đăng nhập được tài khoản chủ", e))?;
+    let owner = authenticate(
+        &mut db,
+        &setup.device_token,
+        &session.session_token,
+        now_ms(),
+    )
+    .map_err(|e| fail("không xác thực được tài khoản chủ", e))?;
+
+    let roles = list_roles(&db, &owner).map_err(|e| fail("không đọc được vai trò", e))?;
+    let role_id = |code: &str| -> Result<String, String> {
+        roles
+            .iter()
+            .find(|r| r.code.as_deref() == Some(code))
+            .map(|r| r.id.clone())
+            .ok_or_else(|| format!("thiếu vai trò dựng sẵn {code}"))
+    };
+    for (username, display_name, code, pin) in [
+        ("thu_ngan", "Thu ngân", "cashier", Some(DEMO_CASHIER_PIN)),
+        ("thu_kho", "Thủ kho", "warehouse", None),
+    ] {
+        create_user(
+            &mut db,
+            &owner,
+            NewUser {
+                username: username.into(),
+                display_name: display_name.into(),
+                password: DEMO_PASSWORD.into(),
+                role_id: role_id(code)?,
+                pin: pin.map(String::from),
+            },
+        )
+        .map_err(|e| fail(&format!("không tạo được tài khoản {username}"), e))?;
+    }
+
+    let report = load_sample(&mut db, &owner, chrono::Local::now().date_naive())
+        .map_err(|e| fail("không nạp được dữ liệu mẫu", e))?;
+    logout(&mut db, &session.session_token).map_err(|e| fail("không đăng xuất được", e))?;
+    if !report.ok {
+        let lines: Vec<String> = report
+            .errors
+            .iter()
+            .take(20)
+            .map(|i| {
+                format!(
+                    "  {} dòng {} {}: {}",
+                    i.sheet,
+                    i.row,
+                    i.column.as_deref().unwrap_or(""),
+                    i.message
+                )
+            })
+            .collect();
+        return Err(format!(
+            "dữ liệu mẫu có lỗi, không nạp được:\n{}",
+            lines.join("\n")
+        ));
+    }
+    Ok(report)
+}
+
+fn print_seed_summary(dir: &Path, r: &ImportReport) {
+    let c = &r.counts;
+    println!("Đã tạo dữ liệu demo tại {}", dir.display());
+    println!("  Cửa hàng: Tạp hoá Mẫu");
+    println!("  Ngành hàng mới: {}", c.industries_created);
+    println!("  Danh mục mới: {}", c.categories_created);
+    println!("  Nhà cung cấp mới: {}", c.suppliers_created);
+    println!("  Hàng hoá mới: {}", c.products_created);
+    println!("  Dòng tồn đầu kỳ: {}", c.opening_stock_rows);
+    println!("  Nhà cung cấp có nợ đầu kỳ: {}", c.opening_debt_rows);
+    println!("Tài khoản đăng nhập (mật khẩu đều là {DEMO_PASSWORD}):");
+    println!("  chu       Chủ cửa hàng");
+    println!("  thu_ngan  Thu ngân (PIN {DEMO_CASHIER_PIN})");
+    println!("  thu_kho   Thủ kho");
 }
 
 #[tokio::main]
@@ -45,9 +198,7 @@ async fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
-            eprintln!(
-                "{e}\nCách dùng: pos-server --data-dir <dir> [--port 47615] [--print-openapi]"
-            );
+            eprintln!("{e}\n{USAGE}");
             return ExitCode::from(2);
         }
     };
@@ -67,6 +218,18 @@ async fn main() -> ExitCode {
         eprintln!("thiếu --data-dir <dir>");
         return ExitCode::from(2);
     };
+    if args.seed_demo {
+        return match seed_demo(&data_dir, args.force) {
+            Ok(report) => {
+                print_seed_summary(&data_dir, &report);
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let bind = SocketAddr::from((Ipv4Addr::UNSPECIFIED, args.port));
     let handle = match serve(ServerConfig { data_dir, bind }).await {
         Ok(h) => h,

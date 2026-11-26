@@ -1036,3 +1036,219 @@ fn category_path_resolution_and_errors() {
     assert!(msg(6).is_none() && msg(7).is_none(), "{}", issues(&r));
     assert_eq!(count(&db, "SELECT COUNT(*) FROM products"), 0);
 }
+
+// ===== Dữ liệu mẫu (Task 7) =====
+
+fn sample_day() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()
+}
+
+fn ean13_ok(code: &str) -> bool {
+    if code.len() != 13 || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let d: Vec<u32> = code.bytes().map(|b| u32::from(b - b'0')).collect();
+    let sum: u32 = d[..12]
+        .iter()
+        .enumerate()
+        .map(|(i, v)| if i % 2 == 1 { v * 3 } else { *v })
+        .sum();
+    (10 - sum % 10) % 10 == d[12]
+}
+
+#[test]
+fn sample_imports_cleanly_and_meets_minimums() {
+    use pos_core::inventory::stock::{self, ExpiringQuery, StockQuery};
+
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let today = sample_day();
+    let r = import::load_sample(&mut db, &owner, today).unwrap();
+    assert!(r.ok, "{}", issues(&r));
+    assert!(r.errors.is_empty());
+    assert!(r.counts.products_created >= 200, "{:?}", r.counts);
+    assert_eq!(r.counts.suppliers_created, 8);
+    assert!(r.counts.opening_debt_rows >= 2);
+
+    let n = |sql: &str| count(&db, sql);
+    assert!(n("SELECT COUNT(*) FROM products WHERE deleted_at IS NULL") >= 200);
+    assert!(n("SELECT COUNT(*) FROM categories WHERE deleted_at IS NULL") >= 25);
+    let industries = n("SELECT COUNT(*) FROM industries WHERE deleted_at IS NULL");
+    assert!((5..=8).contains(&industries), "{industries} ngành");
+    assert_eq!(
+        n("SELECT COUNT(*) FROM suppliers WHERE deleted_at IS NULL"),
+        8
+    );
+    assert!(n("SELECT COUNT(*) FROM suppliers WHERE debt_balance > 0") >= 2);
+    // Lốc / thùng.
+    assert!(
+        n("SELECT COUNT(DISTINCT product_id) FROM product_units \
+           WHERE factor_milli > 1000 AND deleted_at IS NULL")
+            >= 20
+    );
+    // Hàng theo lô có tồn, mỗi hàng 1–3 lô.
+    let per_product: Vec<i64> = {
+        let mut stmt = db
+            .conn()
+            .prepare(
+                "SELECT COUNT(*) FROM stock_lots sl JOIN products p ON p.id = sl.product_id \
+                 WHERE p.track_lot = 1 AND sl.qty_milli > 0 GROUP BY sl.product_id",
+            )
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert!(
+        per_product.len() >= 15,
+        "{} hàng theo lô",
+        per_product.len()
+    );
+    assert!(per_product.iter().all(|c| (1..=3).contains(c)));
+    // Hàng cân: đơn vị kg, PLU 4–6 chữ số.
+    let weighed: Vec<(String, String)> = {
+        let mut stmt = db
+            .conn()
+            .prepare("SELECT base_unit, scale_plu FROM products WHERE is_weighed = 1")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert!(weighed.len() >= 5);
+    assert!(
+        weighed
+            .iter()
+            .all(|(u, plu)| u == "kg" && (4..=6).contains(&plu.len()))
+    );
+
+    // Lô đã hết hạn và lô sắp hết hạn (theo ngưỡng cài đặt).
+    let lots = stock::expiring_on(
+        &db,
+        &owner,
+        ExpiringQuery {
+            include_expired: true,
+            within_days: None,
+        },
+        today,
+    )
+    .unwrap();
+    assert!(lots.iter().any(|l| l.days_left == -5), "có lô -5d");
+    assert!(lots.iter().any(|l| l.days_left == 10), "có lô +10d");
+
+    // Dưới tồn tối thiểu.
+    let low = stock::list_stock(
+        &db,
+        &owner,
+        StockQuery {
+            below_min_only: true,
+            limit: 200,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        low.items.len() >= 5,
+        "{} hàng dưới tối thiểu",
+        low.items.len()
+    );
+
+    assert!(
+        pos_core::inventory::ledger::verify_balances(&db, &owner)
+            .unwrap()
+            .is_empty()
+    );
+    // Không tạo người dùng.
+    assert_eq!(n("SELECT COUNT(*) FROM users"), 3);
+}
+
+#[test]
+fn sample_barcodes_are_valid_ean13_not_scale_prefix() {
+    let bytes = import::sample_xlsx(sample_day());
+    let mut codes = Vec::new();
+    for sheet in ["HangHoa", "DonVi"] {
+        let rows = read_sheet(&bytes, sheet);
+        let c = rows[0].iter().position(|h| h == "Mã vạch").unwrap();
+        for row in &rows[1..] {
+            let cell = row.get(c).map(String::as_str).unwrap_or("");
+            codes.extend(
+                cell.split(';')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from),
+            );
+        }
+    }
+    assert!(codes.len() >= 200, "{} mã vạch", codes.len());
+    for code in &codes {
+        assert!(ean13_ok(code), "mã {code} sai số kiểm tra EAN-13");
+        assert!(!code.starts_with('2'), "mã {code} trùng tiền tố mã cân");
+    }
+    let mut unique = codes.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), codes.len(), "mã vạch trùng nhau");
+}
+
+#[test]
+fn sample_refused_when_catalog_not_empty_or_not_owner() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let keeper = actor_for(&db, &ids.warehouse_user_id);
+
+    let err = import::load_sample(&mut db, &keeper, sample_day()).unwrap_err();
+    assert!(
+        matches!(&err, CoreError::PermissionDenied { permission } if permission == "system.settings"),
+        "{err:?}"
+    );
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM products"), 0);
+
+    products::create(
+        &mut db,
+        &owner,
+        ProductInput {
+            sku: Some("X1".into()),
+            name: "Hàng có sẵn".into(),
+            category_id: None,
+            brand: None,
+            base_unit: "cái".into(),
+            track_lot: false,
+            is_weighed: false,
+            scale_plu: None,
+            min_stock_milli: 0,
+            description: None,
+            active: true,
+            units: vec![unit("cái", 1000, 1_000, 500, &[], true)],
+        },
+    )
+    .unwrap();
+    let before = snapshot(&db);
+    let err = import::load_sample(&mut db, &owner, sample_day()).unwrap_err();
+    assert_eq!(field_of(&err), Some("catalog"), "{err:?}");
+    assert_eq!(snapshot(&db), before);
+}
+
+#[test]
+fn relative_dates_resolve_against_today() {
+    let bytes = import::sample_xlsx(sample_day());
+    let rows = read_sheet(&bytes, "TonDauKy");
+    let c = rows[0].iter().position(|h| h == "Hạn dùng").unwrap();
+    let dates: Vec<&str> = rows[1..]
+        .iter()
+        .filter_map(|r| r.get(c))
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert!(!dates.is_empty());
+    assert!(
+        dates.contains(&"20/01/2027"),
+        "+10d → 20/01/2027: {dates:?}"
+    );
+    assert!(dates.contains(&"05/01/2027"), "-5d → 05/01/2027");
+    assert!(
+        dates.iter().all(|d| !d.contains('d')),
+        "không còn ngày tương đối"
+    );
+}

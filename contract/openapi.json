@@ -787,6 +787,112 @@
         ]
       }
     },
+    "/api/v1/imports/sample": {
+      "post": {
+        "tags": [
+          "import"
+        ],
+        "summary": "Nạp dữ liệu mẫu bằng bộ nhập Excel. Chỉ chủ cửa hàng; cửa hàng đã có hàng hoá thì trả\n`VALIDATION_FAILED` field `catalog`. Không tạo tài khoản người dùng.",
+        "operationId": "load_sample",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/imports/sample.xlsx": {
+      "get": {
+        "tags": [
+          "import"
+        ],
+        "summary": "Tải file dữ liệu mẫu (.xlsx, theo đúng mẫu nhập; hạn dùng tính từ hôm nay). Cần quyền\n`product.import`.",
+        "operationId": "sample_file",
+        "responses": {
+          "200": {
+            "description": "File Excel dữ liệu mẫu",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "$ref": "#/components/schemas/XlsxBytes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/imports/template.xlsx": {
       "get": {
         "tags": [

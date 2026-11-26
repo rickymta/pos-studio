@@ -1,0 +1,220 @@
+Mã hàng,Tên hàng,Ngành hàng,Danh mục,Thương hiệu,Đơn vị cơ bản,Mã vạch,Giá bán,Giá nhập,Theo lô (C/K),Hàng cân (C/K),Mã PLU,Tồn tối thiểu,Mô tả,Đang kinh doanh (C/K)
+SP000001,Coca-Cola lon 330ml,Đồ uống,Nước ngọt,Coca-Cola,lon,8934537079197,10000,8200,K,K,,24,,C
+SP000002,Coca-Cola Zero lon 320ml,Đồ uống,Nước ngọt,Coca-Cola,lon,8934648316761,11000,9000,K,K,,12,,C
+SP000003,Pepsi lon 330ml,Đồ uống,Nước ngọt,Pepsi,lon,8934759554335,10000,8200,K,K,,24,,C
+SP000004,7Up lon 330ml,Đồ uống,Nước ngọt,7Up,lon,8934870791909,10000,8200,K,K,,,,C
+SP000005,Fanta cam lon 330ml,Đồ uống,Nước ngọt,Fanta,lon,8934581029476,10000,8200,K,K,,,,C
+SP000006,Sprite lon 330ml,Đồ uống,Nước ngọt,Sprite,lon,8934692267040,10000,8200,K,K,,,,C
+SP000007,Mirinda xá xị lon 330ml,Đồ uống,Nước ngọt,Mirinda,lon,8934803504613,10000,8200,K,K,,,,C
+SP000008,Coca-Cola chai 1.5L,Đồ uống,Nước ngọt,Coca-Cola,chai,8934514742182,22000,18000,K,K,,,,C
+SP000009,Pepsi chai 1.5L,Đồ uống,Nước ngọt,Pepsi,chai,8934588900563,21000,17200,K,K,,,,C
+SP000010,Nước suối Lavie 500ml,Đồ uống,Nước suối,Lavie,chai,8934662058944,5000,4100,K,K,,48,,C
+SP000011,Nước suối Aquafina 500ml,Đồ uống,Nước suối,Aquafina,chai,8934736217321,5500,4500,K,K,,,,C
+SP000012,Nước suối Dasani 500ml,Đồ uống,Nước suối,Dasani,chai,8934810375701,5000,4100,K,K,,,,C
+SP000013,Nước suối Lavie 1.5L,Đồ uống,Nước suối,Lavie,chai,8934884534080,10000,8200,K,K,,,,C
+SP000014,Nước khoáng Vĩnh Hảo 500ml,Đồ uống,Nước suối,Vĩnh Hảo,chai,8934558692467,6000,4900,K,K,,,,C
+SP000015,Nước khoáng Satori 500ml,Đồ uống,Nước suối,Satori,chai,8934632850844,4500,3700,K,K,,,,C
+SP000016,Trà xanh C2 hương chanh 455ml,Đồ uống,Trà uống liền,C2,chai,8934706009222,9000,7400,K,K,,,,C
+SP000017,Trà xanh Không Độ 455ml,Đồ uống,Trà uống liền,Tân Hiệp Phát,chai,8934780167603,11000,9000,K,K,,,,C
+SP000018,Trà Ô Long Tea+ Plus 450ml,Đồ uống,Trà uống liền,Tea+,chai,8934854325984,11000,9000,K,K,,,,C
+SP000019,Trà thanh nhiệt Dr Thanh 330ml,Đồ uống,Trà uống liền,Tân Hiệp Phát,chai,8934528484368,12000,9800,K,K,,,,C
+SP000020,Trà đào C2 455ml,Đồ uống,Trà uống liền,C2,chai,8934602642745,9000,7400,K,K,,,,C
+SP000021,Trà sữa Kirin 345ml,Đồ uống,Trà uống liền,Kirin,chai,8934639721932,13000,10700,K,K,,,,C
+SP000022,Nước tăng lực Sting dâu 330ml,Đồ uống,Nước tăng lực,Sting,chai,8934676801123,11000,9000,K,K,,,,C
+SP000023,Nước tăng lực Red Bull lon 250ml,Đồ uống,Nước tăng lực,Red Bull,lon,8934787038692,12000,9800,K,K,,48,,C
+SP000024,Nước tăng lực Warrior nho 330ml,Đồ uống,Nước tăng lực,Warrior,chai,8934898276266,11000,9000,K,K,,,,C
+SP000025,Nước tăng lực Number 1 330ml,Đồ uống,Nước tăng lực,Tân Hiệp Phát,chai,8934535355453,11000,9000,K,K,,,,C
+SP000026,Nước tăng lực Monster lon 355ml,Đồ uống,Nước tăng lực,Monster,lon,8934572434647,28000,23000,K,K,,,,C
+SP000027,Bia Sài Gòn Lager lon 330ml,Đồ uống,Bia,Sabeco,lon,8934609513833,15000,12300,K,K,,24,,C
+SP000028,Bia 333 lon 330ml,Đồ uống,Bia,Sabeco,lon,8934720751404,15000,12300,K,K,,,,C
+SP000029,Bia Tiger lon 330ml,Đồ uống,Bia,Tiger,lon,8934831988973,19000,15600,K,K,,,,C
+SP000030,Bia Heineken lon 330ml,Đồ uống,Bia,Heineken,lon,8934542226548,22000,18000,K,K,,,,C
+SP000031,Bia Hà Nội lon 330ml,Đồ uống,Bia,Habeco,lon,8934653464112,14000,11500,K,K,,,,C
+SP000032,Bia Larue lon 330ml,Đồ uống,Bia,Larue,lon,8934764701687,14000,11500,K,K,,,,C
+SP000033,Bia Budweiser lon 330ml,Đồ uống,Bia,Budweiser,lon,8934838860067,23000,18900,K,K,,,,C
+SP000034,Nước cam Teppy 327ml,Đồ uống,Nước trái cây & sữa đậu,Teppy,chai,8934875939252,10000,8200,K,K,,,,C
+SP000035,Nước ép cam Vfresh 1L,Đồ uống,Nước trái cây & sữa đậu,Vinamilk,hộp,8934512018449,45000,36900,K,K,,,,C
+SP000036,Sữa đậu nành Fami hộp 200ml,Đồ uống,Nước trái cây & sữa đậu,Fami,hộp,8934549097639,6000,4900,K,K,,,,C
+SP000037,Nước yến sào lon 190ml,Đồ uống,Nước trái cây & sữa đậu,Sanest,lon,8934660335207,12000,9800,K,K,,,,C
+SP000038,Nước nha đam Wonderfarm 280ml,Đồ uống,Nước trái cây & sữa đậu,Wonderfarm,lon,8934771572775,9000,7400,K,K,,,,C
+SP000039,Sữa tươi Vinamilk 100% có đường 180ml,Sữa & Bánh kẹo,Sữa tươi,Vinamilk,hộp,8934808651961,8500,6800,C,K,,24,,C
+SP000040,Sữa tươi Vinamilk 100% ít đường 180ml,Sữa & Bánh kẹo,Sữa tươi,Vinamilk,hộp,8934519889530,8500,6800,C,K,,,,C
+SP000041,Sữa tươi TH true MILK có đường 180ml,Sữa & Bánh kẹo,Sữa tươi,TH true MILK,hộp,8934630127108,9500,7600,C,K,,,,C
+SP000042,Sữa tươi TH true MILK ít đường 180ml,Sữa & Bánh kẹo,Sữa tươi,TH true MILK,hộp,8934741364676,9500,7600,C,K,,,,C
+SP000043,Sữa tiệt trùng Dutch Lady có đường 180ml,Sữa & Bánh kẹo,Sữa tươi,Dutch Lady,hộp,8934852602247,8000,6400,C,K,,,,C
+SP000044,Sữa tươi Vinamilk 100% không đường 1L,Sữa & Bánh kẹo,Sữa tươi,Vinamilk,hộp,8934563839819,36000,28800,C,K,,,,C
+SP000045,Sữa tươi TH true MILK nguyên chất 1L,Sữa & Bánh kẹo,Sữa tươi,TH true MILK,hộp,8934600919009,38000,30400,C,K,,6,,C
+SP000046,Sữa chua Vinamilk có đường 100g,Sữa & Bánh kẹo,Sữa chua,Vinamilk,hộp,8934637998190,7000,5600,C,K,,,,C
+SP000047,Sữa chua TH true YOGURT 100g,Sữa & Bánh kẹo,Sữa chua,TH true MILK,hộp,8934711156577,8000,6400,C,K,,,,C
+SP000048,Sữa chua nha đam Vinamilk 100g,Sữa & Bánh kẹo,Sữa chua,Vinamilk,hộp,8934785314958,7500,6000,C,K,,,,C
+SP000049,Sữa chua uống Probi 65ml,Sữa & Bánh kẹo,Sữa chua,Vinamilk,chai,8934859473338,5500,4400,C,K,,,,C
+SP000050,Sữa chua uống Yakult 65ml,Sữa & Bánh kẹo,Sữa chua,Yakult,chai,8934533631719,6000,4800,C,K,,,,C
+SP000051,Sữa đặc Ông Thọ lon 380g,Sữa & Bánh kẹo,Sữa bột & sữa đặc,Vinamilk,lon,8934607790090,27000,21600,K,K,,24,,C
+SP000052,Sữa đặc Ngôi Sao Phương Nam lon 380g,Sữa & Bánh kẹo,Sữa bột & sữa đặc,Vinamilk,lon,8934681948479,22000,17600,K,K,,,,C
+SP000053,Sữa bột Dielac Alpha Gold 400g,Sữa & Bánh kẹo,Sữa bột & sữa đặc,Vinamilk,lon,8934718027665,125000,100000,K,K,,,,C
+SP000054,Sữa bột Ensure Gold 400g,Sữa & Bánh kẹo,Sữa bột & sữa đặc,Abbott,lon,8934755106859,520000,416000,K,K,,,,C
+SP000055,Thức uống lúa mạch Milo hộp 400g,Sữa & Bánh kẹo,Sữa bột & sữa đặc,Nestlé,hộp,8934792186043,78000,62400,K,K,,,,C
+SP000056,Sữa bột Nuti IQ Gold 400g,Sữa & Bánh kẹo,Sữa bột & sữa đặc,Nutifood,lon,8934829265239,165000,132000,K,K,,,,C
+SP000057,Bánh quy Cosy Marie 144g,Sữa & Bánh kẹo,Bánh quy,Kinh Đô,gói,8934866344423,19000,15200,K,K,,,,C
+SP000058,Bánh AFC lúa mì 172g,Sữa & Bánh kẹo,Bánh quy,Kinh Đô,hộp,8934503423610,25000,20000,K,K,,,,C
+SP000059,Bánh quy Oreo socola 133g,Sữa & Bánh kẹo,Bánh quy,Oreo,gói,8934540502804,21000,16800,K,K,,,,C
+SP000060,Bánh quy bơ Danisa 200g,Sữa & Bánh kẹo,Bánh quy,Danisa,hộp,8934577581995,85000,68000,K,K,,,,C
+SP000061,Bánh quy giòn Ritz 100g,Sữa & Bánh kẹo,Bánh quy,Ritz,gói,8934614661185,20000,16000,K,K,,,,C
+SP000062,Bánh quy Gery phô mai 90g,Sữa & Bánh kẹo,Bánh quy,Gery,gói,8934651740379,12000,9600,K,K,,,,C
+SP000063,Bánh mì sandwich Kinh Đô 270g,Sữa & Bánh kẹo,Bánh mì & bánh ngọt,Kinh Đô,gói,8934688819567,22000,17600,C,K,,,,C
+SP000064,Bánh bông lan Solite 336g,Sữa & Bánh kẹo,Bánh mì & bánh ngọt,Kinh Đô,hộp,8934725898753,52000,41600,C,K,,,,C
+SP000065,Bánh Chocopie hộp 12 cái,Sữa & Bánh kẹo,Bánh mì & bánh ngọt,Orion,hộp,8934762977947,58000,46400,C,K,,,,C
+SP000066,Bánh mì tươi ABC 80g,Sữa & Bánh kẹo,Bánh mì & bánh ngọt,ABC,cái,8934799057131,8000,6400,C,K,,,,C
+SP000067,Bánh bông lan cuộn Hura 360g,Sữa & Bánh kẹo,Bánh mì & bánh ngọt,Hura,hộp,8934836136324,55000,44000,C,K,,,,C
+SP000068,Bánh Custas kem trứng 282g,Sữa & Bánh kẹo,Bánh mì & bánh ngọt,Orion,hộp,8934873215518,60000,48000,C,K,,,,C
+SP000069,Kẹo Alpenliebe caramel gói 120g,Sữa & Bánh kẹo,Kẹo & socola,Alpenliebe,gói,8934510294708,15000,12000,K,K,,,,C
+SP000070,Kẹo Mentos bạc hà cuộn,Sữa & Bánh kẹo,Kẹo & socola,Mentos,cuộn,8934547373896,8000,6400,K,K,,,,C
+SP000071,Socola KitKat 4F 35g,Sữa & Bánh kẹo,Kẹo & socola,Nestlé,thanh,8934621532270,14000,11200,K,K,,,,C
+SP000072,Socola Snickers 51g,Sữa & Bánh kẹo,Kẹo & socola,Snickers,thanh,8934695690654,17000,13600,K,K,,,,C
+SP000073,Kẹo cao su Doublemint vỉ 5 thanh,Sữa & Bánh kẹo,Kẹo & socola,Wrigley,vỉ,8934732769848,6000,4800,K,K,,,,C
+SP000074,Kẹo sữa Milkita gói 66g,Sữa & Bánh kẹo,Kẹo & socola,Milkita,gói,8934769849032,13000,10400,K,K,,,,C
+SP000075,Snack Oishi tôm cay 40g,Sữa & Bánh kẹo,Snack,Oishi,gói,8934806928225,6000,4800,K,K,,,,C
+SP000076,Snack khoai tây Poca 52g,Sữa & Bánh kẹo,Snack,Poca,gói,8934880086606,12000,9600,K,K,,,,C
+SP000077,Snack khoai tây Lay's vị tự nhiên 56g,Sữa & Bánh kẹo,Snack,Lay's,gói,8934517165797,13000,10400,K,K,,,,C
+SP000078,Đậu phộng Tân Tân 100g,Sữa & Bánh kẹo,Snack,Tân Tân,gói,8934554244981,17000,13600,K,K,,,,C
+SP000079,Snack bắp Ostar 54g,Sữa & Bánh kẹo,Snack,Orion,gói,8934591324172,11000,8800,K,K,,,,C
+SP000080,Bánh gạo One One 150g,Sữa & Bánh kẹo,Snack,One One,gói,8934628403368,25000,20000,K,K,,,,C
+SP000081,Mì Hảo Hảo tôm chua cay 75g,Thực phẩm khô,Mì & phở ăn liền,Acecook,gói,8934665482555,4500,3700,K,K,,60,,C
+SP000082,Mì Omachi xốt bò hầm 80g,Thực phẩm khô,Mì & phở ăn liền,Masan,gói,8934739640935,8000,6600,K,K,,,,C
+SP000083,Mì Kokomi đại 90g,Thực phẩm khô,Mì & phở ăn liền,Masan,gói,8934813799313,4000,3300,K,K,,,,C
+SP000084,Mì 3 Miền tôm chua cay 65g,Thực phẩm khô,Mì & phở ăn liền,Uniben,gói,8934887957695,3500,2900,K,K,,,,C
+SP000085,Phở bò Vifon 65g,Thực phẩm khô,Mì & phở ăn liền,Vifon,gói,8934561116073,7000,5800,K,K,,,,C
+SP000086,Mì Cung Đình kim chi 80g,Thực phẩm khô,Mì & phở ăn liền,Micoem,gói,8934635274456,7000,5800,K,K,,,,C
+SP000087,Mì ly Modern lẩu Thái 65g,Thực phẩm khô,Mì & phở ăn liền,Acecook,ly,8934709432836,8000,6600,K,K,,,,C
+SP000088,Miến Phú Hương sườn heo 58g,Thực phẩm khô,Mì & phở ăn liền,Acecook,gói,8934783591214,9000,7500,K,K,,,,C
+SP000089,Gạo ST25,Thực phẩm khô,Gạo & ngũ cốc,,kg,,38000,31500,K,C,1001,20,,C
+SP000090,Gạo thơm Jasmine,Thực phẩm khô,Gạo & ngũ cốc,,kg,,22000,18300,K,C,1002,20,,C
+SP000091,Gạo nếp cái hoa vàng,Thực phẩm khô,Gạo & ngũ cốc,,kg,,35000,29000,K,C,1003,,,C
+SP000092,Đậu xanh cà vỏ,Thực phẩm khô,Gạo & ngũ cốc,,kg,,45000,37400,K,C,1004,,,C
+SP000093,Gạo Tám Thơm túi 5kg,Thực phẩm khô,Gạo & ngũ cốc,Vinaseed,túi,8934857749596,120000,99600,K,K,,,,C
+SP000094,Yến mạch Quaker 600g,Thực phẩm khô,Gạo & ngũ cốc,Quaker,hộp,8934894828780,85000,70600,K,K,,,,C
+SP000095,Ngũ cốc dinh dưỡng Calbee 600g,Thực phẩm khô,Gạo & ngũ cốc,Calbee,gói,8934531907977,175000,145200,K,K,,,,C
+SP000096,Bột ngọt Ajinomoto 454g,Thực phẩm khô,Gia vị,Ajinomoto,gói,8934568987164,32000,26600,K,K,,,,C
+SP000097,Hạt nêm Knorr thịt thăn 400g,Thực phẩm khô,Gia vị,Knorr,gói,8934605066357,38000,31500,K,K,,,,C
+SP000098,Đường tinh luyện Biên Hoà 1kg,Thực phẩm khô,Gia vị,Biên Hoà,gói,8934642145541,28000,23200,K,K,,,,C
+SP000099,Muối i-ốt 500g,Thực phẩm khô,Gia vị,Bạc Liêu,gói,8934679224738,6000,5000,K,K,,,,C
+SP000100,Tiêu đen xay Dh Foods 50g,Thực phẩm khô,Gia vị,Dh Foods,hũ,8934716303921,18000,14900,K,K,,,,C
+SP000101,Bột canh Hải Châu 190g,Thực phẩm khô,Gia vị,Hải Châu,gói,8934753383115,5000,4200,K,K,,,,C
+SP000102,Tương ớt Chinsu 250g,Thực phẩm khô,Gia vị,Masan,chai,8934790462309,13000,10800,K,K,,,,C
+SP000103,Tương cà Cholimex 270g,Thực phẩm khô,Gia vị,Cholimex,chai,8934827541496,12000,10000,K,K,,,,C
+SP000104,Dầu hào Maggi 350g,Thực phẩm khô,Gia vị,Maggi,chai,8934864620680,28000,23200,K,K,,,,C
+SP000105,Dầu ăn Neptune Gold 1L,Thực phẩm khô,Dầu ăn,Neptune,chai,8934501699871,62000,51500,K,K,,12,,C
+SP000106,Dầu đậu nành Simply 1L,Thực phẩm khô,Dầu ăn,Simply,chai,8934575858259,65000,54000,K,K,,,,C
+SP000107,Dầu ăn Tường An 1L,Thực phẩm khô,Dầu ăn,Tường An,chai,8934649016639,52000,43200,K,K,,,,C
+SP000108,Dầu ăn Meizan 1L,Thực phẩm khô,Dầu ăn,Meizan,chai,8934723175016,48000,39800,K,K,,,,C
+SP000109,Dầu ăn Neptune Gold 2L,Thực phẩm khô,Dầu ăn,Neptune,chai,8934760254200,120000,99600,K,K,,,,C
+SP000110,Nước mắm Nam Ngư 500ml,Thực phẩm khô,Nước mắm & nước tương,Masan,chai,8934797333398,28000,23200,K,K,,,,C
+SP000111,Nước mắm Chinsu cá hồi 500ml,Thực phẩm khô,Nước mắm & nước tương,Masan,chai,8934871491778,35000,29000,K,K,,,,C
+SP000112,Nước mắm Phú Quốc 40 độ đạm 500ml,Thực phẩm khô,Nước mắm & nước tương,Thanh Hà,chai,8934508570968,65000,54000,K,K,,,,C
+SP000113,Nước tương Chinsu 250ml,Thực phẩm khô,Nước mắm & nước tương,Masan,chai,8934545650159,12000,10000,K,K,,,,C
+SP000114,Nước tương Tam Thái Tử 500ml,Thực phẩm khô,Nước mắm & nước tương,Masan,chai,8934582729344,15000,12400,K,K,,,,C
+SP000115,Nước tương Maggi đậu nành 300ml,Thực phẩm khô,Nước mắm & nước tương,Maggi,chai,8934619808530,18000,14900,K,K,,,,C
+SP000116,Pate gan Hạ Long 150g,Thực phẩm khô,Đồ hộp,Hạ Long,hộp,8934656887727,22000,18300,K,K,,,,C
+SP000117,Thịt heo hộp Spam 340g,Thực phẩm khô,Đồ hộp,Spam,hộp,8934693966911,85000,70600,K,K,,,,C
+SP000118,Cá nục sốt cà Ba Cô Gái 155g,Thực phẩm khô,Đồ hộp,Ba Cô Gái,hộp,8934730046101,18000,14900,K,K,,,,C
+SP000119,Cá ngừ ngâm dầu 185g,Thực phẩm khô,Đồ hộp,Hạ Long,hộp,8934767125299,35000,29000,K,K,,,,C
+SP000120,Bắp ngọt đóng hộp 425g,Thực phẩm khô,Đồ hộp,Dole,hộp,8934804204482,25000,20800,K,K,,,,C
+SP000121,Thịt bò hai lát Vissan 150g,Thực phẩm khô,Đồ hộp,Vissan,hộp,8934841283679,32000,26600,K,K,,,,C
+SP000122,Cà phê G7 3in1 hộp 21 gói,Thực phẩm khô,Cà phê & trà,Trung Nguyên,hộp,8934878362866,55000,45600,K,K,,,,C
+SP000123,Cà phê Nescafé 3in1 hộp 20 gói,Thực phẩm khô,Cà phê & trà,Nescafé,hộp,8934515442050,62000,51500,K,K,,,,C
+SP000124,Cà phê Sáng tạo 4 Trung Nguyên 340g,Thực phẩm khô,Cà phê & trà,Trung Nguyên,gói,8934552521244,90000,74700,K,K,,,,C
+SP000125,Trà Lipton nhãn vàng 25 túi,Thực phẩm khô,Cà phê & trà,Lipton,hộp,8934589600431,32000,26600,K,K,,,,C
+SP000126,Trà Cozy hương đào 25 túi,Thực phẩm khô,Cà phê & trà,Cozy,hộp,8934626679628,28000,23200,K,K,,,,C
+SP000127,Cà phê Vinacafé 3in1 bịch 24 gói,Thực phẩm khô,Cà phê & trà,Vinacafé,bịch,8934663758812,60000,49800,K,K,,,,C
+SP000128,Thịt heo ba rọi,Thực phẩm tươi,Thịt,,kg,,145000,104400,K,C,2001,,,C
+SP000129,Thịt heo nạc vai,Thực phẩm tươi,Thịt,,kg,,125000,90000,K,C,2002,,,C
+SP000130,Sườn non heo,Thực phẩm tươi,Thịt,,kg,,165000,118800,K,C,2003,,,C
+SP000131,Thịt bò thăn,Thực phẩm tươi,Thịt,,kg,,320000,230400,K,C,2004,,,C
+SP000132,Đùi gà góc tư,Thực phẩm tươi,Thịt,,kg,,75000,54000,K,C,2005,,,C
+SP000133,Cánh gà,Thực phẩm tươi,Thịt,,kg,,95000,68400,K,C,2006,5,,C
+SP000134,Cà chua,Thực phẩm tươi,Rau củ,,kg,,30000,21600,K,C,3001,,,C
+SP000135,Khoai tây,Thực phẩm tươi,Rau củ,,kg,,28000,20200,K,C,3002,,,C
+SP000136,Cà rốt,Thực phẩm tươi,Rau củ,,kg,,25000,18000,K,C,3003,,,C
+SP000137,Hành tây,Thực phẩm tươi,Rau củ,,kg,,32000,23000,K,C,3004,,,C
+SP000138,Bắp cải,Thực phẩm tươi,Rau củ,,kg,,20000,14400,K,C,3005,,,C
+SP000139,Tỏi Lý Sơn,Thực phẩm tươi,Rau củ,,kg,,180000,129600,K,C,3006,,,C
+SP000140,Chuối già,Thực phẩm tươi,Trái cây,,kg,,25000,18000,K,C,4001,,,C
+SP000141,Táo đỏ nhập khẩu,Thực phẩm tươi,Trái cây,,kg,,85000,61200,K,C,4002,,,C
+SP000142,Cam sành,Thực phẩm tươi,Trái cây,,kg,,35000,25200,K,C,4003,,,C
+SP000143,Xoài cát Hoà Lộc,Thực phẩm tươi,Trái cây,,kg,,65000,46800,K,C,4004,,,C
+SP000144,Thanh long ruột đỏ,Thực phẩm tươi,Trái cây,,kg,,40000,28800,K,C,4005,,,C
+SP000145,Trứng gà Ba Huân vỉ 10 quả,Thực phẩm tươi,Trứng,Ba Huân,vỉ,8934700838002,32000,23000,C,K,,,,C
+SP000146,Trứng vịt vỉ 10 quả,Thực phẩm tươi,Trứng,Ba Huân,vỉ,8934737917190,38000,27400,C,K,,,,C
+SP000147,Trứng cút hộp 30 quả,Thực phẩm tươi,Trứng,Ba Huân,hộp,8934774996387,25000,18000,C,K,,,,C
+SP000148,Xúc xích tiệt trùng Vissan 175g,Thực phẩm tươi,Thực phẩm chế biến,Vissan,gói,8934811075570,30000,21600,C,K,,,,C
+SP000149,Chả giò rế CP 500g,Thực phẩm tươi,Thực phẩm chế biến,CP,gói,8934848154767,65000,46800,C,K,,,,C
+SP000150,Há cảo tôm thịt CP 500g,Thực phẩm tươi,Thực phẩm chế biến,CP,gói,8934885233951,58000,41800,C,K,,,,C
+SP000151,Phô mai Con Bò Cười 8 miếng 120g,Thực phẩm tươi,Thực phẩm chế biến,Bel,hộp,8934522313145,38000,27400,C,K,,,,C
+SP000152,Đậu hũ non 300g,Thực phẩm tươi,Thực phẩm chế biến,Vị Nguyên,hộp,8934559392335,12000,8600,C,K,,,,C
+SP000153,Giò lụa Vissan 500g,Thực phẩm tươi,Thực phẩm chế biến,Vissan,cây,8934596471529,95000,68400,C,K,,6,,C
+SP000154,Lạp xưởng Mai Quế Lộ 500g,Thực phẩm tươi,Thực phẩm chế biến,Vissan,gói,8934633550712,110000,79200,C,K,,,,C
+SP000155,Dầu gội Clear bạc hà 340g,Hoá mỹ phẩm,Dầu gội & dầu xả,Clear,chai,8934670629907,120000,93600,K,K,,,,C
+SP000156,Dầu gội Sunsilk mềm mượt 320g,Hoá mỹ phẩm,Dầu gội & dầu xả,Sunsilk,chai,8934707709091,95000,74100,K,K,,,,C
+SP000157,Dầu gội Head & Shoulders 330ml,Hoá mỹ phẩm,Dầu gội & dầu xả,Head & Shoulders,chai,8934744788288,135000,105300,K,K,,,,C
+SP000158,Dầu xả Dove phục hồi 320g,Hoá mỹ phẩm,Dầu gội & dầu xả,Dove,chai,8934781867472,105000,81900,K,K,,,,C
+SP000159,Dầu gội Romano Classic 380g,Hoá mỹ phẩm,Dầu gội & dầu xả,Romano,chai,8934818946668,110000,85800,K,K,,,,C
+SP000160,Dầu gội Thái Dương 480ml,Hoá mỹ phẩm,Dầu gội & dầu xả,Sao Thái Dương,chai,8934855025852,125000,97500,K,K,,,,C
+SP000161,Sữa tắm Lifebuoy 850g,Hoá mỹ phẩm,Sữa tắm & xà phòng,Lifebuoy,chai,8934892105043,155000,120900,K,K,,,,C
+SP000162,Sữa tắm Dove 527ml,Hoá mỹ phẩm,Sữa tắm & xà phòng,Dove,chai,8934529184236,145000,113100,K,K,,,,C
+SP000163,Xà phòng Lifebuoy 90g,Hoá mỹ phẩm,Sữa tắm & xà phòng,Lifebuoy,bánh,8934566263420,17000,13300,K,K,,,,C
+SP000164,Xà phòng Safeguard 130g,Hoá mỹ phẩm,Sữa tắm & xà phòng,Safeguard,bánh,8934640421807,22000,17200,K,K,,,,C
+SP000165,Nước rửa tay Lifebuoy 180g,Hoá mỹ phẩm,Sữa tắm & xà phòng,Lifebuoy,chai,8934677500995,45000,35100,K,K,,,,C
+SP000166,Kem đánh răng P/S bảo vệ 123 230g,Hoá mỹ phẩm,Chăm sóc răng miệng,P/S,tuýp,8934714580188,36000,28100,K,K,,12,,C
+SP000167,Kem đánh răng Colgate MaxFresh 225g,Hoá mỹ phẩm,Chăm sóc răng miệng,Colgate,tuýp,8934751659373,42000,32800,K,K,,,,C
+SP000168,Bàn chải Colgate lông mềm,Hoá mỹ phẩm,Chăm sóc răng miệng,Colgate,cây,8934788738560,18000,14000,K,K,,,,C
+SP000169,Bàn chải P/S than hoạt tính,Hoá mỹ phẩm,Chăm sóc răng miệng,P/S,cây,8934825817753,15000,11700,K,K,,,,C
+SP000170,Nước súc miệng Listerine 250ml,Hoá mỹ phẩm,Chăm sóc răng miệng,Listerine,chai,8934862896940,75000,58500,K,K,,,,C
+SP000171,Bột giặt OMO 800g,Hoá mỹ phẩm,Bột giặt & nước giặt,OMO,gói,8934899976134,45000,35100,K,K,,,,C
+SP000172,Nước giặt OMO Matic cửa trước 2kg,Hoá mỹ phẩm,Bột giặt & nước giặt,OMO,túi,8934573134515,155000,120900,K,K,,,,C
+SP000173,Nước giặt Ariel đậm đặc 2.1kg,Hoá mỹ phẩm,Bột giặt & nước giặt,Ariel,túi,8934610213708,165000,128700,K,K,,,,C
+SP000174,Nước xả Comfort đậm đặc 1.6L,Hoá mỹ phẩm,Bột giặt & nước giặt,Comfort,túi,8934647292899,110000,85800,K,K,,,,C
+SP000175,Bột giặt Aba 720g,Hoá mỹ phẩm,Bột giặt & nước giặt,Aba,gói,8934684372080,36000,28100,K,K,,,,C
+SP000176,Nước rửa chén Sunlight chanh 750g,Hoá mỹ phẩm,Nước rửa chén,Sunlight,chai,8934721451273,32000,25000,K,K,,,,C
+SP000177,Nước rửa chén Mỹ Hảo 750g,Hoá mỹ phẩm,Nước rửa chén,Mỹ Hảo,chai,8934795609655,22000,17200,K,K,,,,C
+SP000178,Nước rửa chén Sunlight can 3.6kg,Hoá mỹ phẩm,Nước rửa chén,Sunlight,can,8934832688841,115000,89700,K,K,,,,C
+SP000179,Miếng rửa chén Scotch-Brite,Hoá mỹ phẩm,Nước rửa chén,Scotch-Brite,miếng,8934869768035,12000,9400,K,K,,,,C
+SP000180,Nước lau sàn Sunlight hương hoa 1kg,Hoá mỹ phẩm,Lau sàn & tẩy rửa,Sunlight,chai,8934506847222,38000,29600,K,K,,,,C
+SP000181,Nước tẩy rửa Vim 880ml,Hoá mỹ phẩm,Lau sàn & tẩy rửa,Vim,chai,8934543926416,32000,25000,K,K,,,,C
+SP000182,Nước lau kính Gift 580ml,Hoá mỹ phẩm,Lau sàn & tẩy rửa,Gift,chai,8934580005600,25000,19500,K,K,,,,C
+SP000183,Nước tẩy Javel 1L,Hoá mỹ phẩm,Lau sàn & tẩy rửa,Mỹ Hảo,chai,8934617084790,18000,14000,K,K,,,,C
+SP000184,Giấy vệ sinh Bless You 10 cuộn,Hoá mỹ phẩm,Giấy & khăn giấy,Bless You,lốc,8934654163984,72000,56200,K,K,,,,C
+SP000185,Khăn giấy rút Pulppy 100 tờ,Hoá mỹ phẩm,Giấy & khăn giấy,Pulppy,gói,8934691243175,15000,11700,K,K,,,,C
+SP000186,Khăn ướt Bobby 80 tờ,Hoá mỹ phẩm,Giấy & khăn giấy,Bobby,gói,8934765401555,35000,27300,K,K,,,,C
+SP000187,Giấy ăn Tempo 10 gói,Hoá mỹ phẩm,Giấy & khăn giấy,Tempo,lốc,8934802480741,45000,35100,K,K,,,,C
+SP000188,Giấy vệ sinh An An 6 cuộn,Hoá mỹ phẩm,Giấy & khăn giấy,An An,lốc,8934839559939,39000,30400,K,K,,,,C
+SP000189,Màng bọc thực phẩm Ringo 30cm,Đồ dùng gia đình,Đồ dùng nhà bếp,Ringo,cuộn,8934876639120,45000,31500,K,K,,,,C
+SP000190,Túi đựng rác đen 3 cuộn,Đồ dùng gia đình,Đồ dùng nhà bếp,Tự Hoại,lốc,8934513718317,25000,17500,K,K,,,,C
+SP000191,Giấy bạc nướng 5m,Đồ dùng gia đình,Đồ dùng nhà bếp,Diamond,cuộn,8934550797504,28000,19600,K,K,,,,C
+SP000192,Đũa tre 10 đôi,Đồ dùng gia đình,Đồ dùng nhà bếp,,bó,8934587876692,15000,10500,K,K,,,,C
+SP000193,Hộp nhựa đựng thực phẩm 500ml,Đồ dùng gia đình,Đồ dùng nhà bếp,Lock&Lock,cái,8934624955885,65000,45500,K,K,,,,C
+SP000194,Găng tay cao su rửa chén,Đồ dùng gia đình,Đồ dùng nhà bếp,Nam Long,đôi,8934661035076,22000,15400,K,K,,,,C
+SP000195,Pin AA Panasonic vỉ 4 viên,Đồ dùng gia đình,Pin & đồ điện,Panasonic,vỉ,8934698114263,25000,17500,K,K,,10,,C
+SP000196,Pin AAA Energizer vỉ 2 viên,Đồ dùng gia đình,Pin & đồ điện,Energizer,vỉ,8934735193459,28000,19600,K,K,,,,C
+SP000197,Bóng đèn LED Rạng Đông 9W,Đồ dùng gia đình,Pin & đồ điện,Rạng Đông,cái,8934772272643,35000,24500,K,K,,,,C
+SP000198,Ổ cắm điện 3 lỗ Điện Quang,Đồ dùng gia đình,Pin & đồ điện,Điện Quang,cái,8934809351839,85000,59500,K,K,,,,C
+SP000199,Bật lửa gas,Đồ dùng gia đình,Pin & đồ điện,,cái,8934846431020,5000,3500,K,K,,,,C
+SP000200,Bút bi Thiên Long TL-027,Đồ dùng gia đình,Văn phòng phẩm,Thiên Long,cây,8934520589405,5000,3500,K,K,,,,C
+SP000201,Vở kẻ ngang Campus 80 trang,Đồ dùng gia đình,Văn phòng phẩm,Campus,quyển,8934594747787,12000,8400,K,K,,,,C
+SP000202,Băng keo trong 5cm,Đồ dùng gia đình,Văn phòng phẩm,Thiên Long,cuộn,8934668906164,15000,10500,K,K,,,,C
+SP000203,Kéo văn phòng,Đồ dùng gia đình,Văn phòng phẩm,Deli,cái,8934705985350,20000,14000,K,K,,,,C
+SP000204,Bút chì gỗ 2B,Đồ dùng gia đình,Văn phòng phẩm,Thiên Long,cây,8934742064544,4000,2800,K,K,,,,C
+SP000205,Bút dạ quang,Đồ dùng gia đình,Văn phòng phẩm,Thiên Long,cây,8934816222924,8000,5600,K,K,,,,C
+SP000206,Giấy A4 Double A 70gsm,Đồ dùng gia đình,Văn phòng phẩm,Double A,ram,8854853302116,85000,59500,K,K,,,,C
+SP000207,Nước ngọt Mirinda cam lon 330ml,Đồ uống,Nước ngọt,Mirinda,lon,8934890381302,10000,8200,K,K,,,,C
+SP000208,Nước tăng lực Sting vàng 330ml,Đồ uống,Nước tăng lực,Sting,chai,8934564539688,11000,9000,K,K,,,,C
+SP000209,Trà bí đao Wonderfarm 310ml,Đồ uống,Trà uống liền,Wonderfarm,lon,8934601618871,9000,7400,K,K,,,,C
+SP000210,Bia Sài Gòn Special lon 330ml,Đồ uống,Bia,Sabeco,lon,8934675777252,17000,13900,K,K,,,,C
+SP000211,Sữa đặc Dutch Lady tuýp 165g,Sữa & Bánh kẹo,Sữa bột & sữa đặc,Dutch Lady,tuýp,8934786014826,21000,16800,K,K,,,,C
+SP000212,Kẹo dẻo Haribo 80g,Sữa & Bánh kẹo,Kẹo & socola,Haribo,gói,8854823094010,22000,17600,K,K,,,,C
+SP000213,Rong biển ăn liền 5g,Sữa & Bánh kẹo,Snack,Tao Kae Noi,gói,8854860173204,9000,7200,K,K,,,,C
+SP000214,Bột chiên giòn Tài Ký 150g,Thực phẩm khô,Gia vị,Tài Ký,gói,8934897252391,9000,7500,K,K,,,,C
+SP000215,Dấm gạo Ajinomoto 400ml,Thực phẩm khô,Gia vị,Ajinomoto,chai,8934534331588,12000,10000,K,K,,,,C
+SP000216,Sữa dừa Wonderfarm hộp 400ml,Thực phẩm khô,Đồ hộp,Wonderfarm,hộp,8934571410772,28000,23200,K,K,,,,C
+SP000217,Cà phê sữa đá Highlands lon 235ml,Thực phẩm khô,Cà phê & trà,Highlands,lon,8934608489962,18000,14900,K,K,,,,C
+SP000218,Khăn giấy hộp Kleenex 150 tờ,Hoá mỹ phẩm,Giấy & khăn giấy,Kleenex,hộp,8934682648347,32000,25000,K,K,,,,C
+SP000219,Sữa rửa mặt Hazeline 100g,Hoá mỹ phẩm,Sữa tắm & xà phòng,Hazeline,tuýp,8934719727533,55000,42900,K,K,,,,C
