@@ -20,6 +20,8 @@ pub struct Tokens {
 }
 
 pub struct TestApp {
+    /// Thư mục dữ liệu riêng của từng test (có `images/`); xoá khi `TestApp` bị drop.
+    pub data_dir: tempfile::TempDir,
     pub router: Router,
     pub db: Arc<Mutex<Db>>,
     pub ids: SeedIds,
@@ -80,11 +82,14 @@ impl TestApp {
     pub fn new() -> TestApp {
         let (db, ids) = seeded_db();
         let shared = Arc::new(Mutex::new(db));
+        let data_dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(data_dir.path().join("images")).expect("images dir");
         TestApp {
             router: build_router(AppState {
                 db: Arc::clone(&shared),
-                data_dir: std::env::temp_dir(),
+                data_dir: data_dir.path().to_path_buf(),
             }),
+            data_dir,
             db: shared,
             ids,
         }

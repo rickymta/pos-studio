@@ -6,8 +6,11 @@ use axum::http::{Method, StatusCode};
 use common::{TestApp, send};
 use serde_json::json;
 
-/// Route công khai có chủ đích. Task 7 sẽ thêm `GET /api/v1/images/{image_id}` vào đây.
-const PUBLIC: &[(&str, &str)] = &[("GET", "/api/v1/health")];
+/// Route công khai có chủ đích (không cần header nào).
+const PUBLIC: &[(&str, &str)] = &[
+    ("GET", "/api/v1/health"),
+    ("GET", "/api/v1/images/{image_id}"),
+];
 
 /// Route chỉ cần header phiên bản (không cần thiết bị / phiên).
 const NO_SESSION: &[&str] = &["/api/v1/setup", "/api/v1/auth/login"];

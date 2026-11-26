@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::routing::{get, patch, post, put};
 use pos_core::db::Db;
@@ -128,6 +129,10 @@ impl Modify for SecuritySchemes {
         routes::products::update,
         routes::products::delete,
         routes::products::barcode,
+        routes::images::upload,
+        routes::images::delete,
+        routes::images::reorder,
+        routes::images::get,
     ),
     components(schemas(
         error::ErrorBody,
@@ -167,6 +172,9 @@ impl Modify for SecuritySchemes {
         dto::BarcodeHitDto,
         dto::ProductUnitRequest,
         dto::ProductRequest,
+        dto::UploadImageRequest,
+        dto::ImageBytes,
+        dto::ReorderImagesRequest,
     )),
     modifiers(&SecuritySchemes)
 )]
@@ -210,7 +218,8 @@ async fn not_found() -> ApiError {
 
 pub fn build_router(state: AppState) -> Router {
     use routes::{
-        auth, categories, health, industries, products, roles, setup, store, suppliers, users,
+        auth, categories, health, images, industries, products, roles, setup, store, suppliers,
+        users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -268,6 +277,16 @@ pub fn build_router(state: AppState) -> Router {
                 .put(products::update)
                 .delete(products::delete),
         )
+        .route(
+            "/api/v1/products/{id}/images",
+            post(images::upload).layer(DefaultBodyLimit::max(images::UPLOAD_BODY_LIMIT)),
+        )
+        .route("/api/v1/products/{id}/images/order", put(images::reorder))
+        .route(
+            "/api/v1/products/{id}/images/{image_id}",
+            axum::routing::delete(images::delete),
+        )
+        .route("/api/v1/images/{image_id}", get(images::get))
         .route("/api/v1/barcodes/{code}", get(products::barcode))
         .fallback(not_found)
         .layer(cors())

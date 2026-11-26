@@ -642,3 +642,33 @@ impl ProductRequest {
         }
     }
 }
+
+impl From<pos_core::catalog::images::ProductImage> for ProductImageDto {
+    fn from(i: pos_core::catalog::images::ProductImage) -> ProductImageDto {
+        ProductImageDto {
+            id: i.id,
+            sort: i.sort,
+            is_primary: i.is_primary,
+        }
+    }
+}
+
+/// Thân `multipart/form-data` của `POST /products/{id}/images`.
+#[derive(Debug, ToSchema)]
+pub struct UploadImageRequest {
+    /// File ảnh JPEG, PNG hoặc WebP, tối đa 10 MB.
+    #[schema(value_type = String, format = Binary)]
+    pub file: Vec<u8>,
+}
+
+/// Nội dung nhị phân của một ảnh JPEG.
+#[derive(Debug, ToSchema)]
+#[schema(value_type = String, format = Binary)]
+pub struct ImageBytes(#[allow(dead_code)] pub Vec<u8>);
+
+/// Thân của `PUT /products/{id}/images/order`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ReorderImagesRequest {
+    /// Đủ mọi id ảnh của sản phẩm; ảnh đứng đầu là ảnh đại diện.
+    pub ids: Vec<String>,
+}

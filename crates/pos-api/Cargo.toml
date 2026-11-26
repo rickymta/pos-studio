@@ -26,3 +26,5 @@ utoipa.workspace = true
 [dev-dependencies]
 pos-core = { path = "../pos-core", features = ["testing"] }
 tower.workspace = true
+image.workspace = true
+tempfile.workspace = true
