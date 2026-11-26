@@ -104,6 +104,24 @@ impl FromRequestParts<AppState> for Auth {
     }
 }
 
+/// `Query` nhưng lỗi tham số trả `VALIDATION_FAILED` (400) dạng chuẩn của API.
+pub struct ApiQuery<T>(pub T);
+
+impl<T, S> FromRequestParts<S> for ApiQuery<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        match axum::extract::Query::<T>::from_request_parts(parts, state).await {
+            Ok(axum::extract::Query(v)) => Ok(ApiQuery(v)),
+            Err(_) => Err(CoreError::validation("query", "tham số truy vấn không hợp lệ").into()),
+        }
+    }
+}
+
 /// `Json` nhưng lỗi đọc thân request trả `VALIDATION_FAILED` (400) dạng chuẩn của API.
 pub struct ApiJson<T>(pub T);
 

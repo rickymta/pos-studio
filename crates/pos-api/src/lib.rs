@@ -109,6 +109,19 @@ impl Modify for SecuritySchemes {
         routes::roles::permissions,
         routes::store::get,
         routes::store::update,
+        routes::industries::list,
+        routes::industries::create,
+        routes::industries::update,
+        routes::industries::delete,
+        routes::categories::list,
+        routes::categories::create,
+        routes::categories::update,
+        routes::categories::delete,
+        routes::suppliers::list,
+        routes::suppliers::get,
+        routes::suppliers::create,
+        routes::suppliers::update,
+        routes::suppliers::delete,
     ),
     components(schemas(
         error::ErrorBody,
@@ -130,6 +143,16 @@ impl Modify for SecuritySchemes {
         dto::PermissionInfoDto,
         dto::StoreInfoDto,
         dto::UpdateStoreRequest,
+        dto::IndustryDto,
+        dto::CreateIndustryRequest,
+        dto::UpdateIndustryRequest,
+        dto::CategoryDto,
+        dto::CreateCategoryRequest,
+        dto::UpdateCategoryRequest,
+        dto::SupplierDto,
+        dto::SupplierPage,
+        dto::CreateSupplierRequest,
+        dto::UpdateSupplierRequest,
     )),
     modifiers(&SecuritySchemes)
 )]
@@ -172,7 +195,7 @@ async fn not_found() -> ApiError {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    use routes::{auth, health, roles, setup, store, users};
+    use routes::{auth, categories, health, industries, roles, setup, store, suppliers, users};
     Router::new()
         .route("/api/v1/health", get(health::health))
         .route("/api/v1/setup", post(setup::setup))
@@ -192,6 +215,32 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/settings/store",
             get(store::get).patch(store::update),
+        )
+        .route(
+            "/api/v1/industries",
+            get(industries::list).post(industries::create),
+        )
+        .route(
+            "/api/v1/industries/{id}",
+            patch(industries::update).delete(industries::delete),
+        )
+        .route(
+            "/api/v1/categories",
+            get(categories::list).post(categories::create),
+        )
+        .route(
+            "/api/v1/categories/{id}",
+            patch(categories::update).delete(categories::delete),
+        )
+        .route(
+            "/api/v1/suppliers",
+            get(suppliers::list).post(suppliers::create),
+        )
+        .route(
+            "/api/v1/suppliers/{id}",
+            get(suppliers::get)
+                .patch(suppliers::update)
+                .delete(suppliers::delete),
         )
         .fallback(not_found)
         .layer(cors())

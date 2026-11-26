@@ -5,6 +5,10 @@ use pos_core::auth::roles::{PermissionGrant, RoleInfo};
 use pos_core::auth::session::LoginOutput;
 use pos_core::auth::setup::SetupOutput;
 use pos_core::auth::users::UserInfo;
+use pos_core::catalog::Page;
+use pos_core::catalog::categories::Category;
+use pos_core::catalog::industries::Industry;
+use pos_core::catalog::suppliers::Supplier;
 use pos_core::error::CoreError;
 use pos_core::store::StoreInfo;
 use serde::{Deserialize, Serialize};
@@ -239,4 +243,150 @@ pub struct UpdateStoreRequest {
     pub name: Option<String>,
     pub address: Option<String>,
     pub phone: Option<String>,
+}
+
+/// Phân biệt trường vắng mặt (`None`: giữ nguyên) với `null` (`Some(None)`: xoá giá trị).
+fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+// ===== Ngành hàng, danh mục, nhà cung cấp =====
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IndustryDto {
+    pub id: String,
+    pub name: String,
+    pub sort: i64,
+}
+
+impl From<Industry> for IndustryDto {
+    fn from(i: Industry) -> Self {
+        IndustryDto {
+            id: i.id,
+            name: i.name,
+            sort: i.sort,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateIndustryRequest {
+    pub name: String,
+    pub sort: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateIndustryRequest {
+    pub name: Option<String>,
+    pub sort: Option<i64>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CategoryDto {
+    pub id: String,
+    pub industry_id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub sort: i64,
+}
+
+impl From<Category> for CategoryDto {
+    fn from(c: Category) -> Self {
+        CategoryDto {
+            id: c.id,
+            industry_id: c.industry_id,
+            parent_id: c.parent_id,
+            name: c.name,
+            sort: c.sort,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateCategoryRequest {
+    pub industry_id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub sort: Option<i64>,
+}
+
+/// Vắng `parent_id` thì giữ nguyên; `parent_id: null` đưa danh mục về gốc.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateCategoryRequest {
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>, nullable)]
+    pub parent_id: Option<Option<String>>,
+    pub sort: Option<i64>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SupplierDto {
+    pub id: String,
+    pub code: String,
+    pub name: String,
+    pub phone: String,
+    pub address: String,
+    pub tax_code: Option<String>,
+    pub note: String,
+    /// Chỉ đọc; ở M1 luôn bằng 0.
+    pub debt_balance: i64,
+}
+
+impl From<Supplier> for SupplierDto {
+    fn from(s: Supplier) -> Self {
+        SupplierDto {
+            id: s.id,
+            code: s.code,
+            name: s.name,
+            phone: s.phone,
+            address: s.address,
+            tax_code: s.tax_code,
+            note: s.note,
+            debt_balance: s.debt_balance,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SupplierPage {
+    pub items: Vec<SupplierDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<Supplier>> for SupplierPage {
+    fn from(p: Page<Supplier>) -> Self {
+        SupplierPage {
+            items: p.items.into_iter().map(Into::into).collect(),
+            next_cursor: p.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateSupplierRequest {
+    /// Để trống thì tự sinh `NCC000001`, ...
+    pub code: Option<String>,
+    pub name: String,
+    pub phone: Option<String>,
+    pub address: Option<String>,
+    pub tax_code: Option<String>,
+    pub note: Option<String>,
+}
+
+/// Vắng trường thì giữ nguyên; `tax_code: null` xoá mã số thuế.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateSupplierRequest {
+    pub name: Option<String>,
+    pub phone: Option<String>,
+    pub address: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>, nullable)]
+    pub tax_code: Option<Option<String>>,
+    pub note: Option<String>,
 }
