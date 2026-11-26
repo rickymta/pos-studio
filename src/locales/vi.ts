@@ -78,6 +78,7 @@ export const vi = {
       discard: 'Bỏ thay đổi',
       keepEditing: 'Tiếp tục sửa',
       loadFailed: 'Không tải được dữ liệu',
+      loadMoreFailed: 'Không tải thêm được',
     },
     groups: {
       industries: 'Ngành hàng',
@@ -135,6 +136,7 @@ export const vi = {
       skuHint: 'Tự sinh nếu để trống',
       name: 'Tên hàng',
       category: 'Ngành hàng / danh mục',
+      defaultBaseUnit: 'cái',
       noCategory: '(Chưa phân loại)',
       brand: 'Thương hiệu',
       baseUnit: 'Đơn vị cơ bản',

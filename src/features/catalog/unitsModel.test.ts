@@ -1,4 +1,11 @@
-import { defaultUnits, describeFactor, setDefault, setFor, validateUnits } from './unitsModel';
+import {
+  defaultUnits,
+  describeFactor,
+  normalizeBarcode,
+  setDefault,
+  setFor,
+  validateUnits,
+} from './unitsModel';
 import type { UnitDraft } from './unitsModel';
 
 function extra(over: Partial<UnitDraft>): UnitDraft {
@@ -92,5 +99,29 @@ describe('unitsModel', () => {
   it('describeFactor', () => {
     expect(describeFactor(24000, 'chai')).toBe('= 24 chai');
     expect(describeFactor(500, 'kg')).toBe('= 0,5 kg');
+  });
+});
+
+describe('mã vạch giống backend', () => {
+  it('chuẩn hoá: cắt khoảng trắng, đúng 12 chữ số thêm số 0', () => {
+    expect(normalizeBarcode(' 012345678905 ')).toBe('0012345678905');
+    expect(normalizeBarcode('0012345678905')).toBe('0012345678905');
+    expect(normalizeBarcode('12345678')).toBe('12345678');
+  });
+
+  it('012345678905 và 0012345678905 ở hai đơn vị → trùng', () => {
+    const base = defaultUnits('chai');
+    base[0]!.barcodes = ['012345678905'];
+    const units = [...base, extra({ barcodes: ['0012345678905'] })];
+    expect(validateUnits(units, 'chai')['u2.barcodes']).toBeTruthy();
+  });
+
+  it('ký tự điều khiển hoặc dài quá 48 → lỗi', () => {
+    const base = defaultUnits('chai');
+    base[0]!.barcodes = ['12345\u0007678'];
+    expect(validateUnits(base, 'chai')[`${base[0]!.key}.barcodes`]).toBeTruthy();
+    const long = defaultUnits('chai');
+    long[0]!.barcodes = ['1'.repeat(49)];
+    expect(validateUnits(long, 'chai')[`${long[0]!.key}.barcodes`]).toBeTruthy();
   });
 });

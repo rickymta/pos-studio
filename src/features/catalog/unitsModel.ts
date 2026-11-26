@@ -83,9 +83,14 @@ export function describeFactor(factorMilli: number, baseUnit: string): string {
   return `= ${formatQty(factorMilli, baseUnit)}`;
 }
 
+/** Giống `normalize_barcode` của backend: cắt khoảng trắng; đúng 12 chữ số (UPC-A) thì thêm số 0 đầu. */
 export function normalizeBarcode(s: string): string {
-  return s.trim();
+  const t = s.trim();
+  return /^\d{12}$/.test(t) ? `0${t}` : t;
 }
+
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
 /** Khoá lỗi: `units` (chung) hoặc `<key>.<trường>`; cùng quy tắc với backend (Task 6). */
 export function validateUnits(units: UnitDraft[], baseUnit: string): Record<string, string> {
@@ -124,7 +129,7 @@ export function validateUnits(units: UnitDraft[], baseUnit: string): Record<stri
 
     for (const raw of u.barcodes) {
       const code = normalizeBarcode(raw);
-      if (code === '' || [...code].length > 48) {
+      if (code === '' || [...code].length > 48 || CONTROL_CHARS.test(code)) {
         errs[`${u.key}.barcodes`] ??= e.barcodeFormat;
       } else if (codes.has(code)) {
         errs[`${u.key}.barcodes`] ??= e.duplicateBarcode(code);

@@ -1,6 +1,6 @@
 import type { components } from '@/lib/api/schema';
 import { vi } from '@/locales/vi';
-import { defaultUnits, newKey } from './unitsModel';
+import { defaultUnits, newKey, normalizeBarcode } from './unitsModel';
 import type { UnitDraft } from './unitsModel';
 
 export type Product = components['schemas']['ProductDto'];
@@ -29,18 +29,16 @@ export interface ProductDraft {
   units: UnitDraft[];
 }
 
-const DEFAULT_BASE_UNIT = 'cái';
-
 /** Hàng mới; `barcode` (nếu có) điền sẵn vào đơn vị cơ bản. */
 export function emptyDraft(barcode?: string): ProductDraft {
-  const units = defaultUnits(DEFAULT_BASE_UNIT);
+  const units = defaultUnits(vi.catalog.form.defaultBaseUnit);
   if (barcode) units[0]!.barcodes = [barcode];
   return {
     sku: '',
     name: '',
     category_id: '',
     brand: '',
-    base_unit: DEFAULT_BASE_UNIT,
+    base_unit: vi.catalog.form.defaultBaseUnit,
     track_lot: false,
     is_weighed: false,
     scale_plu: '',
@@ -107,7 +105,7 @@ export function toRequest(d: ProductDraft, canViewCost: boolean): ProductRequest
       for_purchase: u.for_purchase,
       is_default_sale: u.is_default_sale,
       is_default_purchase: u.is_default_purchase,
-      barcodes: u.barcodes.map((b) => b.trim()),
+      barcodes: u.barcodes.map((b) => normalizeBarcode(b)),
     })),
   };
 }

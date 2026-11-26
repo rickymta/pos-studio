@@ -35,6 +35,19 @@ const product = {
       barcodes: ['8935049500469'],
       sort: 0,
     },
+    {
+      id: 'u2',
+      name: 'thùng',
+      factor_milli: 24000,
+      sale_price: 220000,
+      last_purchase_price: 190000,
+      for_sale: true,
+      for_purchase: true,
+      is_default_sale: false,
+      is_default_purchase: false,
+      barcodes: [],
+      sort: 1,
+    },
   ],
 };
 
@@ -103,8 +116,43 @@ describe('ProductForm', () => {
     fakeApi();
     renderForm();
     await openUnitsTab();
-    const price = screen.getByLabelText(t.catalog.units.salePrice) as HTMLInputElement;
-    expect(price.disabled).toBe(true);
+    const prices = screen.getAllByLabelText(t.catalog.units.salePrice) as HTMLInputElement[];
+    expect(prices.map((p) => p.disabled)).toEqual([true, true]);
+  });
+
+  it('R21: thiếu product.edit_price thì khoá bán/mặc định/xoá; đơn vị mới không bán', async () => {
+    useSession.setState({ permissions: ['product.view', 'product.edit'] });
+    fakeApi();
+    renderForm();
+    const user = await openUnitsTab();
+    const forSale = () => screen.getAllByRole('checkbox', { name: t.catalog.units.forSale });
+    const radios = () => screen.getAllByRole('radio', { name: t.catalog.units.defaultSale });
+    const dels = () => screen.getAllByRole('button', { name: t.catalog.units.remove });
+    expect(forSale().map((c) => c.hasAttribute('disabled'))).toEqual([true, true]);
+    expect(radios().map((c) => c.hasAttribute('disabled'))).toEqual([true, true]);
+    expect(dels()[1]!.hasAttribute('disabled')).toBe(true); // đơn vị bán đã có
+    await user.click(screen.getByRole('button', { name: t.catalog.units.add }));
+    const added = forSale()[2]!;
+    expect(added.getAttribute('aria-checked')).toBe('false');
+    expect(added.hasAttribute('disabled')).toBe(true);
+    expect(dels()[2]!.hasAttribute('disabled')).toBe(false); // đơn vị mới xoá được
+  });
+
+  it('R21: có product.edit_price thì mọi điều khiển mở', async () => {
+    useSession.setState({ permissions: ['product.view', 'product.edit', 'product.edit_price'] });
+    fakeApi();
+    renderForm();
+    const user = await openUnitsTab();
+    await user.click(screen.getByRole('button', { name: t.catalog.units.add }));
+    const forSale = screen.getAllByRole('checkbox', { name: t.catalog.units.forSale });
+    expect(forSale.map((c) => c.hasAttribute('disabled'))).toEqual([false, false, false]);
+    expect(forSale[2]!.getAttribute('aria-checked')).toBe('true');
+    const radios = screen.getAllByRole('radio', { name: t.catalog.units.defaultSale });
+    expect(radios.map((c) => c.hasAttribute('disabled'))).toEqual([false, false, false]);
+    const dels = screen.getAllByRole('button', { name: t.catalog.units.remove });
+    expect(dels.map((c) => c.hasAttribute('disabled'))).toEqual([true, false, false]);
+    const prices = screen.getAllByLabelText(t.catalog.units.salePrice) as HTMLInputElement[];
+    expect(prices.every((p) => !p.disabled)).toBe(true);
   });
 
   it("hiện 'Mã đang dùng cho Coca lon' khi server trả DUPLICATE_BARCODE", async () => {

@@ -3,7 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { ImageOff, Plus, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { RequirePermission } from '@/app/RequirePermission';
-import { btnPrimary, inputCls } from '@/components/styles';
+import { btnPrimary, btnSecondary, inputCls } from '@/components/styles';
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { ApiError, errorMessage } from '@/lib/api/errors';
@@ -73,11 +73,24 @@ function ProductListContent() {
   });
   const items = virtualizer.getVirtualItems();
   const lastIndex = items.length > 0 ? items[items.length - 1]!.index : -1;
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
   useEffect(() => {
     // Tải trang kế khi cuộn gần tới cuối.
-    if (lastIndex >= rows.length - 10 && hasNextPage && !isFetchingNextPage) void fetchNextPage();
-  }, [lastIndex, rows.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
+    if (
+      lastIndex >= rows.length - 10 &&
+      hasNextPage &&
+      !isFetchingNextPage &&
+      !isFetchNextPageError
+    )
+      void fetchNextPage();
+  }, [
+    lastIndex,
+    rows.length,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  ]);
 
   useBarcodeScanner(
     (code) => {
@@ -177,7 +190,17 @@ function ProductListContent() {
         </div>
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
           {list.isPending && <p className="p-4 text-slate-500">{vi.catalog.common.loading}</p>}
-          {list.isError && <p className="p-4 text-red-600">{vi.catalog.common.loadFailed}</p>}
+          {list.isError && !list.isFetchNextPageError && (
+            <p className="p-4 text-red-600">{vi.catalog.common.loadFailed}</p>
+          )}
+          {list.isFetchNextPageError && (
+            <div className="flex items-center gap-3 p-3 text-red-600">
+              <span>{vi.catalog.common.loadMoreFailed}</span>
+              <button type="button" className={btnSecondary} onClick={() => void fetchNextPage()}>
+                {vi.common.retry}
+              </button>
+            </div>
+          )}
           {!list.isPending && !list.isError && rows.length === 0 && (
             <p className="p-4 text-slate-500">{t.noResults}</p>
           )}
