@@ -283,6 +283,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/purchase-returns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Danh sách phiếu trả hàng NCC, mới nhất trước; cần quyền `purchase.return` hoặc
+         *     `purchase.complete`. `total` chỉ có khi có `product.view_cost`.
+         */
+        get: operations["list"];
+        put?: never;
+        /**
+         * Tạo phiếu trả hàng NCC (hoàn thành ngay): xuất kho theo giá vốn bình quân, rồi trừ công nợ
+         *     hoặc ghi phiếu thu. Cần quyền `purchase.return`. Hàng theo lô phải có `lot_id`; trả theo
+         *     phiếu nhập thì không vượt số đã nhập trừ đã trả (`VALIDATION_FAILED`, trường `qty_milli`).
+         */
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/purchase-returns/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Chi tiết phiếu trả hàng NCC; cần quyền `purchase.return` hoặc `purchase.complete`. */
+        get: operations["get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/purchase-returns/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Huỷ phiếu trả hàng: nhập lại kho đúng phần giá trị đã xuất, đảo công nợ hoặc ghi phiếu chi
+         *     ngược. Cần quyền `purchase.complete`.
+         */
+        post: operations["cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/purchases": {
         parameters: {
             query?: never;
@@ -643,6 +705,46 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/v1/suppliers/{id}/debt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lịch sử công nợ NCC, mới nhất trước, kèm số dư sau mỗi bút toán. Cần quyền `partner.view` và
+         *     `product.view_cost`.
+         */
+        get: operations["history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/suppliers/{id}/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trả nợ NCC: ghi phiếu chi và bút toán công nợ. Cần quyền `partner.debt`. Được phép trả vượt
+         *     nợ (số dư âm: NCC nợ lại cửa hàng).
+         */
+        post: operations["pay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users": {
         parameters: {
             query?: never;
@@ -759,6 +861,18 @@ export interface components {
             unit_id: string;
             unit_name: string;
         };
+        CashEntryDto: {
+            /** Format: int64 */
+            amount: number;
+            category: string;
+            code: string;
+            /** @description `YYYY-MM-DD` theo giờ máy. */
+            entry_date: string;
+            id: string;
+            /** @description `receipt` (phiếu thu) hoặc `payment` (phiếu chi). */
+            kind: string;
+            method: components["schemas"]["PayMethodDto"];
+        };
         CategoryDto: {
             id: string;
             industry_id: string;
@@ -783,6 +897,14 @@ export interface components {
             note?: string | null;
             supplier_id?: string | null;
         };
+        CreatePurchaseReturnRequest: {
+            lines: components["schemas"]["ReturnLineRequest"][];
+            note?: string | null;
+            /** @description Trả theo phiếu nhập đã hoàn thành của cùng NCC; số lượng bị chặn bởi đã nhập trừ đã trả. */
+            purchase_order_id?: string | null;
+            refund_method: components["schemas"]["RefundMethodDto"];
+            supplier_id: string;
+        };
         CreateRoleRequest: {
             name: string;
             permissions: components["schemas"]["PermissionGrantDto"][];
@@ -802,6 +924,31 @@ export interface components {
             pin?: string | null;
             role_id: string;
             username: string;
+        };
+        DebtEntryDto: {
+            /** Format: int64 */
+            balance_after: number;
+            created_at: string;
+            /**
+             * Format: int64
+             * @description `> 0` là cửa hàng nợ thêm NCC.
+             */
+            delta: number;
+            id: string;
+            /**
+             * @description `opening`, `purchase`, `purchase_return`, `payment`, `purchase_cancel`,
+             *     `purchase_return_cancel`.
+             */
+            kind: string;
+            note: string;
+            ref_code?: string | null;
+            ref_id?: string | null;
+            ref_type?: string | null;
+        };
+        DebtPage: {
+            items: components["schemas"]["DebtEntryDto"][];
+            /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
+            next_cursor?: string | null;
         };
         /** @description Thân phản hồi lỗi chung của mọi endpoint. */
         ErrorBody: {
@@ -1100,6 +1247,29 @@ export interface components {
             /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
             next_cursor?: string | null;
         };
+        PurchaseReturnDto: {
+            code: string;
+            created_at: string;
+            id: string;
+            lines: components["schemas"]["ReturnLineDto"][];
+            note: string;
+            purchase_order_code?: string | null;
+            purchase_order_id?: string | null;
+            refund_method: components["schemas"]["RefundMethodDto"];
+            status: components["schemas"]["ReturnStatusDto"];
+            supplier_id: string;
+            supplier_name: string;
+            /**
+             * Format: int64
+             * @description Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+             */
+            total?: number | null;
+        };
+        PurchaseReturnPage: {
+            items: components["schemas"]["ReturnSummaryDto"][];
+            /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
+            next_cursor?: string | null;
+        };
         /** @enum {string} */
         PurchaseStatusDto: "draft" | "completed" | "cancelled";
         PurchaseSummaryDto: {
@@ -1117,10 +1287,64 @@ export interface components {
              */
             total?: number | null;
         };
+        /** @enum {string} */
+        RefundMethodDto: "debt" | "cash" | "transfer";
         /** @description Thân của `PUT /products/{id}/images/order`. */
         ReorderImagesRequest: {
             /** @description Đủ mọi id ảnh của sản phẩm; ảnh đứng đầu là ảnh đại diện. */
             ids: string[];
+        };
+        ReturnLineDto: {
+            expiry_date?: string | null;
+            id: string;
+            /** Format: int64 */
+            line_total?: number | null;
+            lot_id?: string | null;
+            lot_no?: string | null;
+            product_id: string;
+            product_name: string;
+            /** Format: int64 */
+            qty_milli: number;
+            sku: string;
+            unit_id: string;
+            unit_name: string;
+            /**
+             * Format: int64
+             * @description `unit_price` và `line_total` bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+             */
+            unit_price?: number | null;
+        };
+        ReturnLineRequest: {
+            /** @description Bắt buộc với hàng theo lô; không được có với hàng không theo lô. */
+            lot_id?: string | null;
+            product_id: string;
+            /** Format: int64 */
+            qty_milli: number;
+            unit_id: string;
+            /**
+             * Format: int64
+             * @description Giá trả theo đơn vị `unit_id` (VND).
+             */
+            unit_price: number;
+        };
+        /** @enum {string} */
+        ReturnStatusDto: "completed" | "cancelled";
+        ReturnSummaryDto: {
+            code: string;
+            created_at: string;
+            id: string;
+            /** Format: int64 */
+            line_count: number;
+            purchase_order_code?: string | null;
+            refund_method: components["schemas"]["RefundMethodDto"];
+            status: components["schemas"]["ReturnStatusDto"];
+            supplier_id: string;
+            supplier_name: string;
+            /**
+             * Format: int64
+             * @description Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+             */
+            total?: number | null;
         };
         RoleDto: {
             /** @description Mã vai trò dựng sẵn (`owner`, `cashier`, `warehouse`); vai trò tự tạo là null. */
@@ -1201,9 +1425,9 @@ export interface components {
             code: string;
             /**
              * Format: int64
-             * @description Chỉ đọc; ở M1 luôn bằng 0.
+             * @description Chỉ đọc; bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
              */
-            debt_balance: number;
+            debt_balance?: number | null;
             id: string;
             name: string;
             note: string;
@@ -1214,6 +1438,15 @@ export interface components {
             items: components["schemas"]["SupplierDto"][];
             /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
             next_cursor?: string | null;
+        };
+        SupplierPaymentRequest: {
+            /**
+             * Format: int64
+             * @description VND, lớn hơn 0; được phép trả vượt nợ.
+             */
+            amount: number;
+            method: components["schemas"]["PayMethodDto"];
+            note?: string | null;
         };
         UnitFactorDto: {
             /**
@@ -2330,6 +2563,202 @@ export interface operations {
                 content?: never;
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: {
+                supplier_id?: string;
+                /** @description `next_cursor` của trang trước. */
+                cursor?: string;
+                /** @description Số dòng mỗi trang, mặc định 50, tối đa 200. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseReturnPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePurchaseReturnRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseReturnDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu trả hàng */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseReturnDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu trả hàng */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseReturnDto"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3653,6 +4082,123 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    history: {
+        parameters: {
+            query?: {
+                /** @description `next_cursor` của trang trước. */
+                cursor?: string;
+                /** @description Số dòng mỗi trang, mặc định 50, tối đa 200. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description ID nhà cung cấp */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DebtPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    pay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID nhà cung cấp */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupplierPaymentRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashEntryDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

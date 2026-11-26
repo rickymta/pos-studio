@@ -9,6 +9,10 @@ use pos_core::purchasing::orders::{
     self, NewPurchase, NewPurchaseLine, PurchaseHeaderPatch, PurchaseLinePatch, PurchaseOrder,
     PurchaseQuery, PurchaseStatus,
 };
+use pos_core::purchasing::returns::{
+    self, NewPurchaseReturn, NewReturnLine, RefundMethod, ReturnQuery, ReturnStatus,
+};
+use pos_core::purchasing::supplier_debt::{self, SupplierPayment};
 use pos_core::testing::{SeedIds, actor_for, post_for_test, seeded_db};
 
 fn field_of(e: &CoreError) -> Option<&str> {
@@ -1150,4 +1154,623 @@ fn cancel_also_reverses_cost_adjust_rows() {
         1
     );
     assert!(ledger::verify_balances(&e.db, &owner).unwrap().is_empty());
+}
+
+// ===== Trả hàng NCC và công nợ NCC =====
+
+/// Phiếu nhập `qty` thùng giá `price`/thùng cho NCC, không trả đồng nào (ghi nợ toàn bộ).
+fn buy_on_debt(
+    e: &mut Env,
+    p: &str,
+    sup: &str,
+    qty: i64,
+    price: i64,
+    lot: Option<(&str, &str)>,
+) -> PurchaseOrder {
+    let owner = e.owner.clone();
+    let o = draft(e, Some(sup.to_string()));
+    let mut l = line(p, qty, Some(price));
+    if let Some((no, exp)) = lot {
+        l.lot_no = Some(no.into());
+        l.expiry_date = Some(exp.into());
+    }
+    let o = orders::add_line(&mut e.db, &owner, &o.id, l).unwrap();
+    orders::complete(&mut e.db, &owner, &o.id).unwrap()
+}
+
+fn debt_of(e: &Env, sup: &str) -> i64 {
+    e.db.conn()
+        .query_row(
+            "SELECT debt_balance FROM suppliers WHERE id = ?1",
+            [sup],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+fn rline(p: &str, unit: &str, lot: Option<&str>, qty: i64, price: i64) -> NewReturnLine {
+    NewReturnLine {
+        product_id: p.into(),
+        unit_id: unit.into(),
+        lot_id: lot.map(str::to_string),
+        qty_milli: qty,
+        unit_price: price,
+    }
+}
+
+fn new_return(
+    sup: &str,
+    order: Option<&str>,
+    method: RefundMethod,
+    lines: Vec<NewReturnLine>,
+) -> NewPurchaseReturn {
+    NewPurchaseReturn {
+        supplier_id: sup.into(),
+        purchase_order_id: order.map(str::to_string),
+        refund_method: method,
+        note: String::new(),
+        lines,
+    }
+}
+
+#[test]
+fn return_issues_at_average_cost_and_reduces_debt() {
+    let mut e = env();
+    let keeper = e.keeper.clone();
+    let p = product(&mut e, "Nước", false, &[]);
+    let chai = unit_id(&e, &p, "chai");
+    let sup = supplier(&mut e);
+    buy_on_debt(&mut e, &p, &sup, 1000, 240_000, None);
+    assert_eq!(cost_of(&e, &p), (24_000, 240_000));
+    assert_eq!(debt_of(&e, &sup), 240_000);
+
+    let r = returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(
+            &sup,
+            None,
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, None, 6000, 11_000)],
+        ),
+    )
+    .unwrap();
+    assert_eq!(r.status, ReturnStatus::Completed);
+    assert_eq!(r.total, Some(66_000));
+    assert!(r.code.starts_with("TN"));
+    // Kho giảm theo bình quân 10.000/chai (60.000), nợ giảm theo giá trả (66.000).
+    assert_eq!(cost_of(&e, &p), (18_000, 180_000));
+    assert_eq!(debt_of(&e, &sup), 174_000);
+    let (qty, value, kind): (i64, i64, String) =
+        e.db.conn()
+            .query_row(
+                "SELECT qty_delta_milli, value_delta, kind FROM stock_ledger \
+             WHERE ref_type = 'purchase_return' AND ref_id = ?1",
+                [&r.id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+    assert_eq!(
+        (qty, value, kind.as_str()),
+        (-6000, -60_000, "purchase_return")
+    );
+    let (base, cv): (i64, i64) =
+        e.db.conn()
+            .query_row(
+                "SELECT base_qty_milli, cost_value FROM purchase_return_lines WHERE return_id = ?1",
+                [&r.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+    assert_eq!((base, cv), (6000, 60_000));
+    assert_eq!(
+        count(
+            &e,
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'purchase_return.create'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &e,
+            "SELECT COUNT(*) FROM supplier_debt_ledger \
+             WHERE kind = 'purchase_return' AND delta = -66000"
+        ),
+        1
+    );
+    let owner = e.owner.clone();
+    assert!(ledger::verify_balances(&e.db, &owner).unwrap().is_empty());
+
+    // Quyền: thu ngân không trả hàng.
+    let cashier = actor_for(&e.db, &e.ids.cashier_user_id);
+    let err = returns::create(
+        &mut e.db,
+        &cashier,
+        new_return(
+            &sup,
+            None,
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, None, 1000, 1)],
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(denied(&err), Some("purchase.return"));
+    // Quy ra đơn vị cơ bản phải chia hết: 0,001 thùng = 24 chai... nhưng 1/1000 thùng x 24 = 24 ok;
+    // dùng hệ số lẻ để kiểm tra lỗi.
+    let thung = unit_id(&e, &p, "thùng");
+    e.db.conn()
+        .execute(
+            "UPDATE product_units SET factor_milli = 1500 WHERE id = ?1",
+            [&thung],
+        )
+        .unwrap();
+    let err = returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(
+            &sup,
+            None,
+            RefundMethod::Debt,
+            vec![rline(&p, &thung, None, 1, 1)],
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&err), Some("qty_milli"));
+}
+
+#[test]
+fn return_requires_lot_and_respects_lot_stock() {
+    let mut e = env();
+    let keeper = e.keeper.clone();
+    let p = product(&mut e, "Sữa", true, &[]);
+    let chai = unit_id(&e, &p, "chai");
+    let sup = supplier(&mut e);
+    buy_on_debt(&mut e, &p, &sup, 1000, 240_000, Some(("L1", "2027-06-30")));
+    let lot: String =
+        e.db.conn()
+            .query_row("SELECT id FROM lots WHERE product_id = ?1", [&p], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    let err = returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(
+            &sup,
+            None,
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, None, 1000, 10_000)],
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&err), Some("lot_id"));
+    let err = returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(
+            &sup,
+            None,
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, Some(&lot), 24_001, 10_000)],
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&err), Some("qty_milli"));
+    // Lỗi giữa chừng làm cả phiếu rollback.
+    let err = returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(
+            &sup,
+            None,
+            RefundMethod::Debt,
+            vec![
+                rline(&p, &chai, Some(&lot), 20_000, 10_000),
+                rline(&p, &chai, Some(&lot), 5000, 10_000),
+            ],
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&err), Some("qty_milli"));
+    assert_eq!(count(&e, "SELECT COUNT(*) FROM purchase_returns"), 0);
+    assert_eq!(cost_of(&e, &p), (24_000, 240_000));
+    // Trả đủ trong tồn lô thì được.
+    returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(
+            &sup,
+            None,
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, Some(&lot), 24_000, 10_000)],
+        ),
+    )
+    .unwrap();
+    assert_eq!(cost_of(&e, &p), (0, 0));
+}
+
+#[test]
+fn return_against_order_capped_by_received_minus_returned() {
+    let mut e = env();
+    let keeper = e.keeper.clone();
+    let p = product(&mut e, "Nước", false, &[]);
+    let chai = unit_id(&e, &p, "chai");
+    let sup = supplier(&mut e);
+    let other = {
+        let owner = e.owner.clone();
+        suppliers::create(
+            &mut e.db,
+            &owner,
+            NewSupplier {
+                name: "NCC khác".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+    };
+    let o = buy_on_debt(&mut e, &p, &sup, 1000, 240_000, None);
+    // Phiếu nhập khác để tồn đủ, nhưng phiếu được chọn mới là giới hạn.
+    buy_on_debt(&mut e, &p, &sup, 1000, 240_000, None);
+    returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(
+            &sup,
+            Some(&o.id),
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, None, 20_000, 10_000)],
+        ),
+    )
+    .unwrap();
+    let err = returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(
+            &sup,
+            Some(&o.id),
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, None, 5000, 10_000)],
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&err), Some("qty_milli"));
+    returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(
+            &sup,
+            Some(&o.id),
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, None, 4000, 10_000)],
+        ),
+    )
+    .unwrap();
+    // Sai NCC, phiếu nháp.
+    let err = returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(
+            &other,
+            Some(&o.id),
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, None, 1000, 1)],
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&err), Some("purchase_order_id"));
+    let d = draft(&mut e, Some(sup.clone()));
+    let err = returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(
+            &sup,
+            Some(&d.id),
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, None, 1000, 1)],
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&err), Some("purchase_order_id"));
+}
+
+#[test]
+fn cash_refund_creates_receipt_and_cancel_writes_opposite_entry() {
+    let mut e = env();
+    let (keeper, owner) = (e.keeper.clone(), e.owner.clone());
+    let p = product(&mut e, "Nước", false, &[]);
+    let chai = unit_id(&e, &p, "chai");
+    let sup = supplier(&mut e);
+    buy_on_debt(&mut e, &p, &sup, 1000, 240_000, None);
+    let r = returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(
+            &sup,
+            None,
+            RefundMethod::Cash,
+            vec![rline(&p, &chai, None, 2000, 12_000)],
+        ),
+    )
+    .unwrap();
+    let (code, kind, method, amount): (String, String, String, i64) =
+        e.db.conn()
+            .query_row(
+                "SELECT code, kind, method, amount FROM cash_entries \
+             WHERE category = 'purchase_return' AND ref_id = ?1",
+                [&r.id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+    assert!(code.starts_with("PT"));
+    assert_eq!(
+        (kind.as_str(), method.as_str(), amount),
+        ("receipt", "cash", 24_000)
+    );
+    // Hoàn tiền mặt không đụng công nợ.
+    assert_eq!(debt_of(&e, &sup), 240_000);
+
+    // Thủ kho không có purchase.complete nên không huỷ được.
+    let err = returns::cancel(&mut e.db, &keeper, &r.id).unwrap_err();
+    assert_eq!(denied(&err), Some("purchase.complete"));
+    let c = returns::cancel(&mut e.db, &owner, &r.id).unwrap();
+    assert_eq!(c.status, ReturnStatus::Cancelled);
+    let (n, code2): (i64, String) =
+        e.db.conn()
+            .query_row(
+                "SELECT COUNT(*), MAX(code) FROM cash_entries \
+             WHERE category = 'purchase_return' AND kind = 'payment' AND amount = 24000 \
+             AND ref_id = ?1",
+                [&r.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+    assert_eq!(n, 1);
+    assert!(code2.starts_with("PC"));
+    // Không xoá dòng quỹ nào.
+    assert_eq!(
+        count(
+            &e,
+            "SELECT COUNT(*) FROM cash_entries WHERE deleted_at IS NOT NULL"
+        ),
+        0
+    );
+    let err = returns::cancel(&mut e.db, &owner, &r.id).unwrap_err();
+    assert_eq!(field_of(&err), Some("status"));
+}
+
+#[test]
+fn cancel_return_restores_stock_value_and_debt() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    let p = product(&mut e, "Nước", false, &[]);
+    let chai = unit_id(&e, &p, "chai");
+    let thung = unit_id(&e, &p, "thùng");
+    let sup = supplier(&mut e);
+    buy_on_debt(&mut e, &p, &sup, 1000, 240_000, None);
+    buy_on_debt(&mut e, &p, &sup, 1000, 360_000, None);
+    let before = (cost_of(&e, &p), debt_of(&e, &sup));
+    assert_eq!(before, ((48_000, 600_000), 600_000));
+
+    let r = returns::create(
+        &mut e.db,
+        &owner,
+        new_return(
+            &sup,
+            None,
+            RefundMethod::Debt,
+            vec![
+                rline(&p, &chai, None, 10_000, 13_000),
+                rline(&p, &thung, None, 1000, 300_000),
+            ],
+        ),
+    )
+    .unwrap();
+    assert_eq!(r.total, Some(130_000 + 300_000));
+    assert_ne!(cost_of(&e, &p), before.0);
+    // Hệ số đơn vị đổi sau khi trả: huỷ vẫn dùng số lượng cơ sở đã lưu.
+    e.db.conn()
+        .execute(
+            "UPDATE product_units SET factor_milli = 12000 WHERE id = ?1",
+            [&thung],
+        )
+        .unwrap();
+    let c = returns::cancel(&mut e.db, &owner, &r.id).unwrap();
+    assert_eq!(c.status, ReturnStatus::Cancelled);
+    assert_eq!((cost_of(&e, &p), debt_of(&e, &sup)), before);
+    let lot_qty: i64 =
+        e.db.conn()
+            .query_row(
+                "SELECT qty_milli FROM stock_lots WHERE product_id = ?1",
+                [&p],
+                |x| x.get(0),
+            )
+            .unwrap();
+    assert_eq!(lot_qty, 48_000);
+    assert_eq!(
+        count(
+            &e,
+            "SELECT COUNT(*) FROM stock_ledger WHERE kind = 'purchase_return_cancel'"
+        ),
+        2
+    );
+    assert_eq!(
+        count(
+            &e,
+            "SELECT COUNT(*) FROM supplier_debt_ledger \
+             WHERE kind = 'purchase_return_cancel' AND delta = 430000"
+        ),
+        1
+    );
+    assert!(ledger::verify_balances(&e.db, &owner).unwrap().is_empty());
+    let got = returns::get(&e.db, &owner, &r.id).unwrap();
+    assert_eq!(got.status, ReturnStatus::Cancelled);
+    let page = returns::list(
+        &e.db,
+        &owner,
+        ReturnQuery {
+            supplier_id: Some(sup),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(page.items.len(), 1);
+}
+
+#[test]
+fn supplier_payment_and_history_running_balance() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    let p = product(&mut e, "Nước", false, &[]);
+    let sup = supplier(&mut e);
+    buy_on_debt(&mut e, &p, &sup, 1000, 500_000, None);
+    let entry = supplier_debt::pay(
+        &mut e.db,
+        &owner,
+        &sup,
+        SupplierPayment {
+            amount: 200_000,
+            method: PayMethod::Transfer,
+            note: "Trả đợt 1".into(),
+        },
+    )
+    .unwrap();
+    assert!(entry.code.starts_with("PC"));
+    assert_eq!(entry.category, "supplier_payment");
+    assert_eq!(debt_of(&e, &sup), 300_000);
+
+    let h = supplier_debt::history(&e.db, &owner, &sup, None, 50).unwrap();
+    let rows: Vec<(&str, i64, i64)> = h
+        .items
+        .iter()
+        .map(|d| (d.kind.as_str(), d.delta, d.balance_after))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("payment", -200_000, 300_000),
+            ("purchase", 500_000, 500_000)
+        ]
+    );
+    assert_eq!(h.items[0].ref_code.as_deref(), Some(entry.code.as_str()));
+    assert!(h.items[1].ref_code.as_deref().unwrap().starts_with("PN"));
+    // Phân trang giữ đúng số dư.
+    let first = supplier_debt::history(&e.db, &owner, &sup, None, 1).unwrap();
+    assert_eq!(first.items[0].balance_after, 300_000);
+    let second =
+        supplier_debt::history(&e.db, &owner, &sup, first.next_cursor.as_deref(), 1).unwrap();
+    assert_eq!(second.items[0].balance_after, 500_000);
+
+    // Trả vượt nợ: số dư âm.
+    supplier_debt::pay(
+        &mut e.db,
+        &owner,
+        &sup,
+        SupplierPayment {
+            amount: 400_000,
+            method: PayMethod::Cash,
+            note: String::new(),
+        },
+    )
+    .unwrap();
+    assert_eq!(debt_of(&e, &sup), -100_000);
+    for bad_amount in [0, -5, 1_000_000_000_001] {
+        let err = supplier_debt::pay(
+            &mut e.db,
+            &owner,
+            &sup,
+            SupplierPayment {
+                amount: bad_amount,
+                method: PayMethod::Cash,
+                note: String::new(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(field_of(&err), Some("amount"));
+    }
+
+    let cashier = actor_for(&e.db, &e.ids.cashier_user_id);
+    let err = supplier_debt::history(&e.db, &cashier, &sup, None, 50).unwrap_err();
+    assert!(matches!(err, CoreError::PermissionDenied { .. }), "{err:?}");
+    let err = supplier_debt::pay(
+        &mut e.db,
+        &cashier,
+        &sup,
+        SupplierPayment {
+            amount: 1,
+            method: PayMethod::Cash,
+            note: String::new(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(denied(&err), Some("partner.debt"));
+    let err = supplier_debt::history(&e.db, &owner, "khong-co", None, 50).unwrap_err();
+    assert!(matches!(err, CoreError::NotFound));
+}
+
+#[test]
+fn order_with_return_cannot_be_cancelled() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    let p = product(&mut e, "Nước", false, &[]);
+    let chai = unit_id(&e, &p, "chai");
+    let sup = supplier(&mut e);
+    let o = buy_on_debt(&mut e, &p, &sup, 1000, 240_000, None);
+    let r = returns::create(
+        &mut e.db,
+        &owner,
+        new_return(
+            &sup,
+            Some(&o.id),
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, None, 1000, 10_000)],
+        ),
+    )
+    .unwrap();
+    let err = orders::cancel(&mut e.db, &owner, &o.id).unwrap_err();
+    assert_eq!(field_of(&err), Some("status"));
+    assert!(reason_of(&err).contains("trả hàng"), "{err:?}");
+    // Huỷ phiếu trả thì phiếu nhập huỷ được.
+    returns::cancel(&mut e.db, &owner, &r.id).unwrap();
+    orders::cancel(&mut e.db, &owner, &o.id).unwrap();
+    assert_eq!(debt_of(&e, &sup), 0);
+    assert_eq!(cost_of(&e, &p), (0, 0));
+}
+
+#[test]
+fn return_amounts_hidden_without_view_cost() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    let p = product(&mut e, "Nước", false, &[]);
+    let chai = unit_id(&e, &p, "chai");
+    let sup = supplier(&mut e);
+    buy_on_debt(&mut e, &p, &sup, 1000, 240_000, None);
+    let r = returns::create(
+        &mut e.db,
+        &owner,
+        new_return(
+            &sup,
+            None,
+            RefundMethod::Debt,
+            vec![rline(&p, &chai, None, 1000, 10_000)],
+        ),
+    )
+    .unwrap();
+    // Thu ngân xem phiếu trả qua purchase.complete? Không có; cấp riêng purchase.return, không có view_cost.
+    e.db.conn()
+        .execute(
+            "DELETE FROM role_permissions WHERE role_id = ?1 AND permission = 'product.view_cost'",
+            [&e.ids.warehouse_role_id],
+        )
+        .unwrap();
+    let blind = actor_for(&e.db, &e.ids.warehouse_user_id);
+    let got = returns::get(&e.db, &blind, &r.id).unwrap();
+    assert_eq!(got.total, None);
+    assert!(
+        got.lines
+            .iter()
+            .all(|l| l.unit_price.is_none() && l.line_total.is_none())
+    );
+    let page = returns::list(&e.db, &blind, ReturnQuery::default()).unwrap();
+    assert_eq!(page.items[0].total, None);
 }

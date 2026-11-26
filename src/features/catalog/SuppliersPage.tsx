@@ -243,7 +243,7 @@ function SuppliersContent() {
                 <td className="px-3 py-2">{s.phone}</td>
                 <td className="px-3 py-2">{s.address}</td>
                 <td className="px-3 py-2">{s.tax_code}</td>
-                <td className="px-3 py-2 text-right">{formatVnd(s.debt_balance)}</td>
+                <td className="px-3 py-2 text-right">{s.debt_balance == null ? "—" : formatVnd(s.debt_balance)}</td>
                 <td className="px-3 py-1 text-right">
                   {canEdit && (
                     <>

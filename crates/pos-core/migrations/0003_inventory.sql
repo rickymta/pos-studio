@@ -92,7 +92,8 @@ CREATE TABLE supplier_debt_ledger (
     supplier_id       TEXT NOT NULL REFERENCES suppliers(id),
     delta             INTEGER NOT NULL,
     kind              TEXT NOT NULL CHECK (kind IN (
-        'opening', 'purchase', 'purchase_return', 'payment', 'purchase_cancel')),
+        'opening', 'purchase', 'purchase_return', 'payment', 'purchase_cancel',
+        'purchase_return_cancel')),
     ref_type          TEXT,
     ref_id            TEXT,
     note              TEXT NOT NULL DEFAULT ''

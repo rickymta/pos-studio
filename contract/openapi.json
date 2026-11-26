@@ -1557,6 +1557,307 @@
         ]
       }
     },
+    "/api/v1/purchase-returns": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Danh sách phiếu trả hàng NCC, mới nhất trước; cần quyền `purchase.return` hoặc\n`purchase.complete`. `total` chỉ có khi có `product.view_cost`.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "supplier_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseReturnPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Tạo phiếu trả hàng NCC (hoàn thành ngay): xuất kho theo giá vốn bình quân, rồi trừ công nợ\nhoặc ghi phiếu thu. Cần quyền `purchase.return`. Hàng theo lô phải có `lot_id`; trả theo\nphiếu nhập thì không vượt số đã nhập trừ đã trả (`VALIDATION_FAILED`, trường `qty_milli`).",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePurchaseReturnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseReturnDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/purchase-returns/{id}": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Chi tiết phiếu trả hàng NCC; cần quyền `purchase.return` hoặc `purchase.complete`.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu trả hàng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseReturnDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/purchase-returns/{id}/cancel": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Huỷ phiếu trả hàng: nhập lại kho đúng phần giá trị đã xuất, đảo công nợ hoặc ghi phiếu chi\nngược. Cần quyền `purchase.complete`.",
+        "operationId": "cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu trả hàng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseReturnDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/purchases": {
       "get": {
         "tags": [
@@ -3620,6 +3921,193 @@
         ]
       }
     },
+    "/api/v1/suppliers/{id}/debt": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Lịch sử công nợ NCC, mới nhất trước, kèm số dư sau mỗi bút toán. Cần quyền `partner.view` và\n`product.view_cost`.",
+        "operationId": "history",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID nhà cung cấp",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebtPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/suppliers/{id}/payments": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Trả nợ NCC: ghi phiếu chi và bút toán công nợ. Cần quyền `partner.debt`. Được phép trả vượt\nnợ (số dư âm: NCC nợ lại cửa hàng).",
+        "operationId": "pay",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID nhà cung cấp",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplierPaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashEntryDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/users": {
       "get": {
         "tags": [
@@ -4112,6 +4600,44 @@
           }
         }
       },
+      "CashEntryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "kind",
+          "method",
+          "amount",
+          "category",
+          "entry_date"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "category": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "entry_date": {
+            "type": "string",
+            "description": "`YYYY-MM-DD` theo giờ máy."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`receipt` (phiếu thu) hoặc `payment` (phiếu chi)."
+          },
+          "method": {
+            "$ref": "#/components/schemas/PayMethodDto"
+          }
+        }
+      },
       "CategoryDto": {
         "type": "object",
         "required": [
@@ -4205,6 +4731,41 @@
           }
         }
       },
+      "CreatePurchaseReturnRequest": {
+        "type": "object",
+        "required": [
+          "supplier_id",
+          "refund_method",
+          "lines"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReturnLineRequest"
+            }
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purchase_order_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trả theo phiếu nhập đã hoàn thành của cùng NCC; số lượng bị chặn bởi đã nhập trừ đã trả."
+          },
+          "refund_method": {
+            "$ref": "#/components/schemas/RefundMethodDto"
+          },
+          "supplier_id": {
+            "type": "string"
+          }
+        }
+      },
       "CreateRoleRequest": {
         "type": "object",
         "required": [
@@ -4291,6 +4852,80 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "DebtEntryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "kind",
+          "delta",
+          "balance_after",
+          "note"
+        ],
+        "properties": {
+          "balance_after": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "delta": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`> 0` là cửa hàng nợ thêm NCC."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`opening`, `purchase`, `purchase_return`, `payment`, `purchase_cancel`,\n`purchase_return_cancel`."
+          },
+          "note": {
+            "type": "string"
+          },
+          "ref_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DebtPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DebtEntryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
           }
         }
       },
@@ -5245,6 +5880,93 @@
           }
         }
       },
+      "PurchaseReturnDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "status",
+          "supplier_id",
+          "supplier_name",
+          "refund_method",
+          "note",
+          "lines",
+          "created_at"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReturnLineDto"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "purchase_order_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purchase_order_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refund_method": {
+            "$ref": "#/components/schemas/RefundMethodDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReturnStatusDto"
+          },
+          "supplier_id": {
+            "type": "string"
+          },
+          "supplier_name": {
+            "type": "string"
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
+          }
+        }
+      },
+      "PurchaseReturnPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReturnSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
       "PurchaseStatusDto": {
         "type": "string",
         "enum": [
@@ -5301,6 +6023,14 @@
           }
         }
       },
+      "RefundMethodDto": {
+        "type": "string",
+        "enum": [
+          "debt",
+          "cash",
+          "transfer"
+        ]
+      },
       "ReorderImagesRequest": {
         "type": "object",
         "description": "Thân của `PUT /products/{id}/images/order`.",
@@ -5314,6 +6044,169 @@
               "type": "string"
             },
             "description": "Đủ mọi id ảnh của sản phẩm; ảnh đứng đầu là ảnh đại diện."
+          }
+        }
+      },
+      "ReturnLineDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "sku",
+          "product_name",
+          "unit_id",
+          "unit_name",
+          "qty_milli"
+        ],
+        "properties": {
+          "expiry_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "line_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "lot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lot_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": "string"
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "unit_id": {
+            "type": "string"
+          },
+          "unit_name": {
+            "type": "string"
+          },
+          "unit_price": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`unit_price` và `line_total` bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
+          }
+        }
+      },
+      "ReturnLineRequest": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "unit_id",
+          "qty_milli",
+          "unit_price"
+        ],
+        "properties": {
+          "lot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bắt buộc với hàng theo lô; không được có với hàng không theo lô."
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unit_id": {
+            "type": "string"
+          },
+          "unit_price": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Giá trả theo đơn vị `unit_id` (VND)."
+          }
+        }
+      },
+      "ReturnStatusDto": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "cancelled"
+        ]
+      },
+      "ReturnSummaryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "status",
+          "supplier_id",
+          "supplier_name",
+          "refund_method",
+          "line_count",
+          "created_at"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "line_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "purchase_order_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refund_method": {
+            "$ref": "#/components/schemas/RefundMethodDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReturnStatusDto"
+          },
+          "supplier_id": {
+            "type": "string"
+          },
+          "supplier_name": {
+            "type": "string"
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
           }
         }
       },
@@ -5565,8 +6458,7 @@
           "name",
           "phone",
           "address",
-          "note",
-          "debt_balance"
+          "note"
         ],
         "properties": {
           "address": {
@@ -5576,9 +6468,12 @@
             "type": "string"
           },
           "debt_balance": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "Chỉ đọc; ở M1 luôn bằng 0."
+            "description": "Chỉ đọc; bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
           },
           "id": {
             "type": "string"
@@ -5618,6 +6513,29 @@
               "null"
             ],
             "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
+      "SupplierPaymentRequest": {
+        "type": "object",
+        "required": [
+          "amount",
+          "method"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "VND, lớn hơn 0; được phép trả vượt nợ."
+          },
+          "method": {
+            "$ref": "#/components/schemas/PayMethodDto"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

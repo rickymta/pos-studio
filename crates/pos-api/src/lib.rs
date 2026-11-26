@@ -150,6 +150,12 @@ impl Modify for SecuritySchemes {
         routes::purchases::remove_line,
         routes::purchases::complete,
         routes::purchases::cancel,
+        routes::purchase_returns::list,
+        routes::purchase_returns::create,
+        routes::purchase_returns::get,
+        routes::purchase_returns::cancel,
+        routes::supplier_debt::pay,
+        routes::supplier_debt::history,
     ),
     components(schemas(
         error::ErrorBody,
@@ -214,6 +220,18 @@ impl Modify for SecuritySchemes {
         dto::AddPurchaseLineRequest,
         dto::ScanPurchaseRequest,
         dto::UpdatePurchaseLineRequest,
+        dto::RefundMethodDto,
+        dto::ReturnStatusDto,
+        dto::ReturnLineDto,
+        dto::PurchaseReturnDto,
+        dto::ReturnSummaryDto,
+        dto::PurchaseReturnPage,
+        dto::ReturnLineRequest,
+        dto::CreatePurchaseReturnRequest,
+        dto::SupplierPaymentRequest,
+        dto::CashEntryDto,
+        dto::DebtEntryDto,
+        dto::DebtPage,
     )),
     modifiers(&SecuritySchemes)
 )]
@@ -257,8 +275,8 @@ async fn not_found() -> ApiError {
 
 pub fn build_router(state: AppState) -> Router {
     use routes::{
-        auth, categories, health, images, industries, products, purchases, roles, setup, stock,
-        store, suppliers, users,
+        auth, categories, health, images, industries, products, purchase_returns, purchases, roles,
+        setup, stock, store, supplier_debt, suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -352,6 +370,17 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/purchases/{id}/complete", post(purchases::complete))
         .route("/api/v1/purchases/{id}/cancel", post(purchases::cancel))
+        .route(
+            "/api/v1/purchase-returns",
+            get(purchase_returns::list).post(purchase_returns::create),
+        )
+        .route("/api/v1/purchase-returns/{id}", get(purchase_returns::get))
+        .route(
+            "/api/v1/purchase-returns/{id}/cancel",
+            post(purchase_returns::cancel),
+        )
+        .route("/api/v1/suppliers/{id}/payments", post(supplier_debt::pay))
+        .route("/api/v1/suppliers/{id}/debt", get(supplier_debt::history))
         .fallback(not_found)
         .layer(cors())
         .with_state(state)

@@ -22,8 +22,8 @@ pub struct Supplier {
     pub address: String,
     pub tax_code: Option<String>,
     pub note: String,
-    /// Chỉ đọc; ở M1 luôn bằng 0.
-    pub debt_balance: i64,
+    /// Chỉ đọc; bỏ (`None`) khi người xem thiếu `product.view_cost`.
+    pub debt_balance: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -58,7 +58,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Supplier> {
         address: r.get(4)?,
         tax_code: r.get(5)?,
         note: r.get(6)?,
-        debt_balance: r.get(7)?,
+        debt_balance: Some(r.get(7)?),
     })
 }
 
@@ -112,9 +112,17 @@ fn code_taken(conn: &Connection, code: &str) -> Result<bool, CoreError> {
     Ok(n > 0)
 }
 
+/// Công nợ là thông tin tài chính: bỏ khi người xem thiếu `product.view_cost` (M2-R3).
+fn redact(mut s: Supplier, actor: &Actor) -> Supplier {
+    if !actor.permissions.contains(&Permission::ProductViewCost) {
+        s.debt_balance = None;
+    }
+    s
+}
+
 pub fn get(db: &Db, actor: &Actor, id: &str) -> Result<Supplier, CoreError> {
     actor.require(Permission::PartnerView)?;
-    load(db.conn(), id)
+    Ok(redact(load(db.conn(), id)?, actor))
 }
 
 /// Danh sách theo `code` tăng dần, phân trang bằng cursor. `q` tìm theo tên, mã, số điện thoại.
@@ -150,6 +158,7 @@ pub fn list(
     } else {
         None
     };
+    let items = items.into_iter().map(|s| redact(s, actor)).collect();
     Ok(Page { items, next_cursor })
 }
 
@@ -211,7 +220,7 @@ pub fn create(db: &mut Db, actor: &Actor, new: NewSupplier) -> Result<Supplier, 
             Some(audit_json(&after)),
         )
     })?;
-    load(db.conn(), &id)
+    Ok(redact(load(db.conn(), &id)?, actor))
 }
 
 pub fn update(
@@ -277,7 +286,7 @@ pub fn update(
             Some(audit_json(&after)),
         )
     })?;
-    load(db.conn(), id)
+    Ok(redact(load(db.conn(), id)?, actor))
 }
 
 pub fn delete(db: &mut Db, actor: &Actor, id: &str) -> Result<(), CoreError> {

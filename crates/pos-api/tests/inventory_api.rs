@@ -445,3 +445,201 @@ async fn purchase_money_fields_omitted_without_view_cost() {
     }
     assert_eq!(line["qty_milli"], 1000);
 }
+
+#[tokio::test]
+async fn purchase_return_and_supplier_debt_over_http() {
+    let app = TestApp::new();
+    let product_id = {
+        let mut db = app.db.lock().unwrap();
+        let owner = actor_for(&db, &app.ids.owner_user_id);
+        products::create(&mut db, &owner, product_input("Nước suối"))
+            .unwrap()
+            .id
+    };
+    let chu = app.login("chu").await;
+    let kho = app.login("thu_kho").await;
+    let ngan = app.login("thu_ngan").await;
+
+    let (status, sup) = app
+        .call(
+            Method::POST,
+            "/api/v1/suppliers",
+            Some(json!({"name": "Công ty Nước Mát"})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{sup}");
+    let sup_id = sup["id"].as_str().unwrap().to_string();
+
+    // Nhập 10 chai x 5.000 = 50.000, ghi nợ toàn bộ.
+    let (_, order) = app
+        .call(
+            Method::POST,
+            "/api/v1/purchases",
+            Some(json!({"supplier_id": sup_id})),
+            Some(&chu),
+        )
+        .await;
+    let order_id = order["id"].as_str().unwrap().to_string();
+    let (status, body) = app
+        .call(
+            Method::POST,
+            &format!("/api/v1/purchases/{order_id}/lines"),
+            Some(json!({"product_id": product_id, "qty_milli": 10_000})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let unit_id = body["lines"][0]["unit_id"].as_str().unwrap().to_string();
+    let (status, body) = app
+        .call(
+            Method::POST,
+            &format!("/api/v1/purchases/{order_id}/complete"),
+            None,
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Thu ngân không trả hàng được.
+    let req = json!({
+        "supplier_id": sup_id,
+        "purchase_order_id": order_id,
+        "refund_method": "debt",
+        "lines": [{"product_id": product_id, "unit_id": unit_id, "qty_milli": 4000, "unit_price": 6_000}],
+    });
+    let (status, body) = app
+        .call(
+            Method::POST,
+            "/api/v1/purchase-returns",
+            Some(req.clone()),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (status, ret) = app
+        .call(
+            Method::POST,
+            "/api/v1/purchase-returns",
+            Some(req.clone()),
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{ret}");
+    assert_eq!(ret["code"], "TN000001");
+    assert_eq!(ret["status"], "completed");
+    assert_eq!(ret["total"], 24_000);
+    assert_eq!(ret["refund_method"], "debt");
+    assert_eq!(ret["purchase_order_code"], "PN000001");
+    let ret_id = ret["id"].as_str().unwrap().to_string();
+
+    // Vượt số đã nhập trừ đã trả: 6 chai còn lại, trả thêm 7.
+    let mut over = req.clone();
+    over["lines"][0]["qty_milli"] = json!(7000);
+    let (status, body) = app
+        .call(
+            Method::POST,
+            "/api/v1/purchase-returns",
+            Some(over),
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["details"]["field"], "qty_milli");
+
+    let (status, body) = app
+        .call(
+            Method::GET,
+            &format!("/api/v1/purchase-returns/{ret_id}"),
+            None,
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["lines"][0]["unit_price"], 6_000);
+    let (status, body) = app
+        .call(
+            Method::GET,
+            &format!("/api/v1/purchase-returns?supplier_id={sup_id}"),
+            None,
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"].as_array().unwrap().len(), 1);
+
+    // Công nợ: 50.000 - 24.000 = 26.000; trả 10.000 còn 16.000.
+    let pay_path = format!("/api/v1/suppliers/{sup_id}/payments");
+    let pay = json!({"amount": 10_000, "method": "cash", "note": "Trả bớt"});
+    let (status, body) = app
+        .call(Method::POST, &pay_path, Some(pay.clone()), Some(&kho))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = app
+        .call(Method::POST, &pay_path, Some(pay), Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["category"], "supplier_payment");
+    assert_eq!(body["kind"], "payment");
+    assert!(body["code"].as_str().unwrap().starts_with("PC"));
+    let (status, body) = app
+        .call(
+            Method::POST,
+            &pay_path,
+            Some(json!({"amount": 0, "method": "cash"})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["details"]["field"], "amount");
+
+    let debt_path = format!("/api/v1/suppliers/{sup_id}/debt");
+    let (status, body) = app.call(Method::GET, &debt_path, None, Some(&chu)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = body["items"].as_array().unwrap();
+    let kinds: Vec<(&str, i64)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r["kind"].as_str().unwrap(),
+                r["balance_after"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("payment", 16_000),
+            ("purchase_return", 26_000),
+            ("purchase", 50_000)
+        ]
+    );
+    assert!(rows[1]["ref_code"].as_str().unwrap().starts_with("TN"));
+    let (status, body) = app.call(Method::GET, &debt_path, None, Some(&ngan)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // Huỷ phiếu trả: thủ kho không có purchase.complete.
+    let cancel_path = format!("/api/v1/purchase-returns/{ret_id}/cancel");
+    let (status, body) = app.call(Method::POST, &cancel_path, None, Some(&kho)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = app.call(Method::POST, &cancel_path, None, Some(&chu)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "cancelled");
+    let (status, body) = app.call(Method::POST, &cancel_path, None, Some(&chu)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["details"]["field"], "status");
+    let (_, body) = app.call(Method::GET, &debt_path, None, Some(&chu)).await;
+    assert_eq!(body["items"][0]["kind"], "purchase_return_cancel");
+    assert_eq!(body["items"][0]["balance_after"], 40_000);
+    let (status, body) = app
+        .call(
+            Method::GET,
+            &format!("/api/v1/suppliers/{sup_id}"),
+            None,
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["debt_balance"], 40_000);
+}

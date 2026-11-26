@@ -5,7 +5,7 @@ use pos_core::auth::session::LoginOutput;
 use pos_core::auth::setup::SetupOutput;
 use pos_core::auth::users::UserInfo;
 use pos_core::auth::{Actor, Permission};
-use pos_core::cash::PayMethod;
+use pos_core::cash::{CashEntry, PayMethod};
 use pos_core::catalog::Page;
 use pos_core::catalog::categories::Category;
 use pos_core::catalog::industries::Industry;
@@ -17,6 +17,10 @@ use pos_core::inventory::ledger::BalanceMismatch;
 use pos_core::inventory::settings::InventorySettings;
 use pos_core::inventory::stock::{ExpiringLot, LedgerEntry, LotStatus, LotStock, StockRow};
 use pos_core::purchasing::orders::{PurchaseLine, PurchaseOrder, PurchaseStatus, PurchaseSummary};
+use pos_core::purchasing::returns::{
+    PurchaseReturn, RefundMethod, ReturnLine, ReturnStatus, ReturnSummary,
+};
+use pos_core::purchasing::supplier_debt::DebtEntry;
 use pos_core::store::StoreInfo;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -343,8 +347,9 @@ pub struct SupplierDto {
     pub address: String,
     pub tax_code: Option<String>,
     pub note: String,
-    /// Chỉ đọc; ở M1 luôn bằng 0.
-    pub debt_balance: i64,
+    /// Chỉ đọc; bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub debt_balance: Option<i64>,
 }
 
 impl From<Supplier> for SupplierDto {
@@ -1173,4 +1178,279 @@ pub struct UpdatePurchaseLineRequest {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<String>, nullable)]
     pub expiry_date: Option<Option<String>>,
+}
+
+// ===== Trả hàng NCC và công nợ NCC =====
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RefundMethodDto {
+    /// Trừ vào công nợ NCC.
+    Debt,
+    Cash,
+    Transfer,
+}
+
+impl From<RefundMethod> for RefundMethodDto {
+    fn from(m: RefundMethod) -> Self {
+        match m {
+            RefundMethod::Debt => RefundMethodDto::Debt,
+            RefundMethod::Cash => RefundMethodDto::Cash,
+            RefundMethod::Transfer => RefundMethodDto::Transfer,
+        }
+    }
+}
+
+impl From<RefundMethodDto> for RefundMethod {
+    fn from(m: RefundMethodDto) -> Self {
+        match m {
+            RefundMethodDto::Debt => RefundMethod::Debt,
+            RefundMethodDto::Cash => RefundMethod::Cash,
+            RefundMethodDto::Transfer => RefundMethod::Transfer,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReturnStatusDto {
+    Completed,
+    Cancelled,
+}
+
+impl From<ReturnStatus> for ReturnStatusDto {
+    fn from(s: ReturnStatus) -> Self {
+        match s {
+            ReturnStatus::Completed => ReturnStatusDto::Completed,
+            ReturnStatus::Cancelled => ReturnStatusDto::Cancelled,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReturnLineDto {
+    pub id: String,
+    pub product_id: String,
+    pub sku: String,
+    pub product_name: String,
+    pub unit_id: String,
+    pub unit_name: String,
+    pub lot_id: Option<String>,
+    pub lot_no: Option<String>,
+    pub expiry_date: Option<String>,
+    pub qty_milli: i64,
+    /// `unit_price` và `line_total` bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_price: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_total: Option<i64>,
+}
+
+impl From<ReturnLine> for ReturnLineDto {
+    fn from(l: ReturnLine) -> Self {
+        ReturnLineDto {
+            id: l.id,
+            product_id: l.product_id,
+            sku: l.sku,
+            product_name: l.product_name,
+            unit_id: l.unit_id,
+            unit_name: l.unit_name,
+            lot_id: l.lot_id,
+            lot_no: l.lot_no,
+            expiry_date: l.expiry_date,
+            qty_milli: l.qty_milli,
+            unit_price: l.unit_price,
+            line_total: l.line_total,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PurchaseReturnDto {
+    pub id: String,
+    pub code: String,
+    pub status: ReturnStatusDto,
+    pub supplier_id: String,
+    pub supplier_name: String,
+    pub purchase_order_id: Option<String>,
+    pub purchase_order_code: Option<String>,
+    /// Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<i64>,
+    pub refund_method: RefundMethodDto,
+    pub note: String,
+    pub lines: Vec<ReturnLineDto>,
+    pub created_at: String,
+}
+
+impl From<PurchaseReturn> for PurchaseReturnDto {
+    fn from(r: PurchaseReturn) -> Self {
+        PurchaseReturnDto {
+            id: r.id,
+            code: r.code,
+            status: r.status.into(),
+            supplier_id: r.supplier_id,
+            supplier_name: r.supplier_name,
+            purchase_order_id: r.purchase_order_id,
+            purchase_order_code: r.purchase_order_code,
+            total: r.total,
+            refund_method: r.refund_method.into(),
+            note: r.note,
+            lines: r.lines.into_iter().map(Into::into).collect(),
+            created_at: r.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReturnSummaryDto {
+    pub id: String,
+    pub code: String,
+    pub status: ReturnStatusDto,
+    pub supplier_id: String,
+    pub supplier_name: String,
+    pub purchase_order_code: Option<String>,
+    /// Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<i64>,
+    pub refund_method: RefundMethodDto,
+    pub line_count: i64,
+    pub created_at: String,
+}
+
+impl From<ReturnSummary> for ReturnSummaryDto {
+    fn from(s: ReturnSummary) -> Self {
+        ReturnSummaryDto {
+            id: s.id,
+            code: s.code,
+            status: s.status.into(),
+            supplier_id: s.supplier_id,
+            supplier_name: s.supplier_name,
+            purchase_order_code: s.purchase_order_code,
+            total: s.total,
+            refund_method: s.refund_method.into(),
+            line_count: s.line_count,
+            created_at: s.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PurchaseReturnPage {
+    pub items: Vec<ReturnSummaryDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<ReturnSummary>> for PurchaseReturnPage {
+    fn from(p: Page<ReturnSummary>) -> Self {
+        PurchaseReturnPage {
+            items: p.items.into_iter().map(Into::into).collect(),
+            next_cursor: p.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ReturnLineRequest {
+    pub product_id: String,
+    pub unit_id: String,
+    /// Bắt buộc với hàng theo lô; không được có với hàng không theo lô.
+    pub lot_id: Option<String>,
+    pub qty_milli: i64,
+    /// Giá trả theo đơn vị `unit_id` (VND).
+    pub unit_price: i64,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreatePurchaseReturnRequest {
+    pub supplier_id: String,
+    /// Trả theo phiếu nhập đã hoàn thành của cùng NCC; số lượng bị chặn bởi đã nhập trừ đã trả.
+    pub purchase_order_id: Option<String>,
+    pub refund_method: RefundMethodDto,
+    pub note: Option<String>,
+    pub lines: Vec<ReturnLineRequest>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SupplierPaymentRequest {
+    /// VND, lớn hơn 0; được phép trả vượt nợ.
+    pub amount: i64,
+    pub method: PayMethodDto,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CashEntryDto {
+    pub id: String,
+    pub code: String,
+    /// `receipt` (phiếu thu) hoặc `payment` (phiếu chi).
+    pub kind: String,
+    pub method: PayMethodDto,
+    pub amount: i64,
+    pub category: String,
+    /// `YYYY-MM-DD` theo giờ máy.
+    pub entry_date: String,
+}
+
+impl From<CashEntry> for CashEntryDto {
+    fn from(e: CashEntry) -> Self {
+        CashEntryDto {
+            id: e.id,
+            code: e.code,
+            kind: e.kind.as_str().to_string(),
+            method: e.method.into(),
+            amount: e.amount,
+            category: e.category,
+            entry_date: e.entry_date,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DebtEntryDto {
+    pub id: String,
+    pub created_at: String,
+    /// `opening`, `purchase`, `purchase_return`, `payment`, `purchase_cancel`,
+    /// `purchase_return_cancel`.
+    pub kind: String,
+    /// `> 0` là cửa hàng nợ thêm NCC.
+    pub delta: i64,
+    pub balance_after: i64,
+    pub ref_type: Option<String>,
+    pub ref_id: Option<String>,
+    pub ref_code: Option<String>,
+    pub note: String,
+}
+
+impl From<DebtEntry> for DebtEntryDto {
+    fn from(d: DebtEntry) -> Self {
+        DebtEntryDto {
+            id: d.id,
+            created_at: d.created_at,
+            kind: d.kind,
+            delta: d.delta,
+            balance_after: d.balance_after,
+            ref_type: d.ref_type,
+            ref_id: d.ref_id,
+            ref_code: d.ref_code,
+            note: d.note,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DebtPage {
+    pub items: Vec<DebtEntryDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<DebtEntry>> for DebtPage {
+    fn from(p: Page<DebtEntry>) -> Self {
+        DebtPage {
+            items: p.items.into_iter().map(Into::into).collect(),
+            next_cursor: p.next_cursor,
+        }
+    }
 }

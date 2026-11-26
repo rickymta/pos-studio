@@ -1,6 +1,8 @@
 //! Nhập hàng: phiếu nhập (và các task sau: trả NCC, công nợ NCC).
 
 pub mod orders;
+pub mod returns;
+pub mod supplier_debt;
 
 use rusqlite::params;
 
@@ -10,7 +12,7 @@ use crate::ids::new_id;
 
 /// Ghi một dòng `supplier_debt_ledger` và cộng `delta` vào `suppliers.debt_balance`
 /// trong cùng transaction. `delta > 0` là mình nợ thêm NCC. `kind` theo CHECK của bảng:
-/// `opening`, `purchase`, `purchase_return`, `payment`, `purchase_cancel`.
+/// `opening`, `purchase`, `purchase_return`, `payment`, `purchase_cancel`, `purchase_return_cancel`.
 pub(crate) fn add_supplier_debt(
     ctx: &WriteCtx,
     supplier_id: &str,

@@ -426,3 +426,55 @@ async fn barcode_endpoint_404_when_unknown() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["code"], "NOT_FOUND");
 }
+
+#[tokio::test]
+async fn supplier_debt_balance_omitted_without_view_cost() {
+    let app = TestApp::new();
+    let chu = app.login("chu").await;
+    let ngan = app.login("thu_ngan").await;
+    let kho = app.login("thu_kho").await;
+    let (status, sup) = app
+        .call(
+            Method::POST,
+            "/api/v1/suppliers",
+            Some(json!({"name": "Công ty Nước Mát"})),
+            Some(&ngan),
+        )
+        .await;
+    // Thu ngân có `partner.edit` nên tạo được; phản hồi cũng không lộ công nợ.
+    assert_eq!(status, StatusCode::CREATED, "{sup}");
+    assert!(!sup.as_object().unwrap().contains_key("debt_balance"));
+    let id = sup["id"].as_str().unwrap();
+
+    let (status, body) = app
+        .call(
+            Method::GET,
+            &format!("/api/v1/suppliers/{id}"),
+            None,
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.as_object().unwrap().contains_key("debt_balance"));
+    let (_, body) = app
+        .call(Method::GET, "/api/v1/suppliers", None, Some(&ngan))
+        .await;
+    assert!(
+        !body["items"][0]
+            .as_object()
+            .unwrap()
+            .contains_key("debt_balance")
+    );
+    // Người có `product.view_cost` vẫn thấy.
+    for t in [&chu, &kho] {
+        let (_, body) = app
+            .call(
+                Method::GET,
+                &format!("/api/v1/suppliers/{id}"),
+                None,
+                Some(t),
+            )
+            .await;
+        assert_eq!(body["debt_balance"], 0);
+    }
+}
