@@ -1237,3 +1237,38 @@ fn sale_discount_grant_requires_value() {
     assert_eq!(e.code(), "VALIDATION_FAILED");
     roles::create_role(&mut db, &owner, "Giảm giá", grant(Some(100))).unwrap();
 }
+
+#[test]
+fn authenticate_throttles_writes_to_once_per_minute() {
+    let (mut db, ids) = seeded_db();
+    let out = login(&mut db, &ids, "chu", T0);
+    let state = |db: &Db| -> (String, String) {
+        let exp: String = db
+            .conn()
+            .query_row("SELECT expires_at FROM sessions", [], |r| r.get(0))
+            .unwrap();
+        let seen: String = db
+            .conn()
+            .query_row(
+                "SELECT last_seen_at FROM device_presence WHERE device_id = ?1",
+                [&ids.device_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (exp, seen)
+    };
+    let at_login = state(&db);
+
+    // Trong vòng 60 giây: không ghi lại gì.
+    auth_code(&mut db, &ids, &out.session_token, T0 + 30_000).unwrap();
+    auth_code(&mut db, &ids, &out.session_token, T0 + 59_000).unwrap();
+    assert_eq!(state(&db), at_login);
+
+    // Quá 60 giây: phiên và hiện diện trượt theo.
+    auth_code(&mut db, &ids, &out.session_token, T0 + 61_000).unwrap();
+    let after = state(&db);
+    assert_ne!(after.0, at_login.0);
+    assert_ne!(after.1, at_login.1);
+    // Và hạn mới thực sự là now + 12h (phiên vẫn sống ở mốc 12h sau lần gọi này).
+    auth_code(&mut db, &ids, &out.session_token, T0 + 61_000 + 11 * HOUR).unwrap();
+}

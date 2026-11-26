@@ -18,6 +18,9 @@ use crate::ids::new_id;
 /// Thời gian không dùng tối đa của một phiên: 12 giờ.
 const SESSION_IDLE_MS: i64 = 12 * 60 * 60 * 1000;
 
+/// `authenticate` chỉ gia hạn phiên và ghi `device_presence` khi giá trị đã lưu cũ hơn 60 giây.
+const TOUCH_INTERVAL_MS: i64 = 60 * 1000;
+
 /// Sai liên tiếp từng này lần thì khoá cặp (thiết bị, tên đăng nhập).
 const MAX_FAILURES: i64 = 5;
 /// Thời gian khoá: 5 phút tính từ lần sai thứ `MAX_FAILURES`.
@@ -255,11 +258,35 @@ pub fn authenticate(
         conn.execute("DELETE FROM sessions WHERE id = ?1", [&session_id])?;
         return Err(CoreError::Unauthenticated);
     }
-    conn.execute(
-        "UPDATE sessions SET expires_at = ?1 WHERE id = ?2",
-        params![iso(now_ms + SESSION_IDLE_MS), session_id],
-    )?;
-    touch_device(conn, &device_id, now_ms)?;
+    // Đường nóng: chỉ ghi khi dữ liệu đã cũ hơn `TOUCH_INTERVAL_MS`, gộp trong một transaction.
+    let new_expires = now_ms + SESSION_IDLE_MS;
+    let expires_stale = DateTime::parse_from_rfc3339(&expires_at).map_or(true, |e| {
+        new_expires - e.timestamp_millis() > TOUCH_INTERVAL_MS
+    });
+    let last_seen: Option<String> = conn
+        .query_row(
+            "SELECT last_seen_at FROM device_presence WHERE device_id = ?1",
+            [&device_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let seen_stale = last_seen.is_none_or(|s| {
+        DateTime::parse_from_rfc3339(&s)
+            .map_or(true, |t| now_ms - t.timestamp_millis() > TOUCH_INTERVAL_MS)
+    });
+    if expires_stale || seen_stale {
+        let tx = conn.unchecked_transaction()?;
+        if expires_stale {
+            tx.execute(
+                "UPDATE sessions SET expires_at = ?1 WHERE id = ?2",
+                params![iso(new_expires), session_id],
+            )?;
+        }
+        if seen_stale {
+            touch_device(&tx, &device_id, now_ms)?;
+        }
+        tx.commit()?;
+    }
     roles::build_actor(conn, &user_id, &role_id, &device_id)
 }
 
