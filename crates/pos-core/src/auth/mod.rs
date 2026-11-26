@@ -2,7 +2,11 @@
 
 pub mod password;
 pub mod permission;
+pub mod roles;
+pub mod session;
 pub mod setup;
+pub mod token;
+pub mod users;
 
 use std::collections::HashSet;
 

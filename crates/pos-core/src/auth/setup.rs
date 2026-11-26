@@ -1,17 +1,15 @@
 //! Khởi tạo cửa hàng lần đầu: store_id, 3 vai trò dựng sẵn, user chủ, thiết bị chính.
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rusqlite::params;
-use sha2::{Digest, Sha256};
 
+use super::token::{new_token, sha256_hex};
 use super::{Actor, Permission, password};
 use crate::db::{Db, WriteCtx};
 use crate::error::CoreError;
 use crate::ids::new_id;
 use crate::store::{StoreInfo, write_store_info};
 
-const MIN_PASSWORD_LEN: usize = 8;
+pub(crate) const MIN_PASSWORD_LEN: usize = 8;
 
 pub struct SetupInput {
     pub store_name: String,
@@ -62,21 +60,6 @@ const ROLES: [BuiltinRole; 3] = [
 
 pub fn is_setup_done(db: &Db) -> bool {
     db.store_id().is_some()
-}
-
-/// SHA-256 dạng hex thường (64 ký tự); dùng cho token thiết bị và phiên.
-pub fn sha256_hex(s: &str) -> String {
-    Sha256::digest(s.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-/// 32 byte ngẫu nhiên, mã hoá base64url không đệm.
-pub fn new_token() -> String {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).expect("RNG hệ điều hành không khả dụng");
-    URL_SAFE_NO_PAD.encode(bytes)
 }
 
 fn required(field: &str, value: &str) -> Result<String, CoreError> {

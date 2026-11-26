@@ -1,10 +1,13 @@
 use pos_core::audit;
 use pos_core::auth::password::{hash, verify};
+use pos_core::auth::roles::{self, PermissionGrant};
+use pos_core::auth::session::{self, Credential};
 use pos_core::auth::setup::{SetupInput, is_setup_done, setup_store};
+use pos_core::auth::users::{self, NewUser, UserPatch};
 use pos_core::auth::{Actor, Permission};
 use pos_core::db::Db;
 use pos_core::store::{StoreInfoPatch, get_store_info, update_store_info};
-use pos_core::testing::{actor_for, seeded_db};
+use pos_core::testing::{SeedIds, actor_for, seeded_db};
 
 fn input() -> SetupInput {
     SetupInput {
@@ -262,4 +265,461 @@ fn seeded_db_has_cashier_and_warehouse() {
         )
         .unwrap();
     assert!(verify("matkhau123", &hash));
+}
+
+// ===== Task 3: phiên, người dùng, vai trò =====
+
+const T0: i64 = 1_800_000_000_000;
+const MIN: i64 = 60_000;
+const HOUR: i64 = 60 * MIN;
+const PW: &str = "matkhau123";
+
+fn pw() -> Credential {
+    Credential::Password(PW.into())
+}
+
+fn login(db: &mut Db, ids: &SeedIds, user: &str, now: i64) -> session::LoginOutput {
+    session::login(db, &ids.device_token, user, pw(), now).unwrap()
+}
+
+fn auth_code(db: &mut Db, ids: &SeedIds, token: &str, now: i64) -> Result<Actor, String> {
+    session::authenticate(db, &ids.device_token, token, now).map_err(|e| e.code().to_string())
+}
+
+#[test]
+fn login_with_password_and_pin() {
+    let (mut db, ids) = seeded_db();
+    let out = login(&mut db, &ids, "chu", T0);
+    assert_eq!(out.user.username, "chu");
+    assert_eq!(out.user.role_name, "Chủ cửa hàng");
+    assert!(!out.user.has_pin);
+    assert_eq!(out.permissions.len(), 30);
+    assert_eq!(out.session_token.len(), 43);
+    // DB chỉ lưu SHA-256 của token phiên.
+    let stored: String = db
+        .conn()
+        .query_row("SELECT token_hash FROM sessions", [], |r| r.get(0))
+        .unwrap();
+    assert_ne!(stored, out.session_token);
+    assert_eq!(stored.len(), 64);
+
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let info = users::set_pin(&mut db, &owner, &ids.owner_user_id, Some("1234".into())).unwrap();
+    assert!(info.has_pin);
+    let out = session::login(
+        &mut db,
+        &ids.device_token,
+        "chu",
+        Credential::Pin("1234".into()),
+        T0,
+    )
+    .unwrap();
+    assert!(out.user.has_pin);
+    assert_eq!(out.permissions.len(), 30);
+    let err = session::login(
+        &mut db,
+        &ids.device_token,
+        "chu",
+        Credential::Pin("9999".into()),
+        T0,
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "INVALID_CREDENTIALS");
+    // User chưa đặt PIN không đăng nhập bằng PIN được.
+    let err = session::login(
+        &mut db,
+        &ids.device_token,
+        "thu_ngan",
+        Credential::Pin("1234".into()),
+        T0,
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "INVALID_CREDENTIALS");
+}
+
+#[test]
+fn login_wrong_credentials_same_error() {
+    let (mut db, ids) = seeded_db();
+    let bad_user = session::login(&mut db, &ids.device_token, "khong_co", pw(), T0).unwrap_err();
+    let bad_pass = session::login(
+        &mut db,
+        &ids.device_token,
+        "chu",
+        Credential::Password("sai".into()),
+        T0,
+    )
+    .unwrap_err();
+    assert_eq!(bad_user.code(), "INVALID_CREDENTIALS");
+    assert_eq!(bad_pass.code(), "INVALID_CREDENTIALS");
+    assert_eq!(bad_user, bad_pass);
+    // Thiết bị sai hoặc đã thu hồi.
+    let err = session::login(&mut db, "token-la", "chu", pw(), T0).unwrap_err();
+    assert_eq!(err.code(), "UNAUTHENTICATED");
+    db.conn()
+        .execute(
+            "UPDATE devices SET revoked_at = '2026-01-01T00:00:00.000Z'",
+            [],
+        )
+        .unwrap();
+    let err = session::login(&mut db, &ids.device_token, "chu", pw(), T0).unwrap_err();
+    assert_eq!(err.code(), "DEVICE_REVOKED");
+}
+
+#[test]
+fn session_expires_after_12h_idle() {
+    let (mut db, ids) = seeded_db();
+    let out = login(&mut db, &ids, "chu", T0);
+    let t1 = T0 + 11 * HOUR + 59 * MIN;
+    let actor = auth_code(&mut db, &ids, &out.session_token, t1).unwrap();
+    assert_eq!(actor.user_id.as_deref(), Some(ids.owner_user_id.as_str()));
+    assert_eq!(actor.device_id, ids.device_id);
+    let t2 = t1 + 12 * HOUR + MIN;
+    assert_eq!(
+        auth_code(&mut db, &ids, &out.session_token, t2).unwrap_err(),
+        "UNAUTHENTICATED"
+    );
+    // Phiên đã hết hạn không sống lại.
+    assert_eq!(
+        auth_code(&mut db, &ids, &out.session_token, t1).unwrap_err(),
+        "UNAUTHENTICATED"
+    );
+}
+
+#[test]
+fn authenticate_rejects_bad_tokens_and_updates_last_seen() {
+    let (mut db, ids) = seeded_db();
+    let out = login(&mut db, &ids, "chu", T0);
+    assert_eq!(
+        auth_code(&mut db, &ids, "khong-phai-token", T0).unwrap_err(),
+        "UNAUTHENTICATED"
+    );
+    let err = session::authenticate(&mut db, "token-la", &out.session_token, T0).unwrap_err();
+    assert_eq!(err.code(), "UNAUTHENTICATED");
+    db.conn()
+        .execute("UPDATE devices SET last_seen_at = NULL", [])
+        .unwrap();
+    auth_code(&mut db, &ids, &out.session_token, T0 + MIN).unwrap();
+    let seen: Option<String> = db
+        .conn()
+        .query_row("SELECT last_seen_at FROM devices", [], |r| r.get(0))
+        .unwrap();
+    assert!(seen.is_some());
+    session::logout(&mut db, &out.session_token).unwrap();
+    assert_eq!(
+        auth_code(&mut db, &ids, &out.session_token, T0 + 2 * MIN).unwrap_err(),
+        "UNAUTHENTICATED"
+    );
+}
+
+#[test]
+fn deactivated_user_session_rejected_immediately() {
+    let (mut db, ids) = seeded_db();
+    let out = login(&mut db, &ids, "thu_ngan", T0);
+    auth_code(&mut db, &ids, &out.session_token, T0).unwrap();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    users::update_user(
+        &mut db,
+        &owner,
+        &ids.cashier_user_id,
+        UserPatch {
+            active: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        auth_code(&mut db, &ids, &out.session_token, T0 + 1).unwrap_err(),
+        "UNAUTHENTICATED"
+    );
+    let err = session::login(&mut db, &ids.device_token, "thu_ngan", pw(), T0).unwrap_err();
+    assert_eq!(err.code(), "INVALID_CREDENTIALS");
+}
+
+#[test]
+fn password_change_kills_existing_sessions() {
+    let (mut db, ids) = seeded_db();
+    let out = login(&mut db, &ids, "thu_ngan", T0);
+    let owner = actor_for(&db, &ids.owner_user_id);
+    users::set_password(&mut db, &owner, &ids.cashier_user_id, "matkhaumoi1").unwrap();
+    assert_eq!(
+        auth_code(&mut db, &ids, &out.session_token, T0 + 1).unwrap_err(),
+        "UNAUTHENTICATED"
+    );
+    assert!(session::login(&mut db, &ids.device_token, "thu_ngan", pw(), T0).is_err());
+    session::login(
+        &mut db,
+        &ids.device_token,
+        "thu_ngan",
+        Credential::Password("matkhaumoi1".into()),
+        T0,
+    )
+    .unwrap();
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'user.password'"
+        ),
+        1
+    );
+}
+
+#[test]
+fn cashier_actor_has_role_permissions_and_discount_cap() {
+    let (mut db, ids) = seeded_db();
+    let out = login(&mut db, &ids, "thu_ngan", T0);
+    let actor = auth_code(&mut db, &ids, &out.session_token, T0).unwrap();
+    assert!(actor.permissions.contains(&Permission::SaleSell));
+    assert!(!actor.permissions.contains(&Permission::ProductViewCost));
+    assert_eq!(actor.discount_max_pct, Some(10));
+    assert_eq!(out.permissions.len(), 7);
+
+    let out = login(&mut db, &ids, "thu_kho", T0);
+    let actor = auth_code(&mut db, &ids, &out.session_token, T0).unwrap();
+    assert_eq!(actor.discount_max_pct, None);
+
+    let out = login(&mut db, &ids, "chu", T0);
+    let actor = auth_code(&mut db, &ids, &out.session_token, T0).unwrap();
+    assert_eq!(actor.permissions.len(), 30);
+    assert_eq!(actor.discount_max_pct, Some(100));
+}
+
+#[test]
+fn cashier_cannot_create_user() {
+    let (mut db, ids) = seeded_db();
+    let cashier = actor_for(&db, &ids.cashier_user_id);
+    let err = users::create_user(
+        &mut db,
+        &cashier,
+        NewUser {
+            username: "nv_moi".into(),
+            display_name: "NV mới".into(),
+            password: "matkhau123".into(),
+            role_id: ids.cashier_role_id.clone(),
+            pin: None,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "PERMISSION_DENIED");
+    assert!(err.to_string().contains("system.users"));
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM users"), 3);
+}
+
+#[test]
+fn owner_role_locked_and_last_owner_protected() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let err = roles::update_role(
+        &mut db,
+        &owner,
+        &ids.owner_role_id,
+        None,
+        Some(vec![PermissionGrant {
+            permission: Permission::ProductView,
+            value: None,
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "BUILTIN_ROLE_LOCKED");
+    let err = roles::delete_role(&mut db, &owner, &ids.owner_role_id).unwrap_err();
+    assert_eq!(err.code(), "BUILTIN_ROLE_LOCKED");
+    let err = roles::delete_role(&mut db, &owner, &ids.cashier_role_id).unwrap_err();
+    assert_eq!(err.code(), "BUILTIN_ROLE_LOCKED");
+
+    let err = users::update_user(
+        &mut db,
+        &owner,
+        &ids.owner_user_id,
+        UserPatch {
+            active: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "LAST_OWNER");
+    let err = users::update_user(
+        &mut db,
+        &owner,
+        &ids.owner_user_id,
+        UserPatch {
+            role_id: Some(ids.cashier_role_id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "LAST_OWNER");
+
+    // Có chủ thứ hai thì khoá được chủ thứ nhất.
+    let second = users::create_user(
+        &mut db,
+        &owner,
+        NewUser {
+            username: "chu2".into(),
+            display_name: "Chủ 2".into(),
+            password: "matkhau123".into(),
+            role_id: ids.owner_role_id.clone(),
+            pin: None,
+        },
+    )
+    .unwrap();
+    users::update_user(
+        &mut db,
+        &owner,
+        &ids.owner_user_id,
+        UserPatch {
+            active: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let owner2 = actor_for(&db, &second.id);
+    let err = users::update_user(
+        &mut db,
+        &owner2,
+        &second.id,
+        UserPatch {
+            active: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "LAST_OWNER");
+}
+
+#[test]
+fn custom_role_grants_apply_after_relogin() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let role = roles::create_role(
+        &mut db,
+        &owner,
+        "Quản lý ca",
+        vec![
+            PermissionGrant {
+                permission: Permission::ReportSales,
+                value: None,
+            },
+            PermissionGrant {
+                permission: Permission::SaleDiscount,
+                value: Some(30),
+            },
+        ],
+    )
+    .unwrap();
+    assert!(!role.is_builtin);
+    assert_eq!(role.permissions.len(), 2);
+
+    let old = login(&mut db, &ids, "thu_kho", T0);
+    assert!(!old.permissions.contains(&Permission::ReportSales));
+    let info = users::update_user(
+        &mut db,
+        &owner,
+        &ids.warehouse_user_id,
+        UserPatch {
+            role_id: Some(role.id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(info.role_name, "Quản lý ca");
+    assert_eq!(
+        auth_code(&mut db, &ids, &old.session_token, T0).unwrap_err(),
+        "UNAUTHENTICATED"
+    );
+    let new = login(&mut db, &ids, "thu_kho", T0);
+    assert!(new.permissions.contains(&Permission::ReportSales));
+    let actor = auth_code(&mut db, &ids, &new.session_token, T0).unwrap();
+    assert_eq!(actor.discount_max_pct, Some(30));
+
+    // Đổi quyền của vai trò huỷ phiên đang dùng nó.
+    let updated = roles::update_role(
+        &mut db,
+        &owner,
+        &role.id,
+        Some("Quản lý ca 2".into()),
+        Some(vec![PermissionGrant {
+            permission: Permission::ProductView,
+            value: None,
+        }]),
+    )
+    .unwrap();
+    assert_eq!(updated.name, "Quản lý ca 2");
+    assert_eq!(updated.permissions.len(), 1);
+    assert_eq!(
+        auth_code(&mut db, &ids, &new.session_token, T0).unwrap_err(),
+        "UNAUTHENTICATED"
+    );
+    let again = login(&mut db, &ids, "thu_kho", T0);
+    assert_eq!(again.permissions, vec![Permission::ProductView]);
+
+    // Xoá vai trò còn người dùng → VALIDATION_FAILED; hết người dùng thì xoá được.
+    let err = roles::delete_role(&mut db, &owner, &role.id).unwrap_err();
+    assert_eq!(err.code(), "VALIDATION_FAILED");
+    users::update_user(
+        &mut db,
+        &owner,
+        &ids.warehouse_user_id,
+        UserPatch {
+            role_id: Some(ids.warehouse_role_id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    roles::delete_role(&mut db, &owner, &role.id).unwrap();
+    assert_eq!(roles::list_roles(&db, &owner).unwrap().len(), 3);
+    for action in ["role.create", "role.update", "role.delete", "user.update"] {
+        assert!(
+            count(
+                &db,
+                &format!("SELECT COUNT(*) FROM audit_log WHERE action = '{action}'")
+            ) >= 1,
+            "thiếu audit {action}"
+        );
+    }
+}
+
+#[test]
+fn user_validation_rules() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let new = |username: &str, pin: Option<&str>| NewUser {
+        username: username.into(),
+        display_name: "NV".into(),
+        password: "matkhau123".into(),
+        role_id: ids.cashier_role_id.clone(),
+        pin: pin.map(String::from),
+    };
+    for bad in ["ab", "Viet Hoa", "CHU_HOA", "co-gach"] {
+        let err = users::create_user(&mut db, &owner, new(bad, None)).unwrap_err();
+        assert_eq!(err.code(), "VALIDATION_FAILED", "{bad}");
+    }
+    let err = users::create_user(&mut db, &owner, new("chu", None)).unwrap_err();
+    assert_eq!(err.code(), "VALIDATION_FAILED");
+    for bad_pin in ["123", "1234567", "12a4"] {
+        let err = users::create_user(&mut db, &owner, new("nv_pin", Some(bad_pin))).unwrap_err();
+        assert_eq!(err.code(), "VALIDATION_FAILED", "{bad_pin}");
+        let err = users::set_pin(
+            &mut db,
+            &owner,
+            &ids.cashier_user_id,
+            Some(bad_pin.to_string()),
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "VALIDATION_FAILED");
+    }
+    let mut short = new("nv_ngan", None);
+    short.password = "ngan123".into();
+    assert!(users::create_user(&mut db, &owner, short).is_err());
+    let created = users::create_user(&mut db, &owner, new("nv.moi_1", Some("654321"))).unwrap();
+    assert!(created.has_pin && created.active);
+    assert_eq!(users::list_users(&db, &owner).unwrap().len(), 4);
+    users::set_pin(&mut db, &owner, &created.id, None).unwrap();
+    let list = users::list_users(&db, &owner).unwrap();
+    assert!(!list.iter().find(|u| u.id == created.id).unwrap().has_pin);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'user.create'"
+        ),
+        1
+    );
 }
