@@ -13,7 +13,7 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "tauri": "tauri",
-    "server": "cargo run -p pos-api --bin pos-server -- --data-dir ./.devdata",
+    "dev:api": "cargo run -p pos-api --bin pos-server -- --data-dir ./.devdata",
     "gen:contract": "node scripts/gen-contract.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm test && cargo clippy --workspace -- -D warnings && cargo test --workspace"
   },
