@@ -1,0 +1,206 @@
+//! Mọi route (trừ ngoại lệ công khai) phải đòi header phiên bản / thiết bị / phiên.
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use common::{TestApp, send};
+use serde_json::json;
+
+/// Route công khai có chủ đích. Task 7 sẽ thêm `GET /api/v1/images/{image_id}` vào đây.
+const PUBLIC: &[(&str, &str)] = &[("GET", "/api/v1/health")];
+
+/// Route chỉ cần header phiên bản (không cần thiết bị / phiên).
+const NO_SESSION: &[&str] = &["/api/v1/setup", "/api/v1/auth/login"];
+
+const DUMMY_ID: &str = "0190a5e0-7b3c-7000-8000-000000000000";
+
+/// Mọi (method, path) trong hợp đồng, đã thay `{param}` bằng id mẫu.
+fn operations() -> Vec<(Method, String, String)> {
+    let doc = serde_json::to_value(pos_api::openapi()).unwrap();
+    let mut out = Vec::new();
+    for (path, item) in doc["paths"].as_object().unwrap() {
+        for (m, _) in item.as_object().unwrap() {
+            let method = m.to_uppercase();
+            if PUBLIC.contains(&(method.as_str(), path.as_str())) {
+                continue;
+            }
+            let concrete = path
+                .split('/')
+                .map(|seg| if seg.starts_with('{') { DUMMY_ID } else { seg })
+                .collect::<Vec<_>>()
+                .join("/");
+            out.push((method.parse().unwrap(), concrete, path.clone()));
+        }
+    }
+    assert!(out.len() >= 16, "bảng route quá ngắn: {}", out.len());
+    out
+}
+
+fn body_for(m: &Method) -> Option<serde_json::Value> {
+    (m != Method::GET && m != Method::DELETE).then(|| json!({}))
+}
+
+#[tokio::test]
+async fn every_route_rejects_missing_or_wrong_version() {
+    let app = TestApp::new();
+    for (method, path, template) in operations() {
+        for headers in [vec![], vec![("x-pos-api-version", "2".to_string())]] {
+            let (status, body) = send(
+                &app.router,
+                method.clone(),
+                &path,
+                body_for(&method),
+                &headers,
+            )
+            .await;
+            assert_eq!(status, StatusCode::CONFLICT, "{method} {template}: {body}");
+            assert_eq!(body["code"], "API_VERSION_MISMATCH", "{method} {template}");
+            assert_eq!(body["details"]["server"], "1");
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_route_but_setup_and_login_requires_session() {
+    let app = TestApp::new();
+    for (method, path, template) in operations() {
+        if NO_SESSION.contains(&template.as_str()) {
+            continue;
+        }
+        // Chỉ có header phiên bản.
+        let v = ("x-pos-api-version", "1".to_string());
+        let (status, body) = send(
+            &app.router,
+            method.clone(),
+            &path,
+            body_for(&method),
+            std::slice::from_ref(&v),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "{method} {template}: {body}"
+        );
+        assert_eq!(body["code"], "UNAUTHENTICATED", "{method} {template}");
+        // Có thiết bị nhưng thiếu token phiên.
+        let headers = [v, ("x-device-token", app.ids.device_token.clone())];
+        let (status, body) = send(
+            &app.router,
+            method.clone(),
+            &path,
+            body_for(&method),
+            &headers,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "{method} {template}: {body}"
+        );
+        assert_eq!(body["code"], "UNAUTHENTICATED", "{method} {template}");
+    }
+}
+
+fn v1() -> (&'static str, String) {
+    ("x-pos-api-version", "1".to_string())
+}
+
+fn setup_body() -> serde_json::Value {
+    json!({
+        "store_name": "Tạp hoá", "owner_username": "chu", "owner_display_name": "Chủ",
+        "owner_password": "matkhau123", "device_name": "Máy chính"
+    })
+}
+
+#[tokio::test]
+async fn setup_requires_version_header_only() {
+    let app = common::router_for(pos_core::db::Db::open_in_memory().unwrap());
+    for headers in [vec![], vec![("x-pos-api-version", "2".to_string())]] {
+        let (status, body) = send(
+            &app,
+            Method::POST,
+            "/api/v1/setup",
+            Some(setup_body()),
+            &headers,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "API_VERSION_MISMATCH");
+    }
+    // Không cần device/session token.
+    let (status, body) = send(
+        &app,
+        Method::POST,
+        "/api/v1/setup",
+        Some(setup_body()),
+        &[v1()],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn login_header_requirements() {
+    let app = TestApp::new();
+    let creds = json!({"username": "chu", "password": "matkhau123"});
+    let login = |headers: Vec<(&'static str, String)>| {
+        let router = app.router.clone();
+        let creds = creds.clone();
+        async move {
+            send(
+                &router,
+                Method::POST,
+                "/api/v1/auth/login",
+                Some(creds),
+                &headers,
+            )
+            .await
+        }
+    };
+
+    // Thiếu header phiên bản (dù có device token).
+    let (s, b) = login(vec![("x-device-token", app.ids.device_token.clone())]).await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::CONFLICT, Some("API_VERSION_MISMATCH"))
+    );
+
+    // Thiếu device token.
+    let (s, b) = login(vec![v1()]).await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("UNAUTHENTICATED"))
+    );
+
+    // Device token sai.
+    let (s, b) = login(vec![v1(), ("x-device-token", "khong-ton-tai".into())]).await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("UNAUTHENTICATED"))
+    );
+
+    // Thiết bị bị thu hồi: login và route có phiên đều trả DEVICE_REVOKED.
+    let tokens = app.login("chu").await;
+    {
+        let db = app.db.lock().unwrap();
+        db.conn()
+            .execute(
+                "UPDATE devices SET revoked_at = '2026-11-26T00:00:00.000Z' WHERE id = ?1",
+                [&app.ids.device_id],
+            )
+            .unwrap();
+    }
+    let (s, b) = login(vec![v1(), ("x-device-token", app.ids.device_token.clone())]).await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("DEVICE_REVOKED"))
+    );
+    let (s, b) = app
+        .call(Method::GET, "/api/v1/auth/me", None, Some(&tokens))
+        .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("DEVICE_REVOKED"))
+    );
+}

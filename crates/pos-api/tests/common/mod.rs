@@ -21,6 +21,7 @@ pub struct Tokens {
 
 pub struct TestApp {
     pub router: Router,
+    pub db: Arc<Mutex<Db>>,
     pub ids: SeedIds,
 }
 
@@ -78,8 +79,13 @@ pub async fn send_full(
 impl TestApp {
     pub fn new() -> TestApp {
         let (db, ids) = seeded_db();
+        let shared = Arc::new(Mutex::new(db));
         TestApp {
-            router: router_for(db),
+            router: build_router(AppState {
+                db: Arc::clone(&shared),
+                data_dir: std::env::temp_dir(),
+            }),
+            db: shared,
             ids,
         }
     }

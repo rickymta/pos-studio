@@ -79,7 +79,6 @@ pub async fn me(
     let out = state
         .db(move |db| {
             let user_id = actor.user_id.clone().ok_or(CoreError::Unauthenticated)?;
-            // Đọc trực tiếp: `get_user_info` của pos-core không công khai.
             let user = get_user(db, &user_id)?.into();
             let mut perms: Vec<_> = actor.permissions.iter().copied().collect();
             perms.sort();
