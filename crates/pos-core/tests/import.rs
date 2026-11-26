@@ -298,7 +298,7 @@ fn import_full_catalog_with_opening_stock_and_debt() {
     let owner = actor_for(&db, &ids.owner_user_id);
     let file = build(full_sheets(true));
 
-    let pre = import::preview(&db, &owner, &file).unwrap();
+    let pre = import::preview_bytes(&db, &owner, &file).unwrap();
     assert!(pre.ok, "{}", issues(&pre));
     assert_eq!(
         count(&db, "SELECT COUNT(*) FROM products"),
@@ -306,7 +306,7 @@ fn import_full_catalog_with_opening_stock_and_debt() {
         "preview không ghi"
     );
 
-    let r = import::commit(&mut db, &owner, &file).unwrap();
+    let r = import::commit_bytes(&mut db, &owner, &file).unwrap();
     assert!(r.ok, "{}", issues(&r));
     assert_eq!(r.counts.industries_created, 2);
     assert_eq!(r.counts.categories_created, 3);
@@ -409,10 +409,10 @@ fn second_import_same_file_is_idempotent_or_reports() {
     let (mut db, ids) = seeded_db();
     let owner = actor_for(&db, &ids.owner_user_id);
     let file = build(full_sheets(true));
-    assert!(import::commit(&mut db, &owner, &file).unwrap().ok);
+    assert!(import::commit_bytes(&mut db, &owner, &file).unwrap().ok);
 
     let before = snapshot(&db);
-    let r = import::commit(&mut db, &owner, &file).unwrap();
+    let r = import::commit_bytes(&mut db, &owner, &file).unwrap();
     assert!(!r.ok);
     assert_eq!(snapshot(&db), before, "lần 2 lỗi nên không ghi gì");
     assert_eq!(r.counts.products_updated, 3);
@@ -423,7 +423,7 @@ fn second_import_same_file_is_idempotent_or_reports() {
     assert!(r.errors.iter().all(|e| e.row >= 2));
 
     // Bỏ tồn / nợ đầu kỳ thì chạy lại được: chỉ cập nhật.
-    let again = import::commit(&mut db, &owner, &build(full_sheets(false))).unwrap();
+    let again = import::commit_bytes(&mut db, &owner, &build(full_sheets(false))).unwrap();
     assert!(again.ok, "{}", issues(&again));
     assert_eq!(again.counts.products_created, 0);
     assert_eq!(again.counts.products_updated, 3);
@@ -471,7 +471,7 @@ fn dirty_file_is_read_or_reported_precisely() {
         ("HangHoa", hang.clone()),
         ("TonDauKy", ton),
     ]);
-    let r = import::commit(&mut db, &owner, &file).unwrap();
+    let r = import::commit_bytes(&mut db, &owner, &file).unwrap();
     assert!(r.ok, "{}", issues(&r));
     assert_eq!(r.counts.products_created, 2);
     assert_eq!(r.counts.opening_stock_rows, 2);
@@ -519,7 +519,7 @@ fn dirty_file_is_read_or_reported_precisely() {
         vec![T("A1"), T("L3"), T("01/03/2027"), T("1,234.5"), N(1.0)],
     ];
     let file = build(vec![("HangHoa", hang), ("TonDauKy", bad_ton)]);
-    let r = import::commit(&mut db2, &owner2, &file).unwrap();
+    let r = import::commit_bytes(&mut db2, &owner2, &file).unwrap();
     assert!(!r.ok);
     let hit = |row: u32, col: &str| {
         r.errors
@@ -539,7 +539,7 @@ fn errors_roll_back_everything() {
     // Dòng cuối của HangHoa thiếu đơn vị cơ bản.
     sheets[2].1.push(vec![T("SP9"), T("Hàng lỗi"), E, E, E, E]);
     let before = snapshot(&db);
-    let r = import::commit(&mut db, &owner, &build(sheets)).unwrap();
+    let r = import::commit_bytes(&mut db, &owner, &build(sheets)).unwrap();
     assert!(!r.ok);
     assert!(
         r.errors.iter().any(|e| e.sheet == "HangHoa"
@@ -560,8 +560,8 @@ fn import_permissions() {
     let owner = actor_for(&db, &ids.owner_user_id);
     let file = build(full_sheets(true));
     for r in [
-        import::preview(&db, &keeper, &file).map(|_| ()),
-        import::commit(&mut db, &keeper, &file).map(|_| ()),
+        import::preview_bytes(&db, &keeper, &file).map(|_| ()),
+        import::commit_bytes(&mut db, &keeper, &file).map(|_| ()),
     ] {
         match r {
             Err(CoreError::PermissionDenied { permission }) => {
@@ -576,7 +576,7 @@ fn import_permissions() {
     limited.permissions.remove(&Permission::StocktakeBalance);
     limited.permissions.remove(&Permission::PartnerDebt);
     let before = snapshot(&db);
-    let r = import::commit(&mut db, &limited, &file).unwrap();
+    let r = import::commit_bytes(&mut db, &limited, &file).unwrap();
     assert!(!r.ok);
     assert!(
         r.errors.iter().any(|e| e.sheet == "TonDauKy"),
@@ -598,7 +598,7 @@ fn import_permissions() {
     assert_eq!(snapshot(&db), before);
 
     // File không có tồn / nợ đầu kỳ thì vai trò hạn chế vẫn nhập được.
-    let r = import::commit(&mut db, &limited, &build(full_sheets(false))).unwrap();
+    let r = import::commit_bytes(&mut db, &limited, &build(full_sheets(false))).unwrap();
     assert!(r.ok, "{}", issues(&r));
 
     // Thiếu product.view_cost: cột Giá nhập có giá trị khác giá hiện tại bị từ chối ở đúng dòng.
@@ -606,7 +606,7 @@ fn import_permissions() {
     no_cost.permissions.remove(&Permission::ProductViewCost);
     let mut sheets = full_sheets(false);
     sheets[2].1[1][8] = N(9_999.0); // SP1 đổi giá nhập
-    let r = import::commit(&mut db, &no_cost, &build(sheets)).unwrap();
+    let r = import::commit_bytes(&mut db, &no_cost, &build(sheets)).unwrap();
     assert!(!r.ok);
     assert!(
         r.errors
@@ -622,8 +622,8 @@ fn non_xlsx_rejected() {
     let (mut db, ids) = seeded_db();
     let owner = actor_for(&db, &ids.owner_user_id);
     for e in [
-        import::preview(&db, &owner, b"hello").unwrap_err(),
-        import::commit(&mut db, &owner, b"hello").unwrap_err(),
+        import::preview_bytes(&db, &owner, b"hello").unwrap_err(),
+        import::commit_bytes(&mut db, &owner, b"hello").unwrap_err(),
     ] {
         assert_eq!(field_of(&e), Some("file"), "{e:?}");
     }
@@ -657,7 +657,7 @@ fn export_then_import_roundtrip() {
     let owner_a = actor_for(&a, &ids_a.owner_user_id);
     // Nguồn: nạp bằng chính file mẫu, thêm một hàng không phân loại và một hàng ngừng bán.
     assert!(
-        import::commit(&mut a, &owner_a, &build(full_sheets(false)))
+        import::commit_bytes(&mut a, &owner_a, &build(full_sheets(false)))
             .unwrap()
             .ok
     );
@@ -697,9 +697,9 @@ fn export_then_import_roundtrip() {
 
     let (mut b, ids_b) = seeded_db();
     let owner_b = actor_for(&b, &ids_b.owner_user_id);
-    let pre = import::preview(&b, &owner_b, &bytes).unwrap();
+    let pre = import::preview_bytes(&b, &owner_b, &bytes).unwrap();
     assert!(pre.ok, "{}", issues(&pre));
-    let r = import::commit(&mut b, &owner_b, &bytes).unwrap();
+    let r = import::commit_bytes(&mut b, &owner_b, &bytes).unwrap();
     assert!(r.ok, "{}", issues(&r));
     assert_eq!(r.counts.products_created, 4);
 
@@ -812,7 +812,7 @@ fn ambiguous_or_unknown_category_is_reported_on_the_row() {
             T("cái"),
         ],
     ];
-    let r = import::commit(
+    let r = import::commit_bytes(
         &mut db,
         &owner,
         &build(vec![("DanhMuc", danh_muc), ("HangHoa", hang)]),
@@ -837,7 +837,7 @@ fn update_through_import_keeps_price_permission_rules() {
     let (mut db, ids) = seeded_db();
     let owner = actor_for(&db, &ids.owner_user_id);
     assert!(
-        import::commit(&mut db, &owner, &build(full_sheets(false)))
+        import::commit_bytes(&mut db, &owner, &build(full_sheets(false)))
             .unwrap()
             .ok
     );
@@ -846,14 +846,14 @@ fn update_through_import_keeps_price_permission_rules() {
     no_price.permissions.remove(&Permission::ProductEditPrice);
 
     // Giữ nguyên giá: không cần product.edit_price.
-    let r = import::commit(&mut db, &no_price, &build(full_sheets(false))).unwrap();
+    let r = import::commit_bytes(&mut db, &no_price, &build(full_sheets(false))).unwrap();
     assert!(r.ok, "{}", issues(&r));
 
     // Đổi giá bán SP1: bị chặn ở đúng dòng, và không có gì được ghi.
     let mut sheets = full_sheets(false);
     sheets[2].1[1][7] = N(11_000.0);
     let before = snapshot(&db);
-    let r = import::commit(&mut db, &no_price, &build(sheets.clone())).unwrap();
+    let r = import::commit_bytes(&mut db, &no_price, &build(sheets.clone())).unwrap();
     assert!(!r.ok);
     assert!(
         r.errors.iter().any(|e| e.sheet == "HangHoa"
@@ -876,7 +876,7 @@ fn update_through_import_keeps_price_permission_rules() {
             .unwrap()
     };
     let id_before = unit_id(&db);
-    let r = import::commit(&mut db, &owner, &build(sheets)).unwrap();
+    let r = import::commit_bytes(&mut db, &owner, &build(sheets)).unwrap();
     assert!(r.ok, "{}", issues(&r));
     assert_eq!(unit_id(&db), id_before);
     let price: i64 = db
@@ -888,4 +888,29 @@ fn update_through_import_keeps_price_permission_rules() {
         )
         .unwrap();
     assert_eq!(price, 11_000);
+}
+
+#[test]
+fn supplier_rows_need_partner_edit() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let mut no_partner = owner.clone();
+    no_partner.permissions.remove(&Permission::PartnerEdit);
+    let before = snapshot(&db);
+    let r = import::commit_bytes(&mut db, &no_partner, &build(full_sheets(false))).unwrap();
+    assert!(!r.ok);
+    assert!(
+        r.errors
+            .iter()
+            .any(|e| e.sheet == "NhaCungCap" && e.message.contains("partner.edit")),
+        "{}",
+        issues(&r)
+    );
+    assert_eq!(snapshot(&db), before);
+
+    // Không có dòng NhaCungCap thì không cần partner.edit.
+    let mut sheets = full_sheets(false);
+    sheets.retain(|(n, _)| *n != "NhaCungCap");
+    let r = import::commit_bytes(&mut db, &no_partner, &build(sheets)).unwrap();
+    assert!(r.ok, "{}", issues(&r));
 }

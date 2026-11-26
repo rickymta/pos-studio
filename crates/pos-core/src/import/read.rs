@@ -90,14 +90,14 @@ pub(crate) struct OpeningRow {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct ParsedWorkbook {
-    pub categories: Vec<CategoryRow>,
-    pub suppliers: Vec<SupplierRow>,
-    pub products: Vec<ProductRow>,
-    pub units: Vec<UnitRow>,
-    pub opening: Vec<OpeningRow>,
+pub struct ParsedWorkbook {
+    pub(crate) categories: Vec<CategoryRow>,
+    pub(crate) suppliers: Vec<SupplierRow>,
+    pub(crate) products: Vec<ProductRow>,
+    pub(crate) units: Vec<UnitRow>,
+    pub(crate) opening: Vec<OpeningRow>,
     /// Lỗi đọc: thiếu cột, ô sai định dạng, ô bắt buộc trống.
-    pub issues: Vec<ImportIssue>,
+    pub(crate) issues: Vec<ImportIssue>,
 }
 
 // ===== Chuẩn hoá và phân tích giá trị ô =====
@@ -550,7 +550,7 @@ fn load_table(
 
 /// Đọc cả file. Lỗi chung của file (không phải xlsx, quá lớn, quá nhiều dòng) trả
 /// `VALIDATION_FAILED` ở trường `file`; lỗi theo ô nằm trong `ParsedWorkbook::issues`.
-pub(crate) fn parse(bytes: &[u8]) -> Result<ParsedWorkbook, CoreError> {
+pub fn parse(bytes: &[u8]) -> Result<ParsedWorkbook, CoreError> {
     if bytes.is_empty() {
         return Err(read_error("file rỗng"));
     }

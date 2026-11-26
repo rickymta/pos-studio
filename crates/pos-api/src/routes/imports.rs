@@ -6,9 +6,9 @@ use axum::extract::multipart::{Multipart, MultipartError, MultipartRejection};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::Local;
-use pos_core::auth::Permission;
+use pos_core::auth::{Actor, Permission};
 use pos_core::error::CoreError;
-use pos_core::import;
+use pos_core::import::{self, ParsedWorkbook};
 
 use crate::AppState;
 use crate::dto::{ImportFileRequest, ImportReportDto, XlsxBytes};
@@ -47,6 +47,19 @@ async fn read_file(multipart: Result<Multipart, MultipartRejection>) -> Result<V
         }
     }
     Err(CoreError::validation("file", "thiếu file Excel").into())
+}
+
+/// Kiểm quyền, đọc file và phân tích xlsx NGOÀI khoá DB (file 10 MB không được chặn bán hàng).
+async fn parse_upload(
+    actor: &Actor,
+    multipart: Result<Multipart, MultipartRejection>,
+) -> Result<ParsedWorkbook, ApiError> {
+    actor.require(Permission::ProductImport)?;
+    let bytes = read_file(multipart).await?;
+    tokio::task::spawn_blocking(move || import::parse(&bytes))
+        .await
+        .map_err(|e| ApiError::internal(&e.to_string()))?
+        .map_err(ApiError::from)
 }
 
 fn xlsx_response(bytes: Vec<u8>, filename: &str) -> Response {
@@ -102,9 +115,9 @@ pub async fn preview(
     Auth(actor): Auth,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<Json<ImportReportDto>, ApiError> {
-    let bytes = read_file(multipart).await?;
+    let parsed = parse_upload(&actor, multipart).await?;
     let report = state
-        .db(move |db| import::preview(db, &actor, &bytes))
+        .db(move |db| import::preview(db, &actor, &parsed))
         .await?;
     Ok(Json(report.into()))
 }
@@ -130,9 +143,9 @@ pub async fn commit(
     Auth(actor): Auth,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<Json<ImportReportDto>, ApiError> {
-    let bytes = read_file(multipart).await?;
+    let parsed = parse_upload(&actor, multipart).await?;
     let report = state
-        .db(move |db| import::commit(db, &actor, &bytes))
+        .db(move |db| import::commit(db, &actor, &parsed))
         .await?;
     Ok(Json(report.into()))
 }

@@ -13,6 +13,7 @@ use crate::db::Db;
 use crate::error::CoreError;
 
 pub use export::export_products_xlsx;
+pub use read::{ParsedWorkbook, parse};
 
 /// Kích thước tối đa của file nhập (10 MB).
 pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
@@ -76,23 +77,32 @@ pub fn template_xlsx() -> Vec<u8> {
     template::write_workbook(&Default::default())
 }
 
-/// Chỉ đọc và kiểm tra (gồm cả quyền theo từng dòng); không ghi gì.
-/// Cần `product.import`; file hỏng trả `VALIDATION_FAILED` ở trường `file`.
-pub fn preview(db: &Db, actor: &Actor, bytes: &[u8]) -> Result<ImportReport, CoreError> {
+/// Chỉ đọc và kiểm tra (gồm cả quyền theo từng dòng); không ghi gì. Cần `product.import`.
+/// `parsed` lấy từ [`parse`], việc nặng này nên chạy ngoài khoá DB.
+pub fn preview(db: &Db, actor: &Actor, parsed: &ParsedWorkbook) -> Result<ImportReport, CoreError> {
     actor.require(Permission::ProductImport)?;
-    let parsed = read::parse(bytes)?;
-    let (plan, errors) = apply::validate(db.conn(), actor, &parsed)?;
+    let (plan, errors) = apply::validate(db.conn(), actor, parsed)?;
     Ok(report(plan.counts, errors))
+}
+
+/// Như [`preview`] nhưng nhận thẳng bytes của file (đọc file hỏng trả `VALIDATION_FAILED`
+/// ở trường `file`).
+pub fn preview_bytes(db: &Db, actor: &Actor, bytes: &[u8]) -> Result<ImportReport, CoreError> {
+    actor.require(Permission::ProductImport)?;
+    preview(db, actor, &parse(bytes)?)
 }
 
 /// Kiểm tra lại trong cùng transaction rồi áp dụng tất cả trong một `db.write`. Có lỗi ở bất kỳ
 /// dòng nào thì trả `ok = false` và không ghi gì.
-pub fn commit(db: &mut Db, actor: &Actor, bytes: &[u8]) -> Result<ImportReport, CoreError> {
+pub fn commit(
+    db: &mut Db,
+    actor: &Actor,
+    parsed: &ParsedWorkbook,
+) -> Result<ImportReport, CoreError> {
     actor.require(Permission::ProductImport)?;
-    let parsed = read::parse(bytes)?;
     let mut rejected: Option<ImportReport> = None;
     let result = db.write(actor, |ctx| {
-        let (plan, errors) = apply::validate(ctx.tx, ctx.actor, &parsed)?;
+        let (plan, errors) = apply::validate(ctx.tx, ctx.actor, parsed)?;
         // Trả `Err` để transaction rollback; báo cáo nằm ở `rejected`.
         let abort = || CoreError::validation("file", "nhập bị từ chối");
         if !errors.is_empty() {
@@ -126,4 +136,10 @@ pub fn commit(db: &mut Db, actor: &Actor, bytes: &[u8]) -> Result<ImportReport, 
         (Err(_), Some(r)) => Ok(r),
         (Err(e), None) => Err(e),
     }
+}
+
+/// Như [`commit`] nhưng nhận thẳng bytes của file.
+pub fn commit_bytes(db: &mut Db, actor: &Actor, bytes: &[u8]) -> Result<ImportReport, CoreError> {
+    actor.require(Permission::ProductImport)?;
+    commit(db, actor, &parse(bytes)?)
 }

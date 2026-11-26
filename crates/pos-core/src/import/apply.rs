@@ -362,6 +362,13 @@ fn plan_suppliers(
     rows: &[SupplierRow],
     issues: &mut Issues,
 ) -> Result<Vec<PlanSupplier>, CoreError> {
+    // M2-R12: ghi nhà cung cấp cần thêm `partner.edit`.
+    if let Some(first) = rows.first()
+        && let Err(e) = actor.require(Permission::PartnerEdit)
+    {
+        issues.add(S_NCC, first.row, None, e.message());
+        return Ok(Vec::new());
+    }
     struct Existing {
         id: String,
         has_ledger: bool,
