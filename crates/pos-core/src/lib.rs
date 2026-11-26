@@ -1,7 +1,11 @@
 //! Lõi nghiệp vụ của POS Studio: CSDL SQLite, ID, HLC, lỗi, phân quyền.
 
+pub mod audit;
 pub mod auth;
 pub mod db;
 pub mod error;
 pub mod hlc;
 pub mod ids;
+pub mod store;
+#[cfg(feature = "testing")]
+pub mod testing;

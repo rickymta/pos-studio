@@ -1,8 +1,12 @@
 //! Xác thực và phân quyền.
 
+pub mod password;
 pub mod permission;
+pub mod setup;
 
 use std::collections::HashSet;
+
+use crate::error::CoreError;
 
 pub use permission::Permission;
 
@@ -24,6 +28,19 @@ impl Actor {
             device_id,
             permissions: Permission::ALL.iter().copied().collect(),
             discount_max_pct: None,
+        }
+    }
+}
+
+impl Actor {
+    /// Trả `PERMISSION_DENIED` nếu actor không có quyền `p`.
+    pub fn require(&self, p: Permission) -> Result<(), CoreError> {
+        if self.permissions.contains(&p) {
+            Ok(())
+        } else {
+            Err(CoreError::PermissionDenied {
+                permission: p.as_str().to_string(),
+            })
         }
     }
 }
