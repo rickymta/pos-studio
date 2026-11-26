@@ -1,5 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
-import { LogOut, Package, Settings, ShieldCheck, Tags, Truck, Users } from 'lucide-react';
+import {
+  LogOut,
+  Package,
+  PackagePlus,
+  Settings,
+  ShieldCheck,
+  Tags,
+  Truck,
+  Undo2,
+  Users,
+} from 'lucide-react';
 import { useEffect } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { Toaster } from '@/components/Toaster';
@@ -15,6 +25,13 @@ const items = [
   { to: '/products', label: vi.nav.products, icon: Package, perm: 'product.view' },
   { to: '/categories', label: vi.nav.categories, icon: Tags, perm: 'product.view' },
   { to: '/suppliers', label: vi.nav.suppliers, icon: Truck, perm: 'partner.view' },
+  { to: '/purchases', label: vi.nav.purchases, icon: PackagePlus, perm: 'purchase.create' },
+  {
+    to: '/purchase-returns/new',
+    label: vi.nav.purchaseReturns,
+    icon: Undo2,
+    perm: 'purchase.return',
+  },
   { to: '/users', label: vi.nav.users, icon: Users, perm: 'system.users' },
   { to: '/roles', label: vi.nav.roles, icon: ShieldCheck, perm: 'system.users' },
   { to: '/settings', label: vi.nav.settings, icon: Settings, perm: 'system.settings' },

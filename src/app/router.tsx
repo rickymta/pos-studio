@@ -2,6 +2,9 @@ import { createHashRouter, Navigate } from 'react-router';
 import { GroupsPage } from '@/features/catalog/GroupsPage';
 import { ProductListPage } from '@/features/catalog/ProductListPage';
 import { SuppliersPage } from '@/features/catalog/SuppliersPage';
+import { PurchaseFormPage } from '@/features/purchasing/PurchaseFormPage';
+import { PurchaseListPage } from '@/features/purchasing/PurchaseListPage';
+import { PurchaseReturnPage } from '@/features/purchasing/PurchaseReturnPage';
 import { StoreSettingsPage } from '@/features/settings/StoreSettingsPage';
 import { RolesPage } from '@/features/users/RolesPage';
 import { UsersPage } from '@/features/users/UsersPage';
@@ -17,6 +20,9 @@ export function createAppRouter() {
         { path: 'products', element: <ProductListPage /> },
         { path: 'categories', element: <GroupsPage /> },
         { path: 'suppliers', element: <SuppliersPage /> },
+        { path: 'purchases', element: <PurchaseListPage /> },
+        { path: 'purchases/:id', element: <PurchaseFormPage /> },
+        { path: 'purchase-returns/new', element: <PurchaseReturnPage /> },
         { path: 'users', element: <UsersPage /> },
         { path: 'roles', element: <RolesPage /> },
         { path: 'settings', element: <StoreSettingsPage /> },
