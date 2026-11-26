@@ -203,6 +203,12 @@ fn validate_grants(grants: &[PermissionGrant]) -> Result<(), CoreError> {
             return Err(CoreError::validation("permissions", "quyền bị lặp"));
         }
         match (g.permission, g.value) {
+            (Permission::SaleDiscount, None) => {
+                return Err(CoreError::validation(
+                    "permissions",
+                    "quyền giảm giá phải kèm mức tối đa từ 0 đến 100%",
+                ));
+            }
             (_, None) => {}
             (Permission::SaleDiscount, Some(v)) if (0..=100).contains(&v) => {}
             (Permission::SaleDiscount, Some(_)) => {

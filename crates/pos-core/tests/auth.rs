@@ -940,7 +940,7 @@ fn non_owner_with_system_users_cannot_escalate() {
             value: None,
         }],
     ));
-    // Mức giảm giá vượt mức của họ (10%), hoặc không giới hạn.
+    // Mức giảm giá vượt mức của họ (10%); "không giới hạn" (None) bị từ chối ở bước kiểm tra giá trị.
     let disc = |v| {
         vec![PermissionGrant {
             permission: Permission::SaleDiscount,
@@ -948,7 +948,6 @@ fn non_owner_with_system_users_cannot_escalate() {
         }]
     };
     denied_users(roles::create_role(&mut db, &mgr, "Giảm 20", disc(Some(20))));
-    denied_users(roles::create_role(&mut db, &mgr, "Giảm hết", disc(None)));
     denied_users(roles::update_role(
         &mut db,
         &mgr,
@@ -1211,4 +1210,30 @@ fn set_pin_revokes_target_sessions() {
         auth_code(&mut db, &ids, &out.session_token, T0 + 2).unwrap_err(),
         "UNAUTHENTICATED"
     );
+}
+
+#[test]
+fn sale_discount_grant_requires_value() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let grant = |value| {
+        vec![PermissionGrant {
+            permission: Permission::SaleDiscount,
+            value,
+        }]
+    };
+    for bad in [None, Some(101), Some(-1)] {
+        let e = roles::create_role(&mut db, &owner, "Giảm giá", grant(bad)).unwrap_err();
+        assert_eq!(e.code(), "VALIDATION_FAILED", "{bad:?}");
+    }
+    let e = roles::update_role(
+        &mut db,
+        &owner,
+        &ids.cashier_role_id,
+        None,
+        Some(grant(None)),
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "VALIDATION_FAILED");
+    roles::create_role(&mut db, &owner, "Giảm giá", grant(Some(100))).unwrap();
 }
