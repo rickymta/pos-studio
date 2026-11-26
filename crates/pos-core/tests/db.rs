@@ -112,8 +112,8 @@ fn hlc_monotonic_when_wall_clock_goes_back() {
     let b = h.tick(900);
     let c = h.tick(900);
     assert!(a < b && b < c);
-    assert!(a.ends_with("-devA1234"));
-    assert_eq!(a, "0000000001000-00000-devA1234");
+    assert!(a.ends_with("-A1234xyz"));
+    assert_eq!(a, "0000000001000-00000-A1234xyz");
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn stamp_row_versions_strictly_increase() {
         })
         .unwrap();
     assert!(v.windows(2).all(|w| w[0] < w[1]));
-    assert!(v[0].ends_with("-device-a"));
+    assert!(v[0].ends_with("-ceabcdef"));
 }
 
 #[test]
@@ -378,4 +378,16 @@ fn opening_a_newer_schema_fails_with_schema_too_new() {
         }
     ));
     assert!(err.message().contains("cập nhật ứng dụng"));
+}
+
+#[test]
+fn hlc_node_differs_for_uuid_v7_devices_created_together() {
+    let (a, b) = (new_id(), new_id());
+    assert_eq!(a[..8], b[..8], "tiền tố UUID v7 trùng nhau");
+    let va = Hlc::new(&a).tick(1000);
+    let vb = Hlc::new(&b).tick(1000);
+    assert_ne!(va, vb);
+    let node = |v: &str| v.rsplit('-').next().unwrap().to_string();
+    assert_eq!(node(&va).len(), 8);
+    assert!(a.replace('-', "").ends_with(&node(&va)));
 }

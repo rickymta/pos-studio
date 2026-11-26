@@ -52,6 +52,9 @@ impl Hlc {
     }
 }
 
+/// 8 ký tự cuối của id thiết bị (bỏ dấu gạch): phần đầu của UUID v7 là dấu thời gian nên
+/// nhiều thiết bị tạo cùng lúc sẽ trùng, còn phần đuôi là ngẫu nhiên.
 fn node8(node: &str) -> String {
-    node.chars().take(8).collect()
+    let hex: Vec<char> = node.chars().filter(|c| *c != '-').collect();
+    hex[hex.len().saturating_sub(8)..].iter().collect()
 }
