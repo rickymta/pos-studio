@@ -426,3 +426,35 @@ async fn roles_expose_builtin_code_and_null_for_custom() {
     assert_eq!(code_of("Thủ kho"), "warehouse");
     assert!(code_of("Giữ xe").is_null());
 }
+
+#[tokio::test]
+async fn setup_rejected_from_non_loopback_peer() {
+    let router = router_for(Db::open_in_memory().unwrap());
+    let setup = json!({
+        "store_name": "Tạp hoá Mới",
+        "owner_username": "chu",
+        "owner_display_name": "Chủ",
+        "owner_password": "matkhau123",
+        "device_name": "Máy chính"
+    });
+    for peer in ["192.168.1.20:5000", "[2001:db8::1]:5000"] {
+        let (status, _, body) = common::send_from(
+            &router,
+            peer.parse().unwrap(),
+            Method::POST,
+            "/api/v1/setup",
+            Some(setup.clone()),
+            &[v1()],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{peer}");
+        assert_eq!(body["code"], "PERMISSION_DENIED");
+        assert_eq!(body["details"]["permission"], "setup.local_only");
+    }
+    // Chưa thiết lập được gì.
+    let (_, health) = send(&router, Method::GET, "/api/v1/health", None, &[]).await;
+    assert_eq!(health["setup_required"], true);
+    // Từ loopback thì được.
+    let (status, _) = send(&router, Method::POST, "/api/v1/setup", Some(setup), &[v1()]).await;
+    assert_eq!(status, StatusCode::OK);
+}

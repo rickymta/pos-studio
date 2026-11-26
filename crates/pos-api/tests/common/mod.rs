@@ -53,6 +53,26 @@ pub async fn send_full(
     body: Option<Value>,
     headers: &[(&str, String)],
 ) -> (StatusCode, axum::http::HeaderMap, Value) {
+    send_from(
+        router,
+        ([127, 0, 0, 1], 50000).into(),
+        method,
+        path,
+        body,
+        headers,
+    )
+    .await
+}
+
+/// Như `send_full` nhưng giả lập địa chỉ ngang hàng (`ConnectInfo`) của kết nối.
+pub async fn send_from(
+    router: &Router,
+    peer: std::net::SocketAddr,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+    headers: &[(&str, String)],
+) -> (StatusCode, axum::http::HeaderMap, Value) {
     let mut builder = Request::builder().method(method).uri(path);
     for (k, v) in headers {
         builder = builder.header(*k, v);
@@ -64,6 +84,9 @@ pub async fn send_full(
         None => builder.body(Body::empty()),
     }
     .expect("request");
+    let mut req = req;
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(peer));
     let resp = router.clone().oneshot(req).await.expect("response");
     let status = resp.status();
     let headers = resp.headers().clone();

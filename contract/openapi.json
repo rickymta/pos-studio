@@ -1945,6 +1945,16 @@
               }
             }
           },
+          "403": {
+            "description": "PERMISSION_DENIED (setup.local_only): chỉ thiết lập từ chính máy chủ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "409": {
             "description": "SETUP_ALREADY_DONE hoặc API_VERSION_MISMATCH",
             "content": {

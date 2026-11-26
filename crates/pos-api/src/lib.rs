@@ -334,11 +334,14 @@ pub async fn serve(config: ServerConfig) -> Result<ServerHandle, BoxError> {
     let (shutdown, rx) = oneshot::channel::<()>();
     let app = build_router(state);
     let task = tokio::spawn(async move {
-        let served = axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                let _ = rx.await;
-            })
-            .await;
+        let served = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
+            let _ = rx.await;
+        })
+        .await;
         if let Err(e) = served {
             eprintln!("[pos-api] server dừng do lỗi: {e}");
         }
