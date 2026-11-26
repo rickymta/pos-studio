@@ -30,7 +30,8 @@ pub const FULL_MAX_EDGE: u32 = 1024;
 pub const THUMB_MAX_EDGE: u32 = 256;
 const JPEG_QUALITY: u8 = 85;
 /// Chặn "bom giải nén": ảnh nhỏ về dung lượng nhưng khai kích thước khổng lồ.
-const MAX_DIMENSION: u32 = 12_000;
+const MAX_DIMENSION: u32 = 10_000;
+const MAX_PIXELS: u64 = 40_000_000;
 const MAX_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,8 +94,19 @@ pub fn exists(db: &Db, image_id: &str) -> Result<bool, CoreError> {
         .is_some())
 }
 
-/// Giải mã JPEG/PNG/WebP (áp dụng xoay theo EXIF) rồi dựng hai bản JPEG: full và thumb.
-fn render(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>), CoreError> {
+/// Hai bản JPEG đã dựng sẵn trong bộ nhớ, chờ ghi file + DB bởi [`add_image`].
+#[derive(Debug)]
+pub struct PreparedImage {
+    full: Vec<u8>,
+    thumb: Vec<u8>,
+}
+
+/// Kiểm tra, giải mã JPEG/PNG/WebP (áp dụng xoay theo EXIF) rồi dựng hai bản JPEG: full và thumb.
+/// Thuần tuý, không đụng DB: gọi ngoài khoá DB vì giải mã/thu nhỏ có thể mất vài giây.
+pub fn prepare(bytes: &[u8]) -> Result<PreparedImage, CoreError> {
+    if bytes.len() > MAX_UPLOAD_BYTES {
+        return Err(CoreError::ImageTooLarge);
+    }
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|_| CoreError::ImageInvalid)?;
@@ -114,13 +126,21 @@ fn render(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>), CoreError> {
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(|_| CoreError::ImageInvalid)?;
+    // Kích thước đọc từ tiêu đề, trước khi cấp phát bộ nhớ cho ảnh.
+    let (w, h) = decoder.dimensions();
+    if w > MAX_DIMENSION || h > MAX_DIMENSION || u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return Err(CoreError::ImageInvalid);
+    }
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(|_| CoreError::ImageInvalid)?;
     img.apply_orientation(orientation);
 
     let full = shrink(img, FULL_MAX_EDGE);
     let thumb = shrink(full.clone(), THUMB_MAX_EDGE);
-    Ok((encode_jpeg(&full)?, encode_jpeg(&thumb)?))
+    Ok(PreparedImage {
+        full: encode_jpeg(&full)?,
+        thumb: encode_jpeg(&thumb)?,
+    })
 }
 
 /// JPEG có đủ dữ liệu ảnh không: sau tiêu đề quét đầu tiên (SOS) phải gặp marker EOI (`FF D9`).
@@ -228,22 +248,19 @@ fn product_exists(conn: &Connection, product_id: &str) -> Result<bool, CoreError
         .is_some())
 }
 
-/// Thêm ảnh vào cuối danh sách ảnh của sản phẩm; cần `product.edit`.
+/// Ghi ảnh đã [`prepare`] và thêm vào cuối danh sách ảnh của sản phẩm; cần `product.edit`.
 pub fn add_image(
     db: &mut Db,
     actor: &Actor,
     images_dir: &Path,
     product_id: &str,
-    bytes: &[u8],
+    prepared: PreparedImage,
 ) -> Result<ProductImage, CoreError> {
     actor.require(Permission::ProductEdit)?;
-    if bytes.len() > MAX_UPLOAD_BYTES {
-        return Err(CoreError::ImageTooLarge);
-    }
     if !product_exists(db.conn(), product_id)? {
         return Err(CoreError::NotFound);
     }
-    let (full, thumb) = render(bytes)?;
+    let PreparedImage { full, thumb } = prepared;
 
     let id = new_id();
     let written = (|| {

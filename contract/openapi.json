@@ -228,14 +228,11 @@
         "parameters": [
           {
             "name": "industry_id",
-            "in": "path",
+            "in": "query",
             "description": "Chỉ lấy danh mục của ngành hàng này.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -541,18 +538,11 @@
           },
           {
             "name": "size",
-            "in": "path",
+            "in": "query",
             "description": "`full` (mặc định, cạnh dài ≤ 1024 px) hoặc `thumb` (≤ 256 px).",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "type": "null"
-                },
-                {
-                  "$ref": "#/components/schemas/SizeParam"
-                }
-              ]
+              "$ref": "#/components/schemas/SizeParam"
             }
           }
         ],
@@ -900,72 +890,54 @@
         "parameters": [
           {
             "name": "q",
-            "in": "path",
+            "in": "query",
             "description": "Tìm theo tên, mã hàng, thương hiệu (không dấu, theo tiền tố) hoặc mã vạch chính xác.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "industry_id",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "category_id",
-            "in": "path",
+            "in": "query",
             "description": "Gồm cả các danh mục con.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "active",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
-              "type": [
-                "boolean",
-                "null"
-              ]
+              "type": "boolean"
             }
           },
           {
             "name": "cursor",
-            "in": "path",
+            "in": "query",
             "description": "`next_cursor` của trang trước.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "limit",
-            "in": "path",
+            "in": "query",
             "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           }
@@ -2001,38 +1973,29 @@
         "parameters": [
           {
             "name": "q",
-            "in": "path",
+            "in": "query",
             "description": "Tìm theo tên, mã hoặc số điện thoại.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "cursor",
-            "in": "path",
+            "in": "query",
             "description": "`next_cursor` của trang trước.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "limit",
-            "in": "path",
+            "in": "query",
             "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int64"
             }
           }

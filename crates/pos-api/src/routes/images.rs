@@ -3,6 +3,7 @@ use axum::extract::multipart::{Multipart, MultipartError, MultipartRejection};
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use pos_core::auth::Permission;
 use pos_core::catalog::images::{self, ImageSize};
 use pos_core::error::CoreError;
 use serde::Deserialize;
@@ -61,9 +62,14 @@ pub async fn upload(
         }
     }
     let bytes = file.ok_or_else(|| CoreError::validation("file", "thiếu file ảnh"))?;
+    // Kiểm quyền trước (không cần DB), rồi giải mã NGOÀI khoá DB để không chặn các request khác.
+    actor.require(Permission::ProductEdit)?;
+    let prepared = tokio::task::spawn_blocking(move || images::prepare(&bytes))
+        .await
+        .map_err(|e| ApiError::internal(&e.to_string()))??;
     let images_dir = state.data_dir.join("images");
     let image = state
-        .db(move |db| images::add_image(db, &actor, &images_dir, &id, &bytes))
+        .db(move |db| images::add_image(db, &actor, &images_dir, &id, prepared))
         .await?;
     Ok((StatusCode::CREATED, Json(image.into())))
 }
@@ -134,6 +140,7 @@ pub enum SizeParam {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct GetImageQuery {
     /// `full` (mặc định, cạnh dài ≤ 1024 px) hoặc `thumb` (≤ 256 px).
     pub size: Option<SizeParam>,

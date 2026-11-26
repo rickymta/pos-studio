@@ -11,6 +11,7 @@ use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, ApiQuery, Auth};
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListCategoriesQuery {
     /// Chỉ lấy danh mục của ngành hàng này.
     pub industry_id: Option<String>,

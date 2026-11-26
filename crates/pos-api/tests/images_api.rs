@@ -493,3 +493,42 @@ async fn cashier_cannot_upload() {
     assert_eq!(body["code"], "PERMISSION_DENIED");
     assert!(images_dir_entries(&app).is_empty());
 }
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// PNG nhỏ nhưng tiêu đề IHDR khai báo kích thước `w` x `h` (CRC được tính lại).
+fn png_declaring(w: u32, h: u32) -> Vec<u8> {
+    let mut png = encode(&noisy(8, 8), ImageFormat::Png);
+    // 8 byte chữ ký + 4 độ dài + "IHDR" rồi tới 13 byte dữ liệu.
+    png[16..20].copy_from_slice(&w.to_be_bytes());
+    png[20..24].copy_from_slice(&h.to_be_bytes());
+    let crc = crc32(&png[12..29]);
+    png[29..33].copy_from_slice(&crc.to_be_bytes());
+    png
+}
+
+#[tokio::test]
+async fn oversized_declared_dimensions_rejected_before_decode() {
+    let app = TestApp::new();
+    let chu = app.login("chu").await;
+    let pid = make_product(&app, &chu).await;
+    for (w, h) in [(20_000, 20_000), (7_000, 7_000), (10_001, 10)] {
+        let (status, body) = upload(&app, &chu, &pid, &png_declaring(w, h)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{w}x{h}: {body}");
+        assert_eq!(body["code"], "IMAGE_INVALID", "{w}x{h}");
+        assert!(images_dir_entries(&app).is_empty());
+    }
+}
