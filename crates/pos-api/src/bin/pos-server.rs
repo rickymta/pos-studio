@@ -76,7 +76,11 @@ async fn main() -> ExitCode {
         }
     };
     eprintln!("pos-server đang chạy tại http://{}", handle.local_addr);
-    let _ = tokio::signal::ctrl_c().await;
+    if let Err(e) = tokio::signal::ctrl_c().await {
+        // Không có console (chạy nền/dịch vụ): không tắt, chạy tới khi bị kết thúc.
+        eprintln!("không lắng nghe được Ctrl+C: {e}");
+        std::future::pending::<()>().await;
+    }
     handle
         .shutdown_and_wait(std::time::Duration::from_secs(5))
         .await;
