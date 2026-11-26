@@ -953,3 +953,77 @@ fn purchase_cost_needs_view_cost_in_core() {
     let u = products::update(&mut db, &editor, &p.id, i).unwrap();
     assert_eq!(u.units[3].last_purchase_price, 0);
 }
+
+#[test]
+fn factor_and_barcode_moves_need_edit_price() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let kho = actor_for(&db, &ids.warehouse_user_id);
+    let p = products::create(&mut db, &owner, coca()).unwrap();
+    let unit = |n: &str| p.units.iter().position(|u| u.name == n).unwrap();
+    let (chai, loc, thung) = (unit("chai"), unit("lốc"), unit("thùng"));
+
+    // Đổi hệ số quy đổi của đơn vị đang bán.
+    let mut i = input_of(&p);
+    i.units[loc].factor_milli = 5000;
+    let e = products::update(&mut db, &kho, &p.id, i).unwrap_err();
+    assert!(denied(&e, "product.edit_price"), "factor {e:?}");
+
+    // Chuyển mã vạch từ thùng (chỉ nhập) sang chai (đang bán).
+    let mut i = input_of(&p);
+    let code = i.units[thung].barcodes.remove(0);
+    i.units[chai].barcodes.push(code.clone());
+    let e = products::update(&mut db, &kho, &p.id, i).unwrap_err();
+    assert!(denied(&e, "product.edit_price"), "move to sale {e:?}");
+
+    // Chuyển mã vạch từ chai (đang bán) sang thùng.
+    let mut i = input_of(&p);
+    let code2 = i.units[chai].barcodes.remove(0);
+    i.units[thung].barcodes.push(code2);
+    let e = products::update(&mut db, &kho, &p.id, i).unwrap_err();
+    assert!(denied(&e, "product.edit_price"), "move from sale {e:?}");
+
+    // Thêm mã vạch mới vào chai thì được.
+    let mut i = input_of(&p);
+    i.units[chai].barcodes.push("4006381333931".into());
+    products::update(&mut db, &kho, &p.id, i).unwrap();
+
+    // Chủ làm được cả hai và có audit.
+    let p2 = products::get(&db, &owner, &p.id).unwrap();
+    let mut i = input_of(&p2);
+    i.units[loc].factor_milli = 5000;
+    let code = i.units[thung].barcodes.remove(0);
+    i.units[chai].barcodes.push(code);
+    products::update(&mut db, &owner, &p.id, i).unwrap();
+    let after: String = db
+        .conn()
+        .query_row(
+            "SELECT after_json FROM audit_log WHERE action = 'product.price'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(after.contains("5000"), "{after}");
+    assert!(after.contains("barcode"), "{after}");
+}
+
+#[test]
+fn for_sale_turned_off_is_audited_without_permission() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let kho = actor_for(&db, &ids.warehouse_user_id);
+    let p = products::create(&mut db, &owner, coca()).unwrap();
+    let loc = p.units.iter().position(|u| u.name == "lốc").unwrap();
+    let mut i = input_of(&p);
+    i.units[loc].for_sale = false;
+    products::update(&mut db, &kho, &p.id, i).unwrap();
+    let before: String = db
+        .conn()
+        .query_row(
+            "SELECT before_json FROM audit_log WHERE action = 'product.price'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(before.contains("\"for_sale\":true"), "{before}");
+}

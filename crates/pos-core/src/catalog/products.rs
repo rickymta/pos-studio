@@ -650,13 +650,14 @@ pub fn update(
         // bán, đổi đơn vị bán mặc định) cần `product.edit_price` và được ghi vào `product.price`.
         let existing: HashMap<&str, &ProductUnit> =
             before.units.iter().map(|u| (u.id.as_str(), u)).collect();
-        let snap = |name: &str, price: i64, for_sale: bool, default: bool| {
-            json!({"name": name, "sale_price": price, "for_sale": for_sale,
+        let snap = |name: &str, factor: i64, price: i64, for_sale: bool, default: bool| {
+            json!({"name": name, "factor_milli": factor, "sale_price": price, "for_sale": for_sale,
                    "is_default_sale": default})
         };
         let mut price_before = serde_json::Map::new();
         let mut price_after = serde_json::Map::new();
         let mut cost_changed = false;
+        let mut needs_edit_price = false;
         for u in &clean.units {
             match &u.id {
                 Some(uid) => {
@@ -668,25 +669,49 @@ pub fn update(
                     {
                         cost_changed = true;
                     }
-                    let changed = old.sale_price != u.sale_price
+                    let factor_changed =
+                        old.factor_milli != u.factor_milli && (old.for_sale || u.for_sale);
+                    let needs = old.sale_price != u.sale_price
                         || (!old.for_sale && u.for_sale)
-                        || old.is_default_sale != u.is_default_sale;
-                    if changed {
+                        || old.is_default_sale != u.is_default_sale
+                        || factor_changed;
+                    needs_edit_price |= needs;
+                    // Tắt for_sale chỉ được ghi vào audit, không cần quyền.
+                    if needs || (old.for_sale && !u.for_sale) {
                         price_before.insert(
                             uid.clone(),
-                            snap(&old.name, old.sale_price, old.for_sale, old.is_default_sale),
+                            snap(
+                                &old.name,
+                                old.factor_milli,
+                                old.sale_price,
+                                old.for_sale,
+                                old.is_default_sale,
+                            ),
                         );
                         price_after.insert(
                             uid.clone(),
-                            snap(&u.name, u.sale_price, u.for_sale, u.is_default_sale),
+                            snap(
+                                &u.name,
+                                u.factor_milli,
+                                u.sale_price,
+                                u.for_sale,
+                                u.is_default_sale,
+                            ),
                         );
                     }
                 }
                 None => {
                     if u.for_sale {
+                        needs_edit_price = true;
                         price_after.insert(
                             format!("new:{}", u.name),
-                            snap(&u.name, u.sale_price, true, u.is_default_sale),
+                            snap(
+                                &u.name,
+                                u.factor_milli,
+                                u.sale_price,
+                                true,
+                                u.is_default_sale,
+                            ),
                         );
                     }
                 }
@@ -695,14 +720,46 @@ pub fn update(
         let kept_ids: HashSet<&str> = clean.units.iter().filter_map(|u| u.id.as_deref()).collect();
         for old in &before.units {
             if !kept_ids.contains(old.id.as_str()) && old.for_sale {
+                needs_edit_price = true;
                 price_before.insert(
                     old.id.clone(),
-                    snap(&old.name, old.sale_price, true, old.is_default_sale),
+                    snap(
+                        &old.name,
+                        old.factor_milli,
+                        old.sale_price,
+                        true,
+                        old.is_default_sale,
+                    ),
                 );
                 price_after.insert(old.id.clone(), Value::Null);
             }
         }
-        if !price_after.is_empty() {
+        // Mã vạch chuyển giữa các đơn vị (đơn vị cũ hoặc mới đang bán) đổi giá bán khi quét.
+        let unit_name = |uid: &str| existing.get(uid).map(|u| u.name.clone());
+        let for_sale_of = |uid: &str| existing.get(uid).is_some_and(|u| u.for_sale);
+        let current_codes: HashMap<String, String> = barcode_rows(ctx.tx, id)?
+            .into_iter()
+            .map(|(unit_id, code, _)| (code, unit_id))
+            .collect();
+        for u in &clean.units {
+            for code in &u.barcodes {
+                let Some(old_unit) = current_codes.get(code) else {
+                    continue;
+                };
+                if u.id.as_deref() == Some(old_unit.as_str()) {
+                    continue;
+                }
+                if for_sale_of(old_unit) || u.for_sale {
+                    needs_edit_price = true;
+                }
+                price_before.insert(
+                    format!("barcode:{code}"),
+                    json!({"unit": unit_name(old_unit)}),
+                );
+                price_after.insert(format!("barcode:{code}"), json!({"unit": u.name}));
+            }
+        }
+        if needs_edit_price {
             actor.require(Permission::ProductEditPrice)?;
         }
         if cost_changed {

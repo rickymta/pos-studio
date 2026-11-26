@@ -120,6 +120,24 @@ describe('ProductForm', () => {
     expect(prices.map((p) => p.disabled)).toEqual([true, true]);
   });
 
+  it('khoá hệ số của đơn vị bán đã có khi thiếu product.edit_price', async () => {
+    useSession.setState({ permissions: ['product.view', 'product.edit'] });
+    fakeApi();
+    renderForm();
+    await openUnitsTab();
+    const f = screen.getAllByLabelText(t.catalog.units.factor) as HTMLInputElement[];
+    expect(f[1]!.disabled).toBe(true);
+  });
+
+  it('mở khoá hệ số khi có product.edit_price', async () => {
+    useSession.setState({ permissions: ['product.view', 'product.edit', 'product.edit_price'] });
+    fakeApi();
+    renderForm();
+    await openUnitsTab();
+    const f = screen.getAllByLabelText(t.catalog.units.factor) as HTMLInputElement[];
+    expect(f[1]!.disabled).toBe(false);
+  });
+
   it('R21: thiếu product.edit_price thì khoá bán/mặc định/xoá; đơn vị mới không bán', async () => {
     useSession.setState({ permissions: ['product.view', 'product.edit'] });
     fakeApi();

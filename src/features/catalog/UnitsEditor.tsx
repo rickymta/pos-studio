@@ -228,7 +228,7 @@ export function UnitsEditor({
                     <MilliInput
                       aria-label={t.factor}
                       value={u.factor_milli}
-                      disabled={isBase}
+                      disabled={isBase || (lockedPrice && u.for_sale)}
                       invalid={!!errors[`${u.key}.factor_milli`]}
                       onChange={(n) => patch(u.key, { factor_milli: n })}
                     />
