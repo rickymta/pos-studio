@@ -111,7 +111,8 @@ CREATE TABLE purchase_orders (
     row_version       TEXT NOT NULL,
     updated_by_device TEXT NOT NULL,
     code              TEXT NOT NULL,
-    supplier_id       TEXT NOT NULL REFERENCES suppliers(id),
+    -- NULL = phiếu nháp chưa chọn NCC (bắt buộc khi còn nợ lúc hoàn thành).
+    supplier_id       TEXT REFERENCES suppliers(id),
     status            TEXT NOT NULL DEFAULT 'draft'
         CHECK (status IN ('draft', 'completed', 'cancelled')),
     subtotal          INTEGER NOT NULL DEFAULT 0 CHECK (subtotal BETWEEN 0 AND 1000000000000),

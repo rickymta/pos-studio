@@ -2,12 +2,14 @@
 
 pub mod audit;
 pub mod auth;
+pub mod cash;
 pub mod catalog;
 pub mod db;
 pub mod error;
 pub mod hlc;
 pub mod ids;
 pub mod inventory;
+pub mod purchasing;
 pub mod store;
 #[cfg(feature = "testing")]
 pub mod testing;

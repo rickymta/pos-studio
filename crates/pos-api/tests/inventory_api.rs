@@ -210,3 +210,238 @@ async fn inventory_settings_endpoints() {
         .await;
     assert_eq!(body, new);
 }
+
+#[tokio::test]
+async fn purchase_flow_over_http() {
+    let app = TestApp::new();
+    let product_id = {
+        let mut db = app.db.lock().unwrap();
+        let owner = actor_for(&db, &app.ids.owner_user_id);
+        let mut input = product_input("Nước suối");
+        input.units[0].barcodes = vec!["8938500000017".into()];
+        products::create(&mut db, &owner, input).unwrap().id
+    };
+    let chu = app.login("chu").await;
+    let kho = app.login("thu_kho").await;
+    let ngan = app.login("thu_ngan").await;
+
+    let (status, body) = app
+        .call(
+            Method::POST,
+            "/api/v1/purchases",
+            Some(json!({})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = body["id"].as_str().unwrap().to_string();
+    assert_eq!(body["code"], "PN000001");
+    assert_eq!(body["status"], "draft");
+    let path = format!("/api/v1/purchases/{id}");
+
+    // Quét hai lần cùng mã: gộp thành một dòng; mã lạ trả 404.
+    let scans = format!("{path}/scans");
+    let scan = json!({"barcode": "8938500000017", "qty_milli": 2000});
+    let (status, body) = app
+        .call(Method::POST, &scans, Some(scan.clone()), Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = app.call(Method::POST, &scans, Some(scan), Some(&chu)).await;
+    assert_eq!(body["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(body["lines"][0]["qty_milli"], 4000);
+    assert_eq!(body["lines"][0]["unit_price"], 5_000);
+    let line_id = body["lines"][0]["id"].as_str().unwrap().to_string();
+    let (status, body) = app
+        .call(
+            Method::POST,
+            &scans,
+            Some(json!({"barcode": "0000000000000", "qty_milli": 1000})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    // Sửa dòng, thêm dòng bằng id, đặt chiết khấu và số đã trả.
+    let (status, body) = app
+        .call(
+            Method::PATCH,
+            &format!("{path}/lines/{line_id}"),
+            Some(json!({"qty_milli": 10_000})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["subtotal"], 50_000);
+    let (status, body) = app
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"discount": 5_000, "paid": 20_000, "paid_method": "transfer"})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["total"].clone(), body["debt"].clone()),
+        (json!(45_000), json!(25_000))
+    );
+    assert_eq!(body["paid_method"], "transfer");
+
+    // Thủ kho đọc được (có view_cost) nhưng không được hoàn thành; thu ngân không đọc được phiếu.
+    let (status, body) = app.call(Method::GET, &path, None, Some(&kho)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["subtotal"].is_number(), "thủ kho có product.view_cost");
+    let (status, _) = app.call(Method::GET, &path, None, Some(&ngan)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = app
+        .call(Method::POST, &format!("{path}/complete"), None, Some(&kho))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // Còn nợ mà chưa có NCC: lỗi ở trường `supplier_id`.
+    let (status, body) = app
+        .call(Method::POST, &format!("{path}/complete"), None, Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["details"]["field"], "supplier_id");
+    let (_, sup) = app
+        .call(
+            Method::POST,
+            "/api/v1/suppliers",
+            Some(json!({"name": "Công ty Nước Mát"})),
+            Some(&chu),
+        )
+        .await;
+    let (status, _) = app
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"supplier_id": sup["id"]})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = app
+        .call(Method::POST, &format!("{path}/complete"), None, Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "completed");
+
+    // Phiếu đã hoàn thành không sửa được.
+    let (status, body) = app
+        .call(
+            Method::PATCH,
+            &format!("{path}/lines/{line_id}"),
+            Some(json!({"qty_milli": 1000})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["details"]["field"], "status");
+
+    // Tồn kho phản ánh: 10 chai, giá trị 45.000 (sau chiết khấu).
+    let (_, body) = app
+        .call(Method::GET, "/api/v1/stock", None, Some(&chu))
+        .await;
+    let row = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["product_id"] == product_id)
+        .unwrap();
+    assert_eq!(row["qty_milli"], 10_000);
+    assert_eq!(row["value"], 45_000);
+
+    // Danh sách và huỷ phiếu đã hoàn thành: tồn về 0.
+    let (_, body) = app
+        .call(
+            Method::GET,
+            "/api/v1/purchases?status=completed",
+            None,
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(body["items"][0]["total"], 45_000);
+    assert_eq!(body["items"][0]["supplier_name"], "Công ty Nước Mát");
+    let (status, body) = app
+        .call(Method::POST, &format!("{path}/cancel"), None, Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "cancelled");
+    let (_, body) = app
+        .call(Method::GET, "/api/v1/stock", None, Some(&chu))
+        .await;
+    assert_eq!(body["items"][0]["qty_milli"], 0);
+}
+
+#[tokio::test]
+async fn purchase_money_fields_omitted_without_view_cost() {
+    let app = TestApp::new();
+    let product_id = {
+        let mut db = app.db.lock().unwrap();
+        let owner = actor_for(&db, &app.ids.owner_user_id);
+        products::create(&mut db, &owner, product_input("Nước suối"))
+            .unwrap()
+            .id
+    };
+    let chu = app.login("chu").await;
+    // Vai trò có `purchase.create` nhưng không có `product.view_cost`.
+    let (status, role) = app
+        .call(
+            Method::POST,
+            "/api/v1/roles",
+            Some(json!({
+                "name": "Nhập hàng mù giá",
+                "permissions": [
+                    {"permission": "product.view"},
+                    {"permission": "purchase.create"},
+                ]
+            })),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{role}");
+    let (status, body) = app
+        .call(
+            Method::POST,
+            "/api/v1/users",
+            Some(json!({
+                "username": "mu_gia",
+                "display_name": "Mù giá",
+                "password": "matkhau123",
+                "role_id": role["id"],
+            })),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let mu = app.login("mu_gia").await;
+
+    let (_, order) = app
+        .call(
+            Method::POST,
+            "/api/v1/purchases",
+            Some(json!({})),
+            Some(&mu),
+        )
+        .await;
+    let id = order["id"].as_str().unwrap();
+    let (status, body) = app
+        .call(
+            Method::POST,
+            &format!("/api/v1/purchases/{id}/lines"),
+            Some(json!({"product_id": product_id, "qty_milli": 1000})),
+            Some(&mu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let obj = body.as_object().unwrap();
+    for k in ["subtotal", "discount", "total", "paid", "debt"] {
+        assert!(!obj.contains_key(k), "{k} phải bị bỏ");
+    }
+    let line = body["lines"][0].as_object().unwrap();
+    for k in ["unit_price", "discount", "line_total"] {
+        assert!(!line.contains_key(k), "{k} phải bị bỏ");
+    }
+    assert_eq!(line["qty_milli"], 1000);
+}

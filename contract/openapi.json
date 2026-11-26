@@ -1557,6 +1557,800 @@
         ]
       }
     },
+    "/api/v1/purchases": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Danh sách phiếu nhập, mới nhất trước; cần quyền `purchase.create` hoặc `purchase.complete`.\n`total` chỉ có khi có `product.view_cost`.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PurchaseStatusDto"
+            }
+          },
+          {
+            "name": "supplier_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Tìm theo mã phiếu (khớp một phần).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Từ ngày tạo, `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Đến ngày tạo, `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchasePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Tạo phiếu nhập nháp; cần quyền `purchase.create`.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePurchaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/purchases/{id}": {
+      "get": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Chi tiết phiếu nhập; cần quyền `purchase.create` hoặc `purchase.complete`.\nCác trường tiền chỉ có khi có `product.view_cost`.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu nhập",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Sửa phần đầu phiếu nháp (NCC, chiết khấu, đã trả, ghi chú); cần quyền `purchase.create`.\nPhiếu không còn là nháp trả `VALIDATION_FAILED` ở trường `status`.",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu nhập",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePurchaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/purchases/{id}/cancel": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Huỷ phiếu. Nháp huỷ không ghi sổ; phiếu đã hoàn thành chỉ huỷ được khi chưa có phiếu trả NCC\nvà tồn đủ để đảo, khi đó đảo sổ kho, công nợ và hoàn tiền. Cần quyền `purchase.complete`.",
+        "operationId": "cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu nhập",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/purchases/{id}/complete": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Hoàn thành phiếu: ghi sổ kho, công nợ NCC và sổ quỹ. Cần `purchase.complete` và\n`product.view_cost`.",
+        "operationId": "complete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu nhập",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/purchases/{id}/lines": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Thêm một dòng vào phiếu nháp; cần quyền `purchase.create` (đặt giá khác giá nhập gần nhất\ncần thêm `purchase.edit_cost`). Trả cả phiếu.",
+        "operationId": "add_line",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu nhập",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddPurchaseLineRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/purchases/{id}/lines/{line_id}": {
+      "delete": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Xoá một dòng khỏi phiếu nháp; cần quyền `purchase.create`. Trả cả phiếu.",
+        "operationId": "remove_line",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu nhập",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "description": "ID dòng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Sửa một dòng của phiếu nháp; cần quyền `purchase.create`. Trả cả phiếu.",
+        "operationId": "update_line",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu nhập",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "line_id",
+            "in": "path",
+            "description": "ID dòng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePurchaseLineRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/purchases/{id}/scans": {
+      "post": {
+        "tags": [
+          "inventory"
+        ],
+        "summary": "Quét mã vạch vào phiếu nháp: cộng dồn vào dòng cùng (hàng, đơn vị) chưa có lô / hạn, không thì\nthêm dòng mới. Mã không tồn tại trả 404. Cần quyền `purchase.create`. Trả cả phiếu.",
+        "operationId": "scan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu nhập",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanPurchaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/roles": {
       "get": {
         "tags": [
@@ -3186,6 +3980,58 @@
   },
   "components": {
     "schemas": {
+      "AddPurchaseLineRequest": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "qty_milli"
+        ],
+        "properties": {
+          "discount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Chiết khấu dòng (VND), mặc định 0."
+          },
+          "expiry_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`YYYY-MM-DD`; bắt buộc với hàng theo lô khi hoàn thành."
+          },
+          "lot_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unit_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bỏ trống thì dùng đơn vị nhập mặc định."
+          },
+          "unit_price": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bỏ trống thì dùng giá nhập gần nhất của đơn vị; khác giá đó cần quyền `purchase.edit_cost`."
+          }
+        }
+      },
       "BalanceMismatchDto": {
         "type": "object",
         "required": [
@@ -3339,6 +4185,23 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "CreatePurchaseRequest": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "supplier_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -3780,6 +4643,13 @@
           }
         }
       },
+      "PayMethodDto": {
+        "type": "string",
+        "enum": [
+          "cash",
+          "transfer"
+        ]
+      },
       "PermissionGrantDto": {
         "type": "object",
         "required": [
@@ -4174,6 +5044,263 @@
           }
         }
       },
+      "PurchaseDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "status",
+          "paid_method",
+          "note",
+          "lines",
+          "created_at"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "debt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "discount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurchaseLineDto"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "paid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "paid_method": {
+            "$ref": "#/components/schemas/PayMethodDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PurchaseStatusDto"
+          },
+          "subtotal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Các trường tiền (`subtotal`, `discount`, `total`, `paid`, `debt`) bị bỏ hẳn khỏi JSON\nnếu thiếu quyền `product.view_cost`."
+          },
+          "supplier_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "supplier_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "PurchaseLineDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "sku",
+          "product_name",
+          "track_lot",
+          "unit_id",
+          "unit_name",
+          "factor_milli",
+          "qty_milli"
+        ],
+        "properties": {
+          "discount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Chiết khấu dòng; bị bỏ hẳn nếu thiếu `product.view_cost`."
+          },
+          "expiry_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`YYYY-MM-DD`."
+          },
+          "factor_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "line_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Thành tiền; bị bỏ hẳn nếu thiếu `product.view_cost`."
+          },
+          "lot_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": "string"
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "track_lot": {
+            "type": "boolean"
+          },
+          "unit_id": {
+            "type": "string"
+          },
+          "unit_name": {
+            "type": "string"
+          },
+          "unit_price": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Giá nhập; bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
+          }
+        }
+      },
+      "PurchasePage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurchaseSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
+      "PurchaseStatusDto": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "completed",
+          "cancelled"
+        ]
+      },
+      "PurchaseSummaryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "status",
+          "line_count",
+          "created_at"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "line_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PurchaseStatusDto"
+          },
+          "supplier_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
+          }
+        }
+      },
       "ReorderImagesRequest": {
         "type": "object",
         "description": "Thân của `PUT /products/{id}/images/order`.",
@@ -4220,6 +5347,22 @@
             "items": {
               "$ref": "#/components/schemas/PermissionGrantDto"
             }
+          }
+        }
+      },
+      "ScanPurchaseRequest": {
+        "type": "object",
+        "required": [
+          "barcode",
+          "qty_milli"
+        ],
+        "properties": {
+          "barcode": {
+            "type": "string"
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -4535,6 +5678,95 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "UpdatePurchaseLineRequest": {
+        "type": "object",
+        "description": "Vắng trường thì giữ nguyên; `lot_no` / `expiry_date` là `null` thì xoá giá trị.",
+        "properties": {
+          "discount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "expiry_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lot_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "qty_milli": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "unit_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_price": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "UpdatePurchaseRequest": {
+        "type": "object",
+        "description": "Vắng trường thì giữ nguyên; `supplier_id: null` bỏ chọn nhà cung cấp.",
+        "properties": {
+          "discount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Chiết khấu cả phiếu (VND), từ 0 đến tổng tiền hàng."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Số đã trả NCC (VND), từ 0 đến tổng thanh toán."
+          },
+          "paid_method": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PayMethodDto"
+              }
+            ]
+          },
+          "supplier_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

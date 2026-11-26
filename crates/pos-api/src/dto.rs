@@ -5,6 +5,7 @@ use pos_core::auth::session::LoginOutput;
 use pos_core::auth::setup::SetupOutput;
 use pos_core::auth::users::UserInfo;
 use pos_core::auth::{Actor, Permission};
+use pos_core::cash::PayMethod;
 use pos_core::catalog::Page;
 use pos_core::catalog::categories::Category;
 use pos_core::catalog::industries::Industry;
@@ -15,6 +16,7 @@ use pos_core::error::CoreError;
 use pos_core::inventory::ledger::BalanceMismatch;
 use pos_core::inventory::settings::InventorySettings;
 use pos_core::inventory::stock::{ExpiringLot, LedgerEntry, LotStatus, LotStock, StockRow};
+use pos_core::purchasing::orders::{PurchaseLine, PurchaseOrder, PurchaseStatus, PurchaseSummary};
 use pos_core::store::StoreInfo;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -919,4 +921,256 @@ impl From<InventorySettingsDto> for InventorySettings {
             block_expired_sale: s.block_expired_sale,
         }
     }
+}
+
+// ===== Phiếu nhập hàng =====
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PayMethodDto {
+    Cash,
+    Transfer,
+}
+
+impl From<PayMethod> for PayMethodDto {
+    fn from(m: PayMethod) -> Self {
+        match m {
+            PayMethod::Cash => PayMethodDto::Cash,
+            PayMethod::Transfer => PayMethodDto::Transfer,
+        }
+    }
+}
+
+impl From<PayMethodDto> for PayMethod {
+    fn from(m: PayMethodDto) -> Self {
+        match m {
+            PayMethodDto::Cash => PayMethod::Cash,
+            PayMethodDto::Transfer => PayMethod::Transfer,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PurchaseStatusDto {
+    Draft,
+    Completed,
+    Cancelled,
+}
+
+impl From<PurchaseStatus> for PurchaseStatusDto {
+    fn from(s: PurchaseStatus) -> Self {
+        match s {
+            PurchaseStatus::Draft => PurchaseStatusDto::Draft,
+            PurchaseStatus::Completed => PurchaseStatusDto::Completed,
+            PurchaseStatus::Cancelled => PurchaseStatusDto::Cancelled,
+        }
+    }
+}
+
+impl From<PurchaseStatusDto> for PurchaseStatus {
+    fn from(s: PurchaseStatusDto) -> Self {
+        match s {
+            PurchaseStatusDto::Draft => PurchaseStatus::Draft,
+            PurchaseStatusDto::Completed => PurchaseStatus::Completed,
+            PurchaseStatusDto::Cancelled => PurchaseStatus::Cancelled,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PurchaseLineDto {
+    pub id: String,
+    pub product_id: String,
+    pub sku: String,
+    pub product_name: String,
+    pub track_lot: bool,
+    pub unit_id: String,
+    pub unit_name: String,
+    pub factor_milli: i64,
+    pub qty_milli: i64,
+    /// Giá nhập; bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_price: Option<i64>,
+    /// Chiết khấu dòng; bị bỏ hẳn nếu thiếu `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discount: Option<i64>,
+    /// Thành tiền; bị bỏ hẳn nếu thiếu `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_total: Option<i64>,
+    pub lot_no: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub expiry_date: Option<String>,
+}
+
+impl From<PurchaseLine> for PurchaseLineDto {
+    fn from(l: PurchaseLine) -> Self {
+        PurchaseLineDto {
+            id: l.id,
+            product_id: l.product_id,
+            sku: l.sku,
+            product_name: l.product_name,
+            track_lot: l.track_lot,
+            unit_id: l.unit_id,
+            unit_name: l.unit_name,
+            factor_milli: l.factor_milli,
+            qty_milli: l.qty_milli,
+            unit_price: l.unit_price,
+            discount: l.discount,
+            line_total: l.line_total,
+            lot_no: l.lot_no,
+            expiry_date: l.expiry_date,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PurchaseDto {
+    pub id: String,
+    pub code: String,
+    pub status: PurchaseStatusDto,
+    pub supplier_id: Option<String>,
+    pub supplier_name: Option<String>,
+    /// Các trường tiền (`subtotal`, `discount`, `total`, `paid`, `debt`) bị bỏ hẳn khỏi JSON
+    /// nếu thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtotal: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discount: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paid: Option<i64>,
+    pub paid_method: PayMethodDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub debt: Option<i64>,
+    pub note: String,
+    pub lines: Vec<PurchaseLineDto>,
+    pub created_by_name: Option<String>,
+    pub created_at: String,
+    pub completed_at: Option<String>,
+}
+
+impl From<PurchaseOrder> for PurchaseDto {
+    fn from(o: PurchaseOrder) -> Self {
+        PurchaseDto {
+            id: o.id,
+            code: o.code,
+            status: o.status.into(),
+            supplier_id: o.supplier_id,
+            supplier_name: o.supplier_name,
+            subtotal: o.subtotal,
+            discount: o.discount,
+            total: o.total,
+            paid: o.paid,
+            paid_method: o.paid_method.into(),
+            debt: o.debt,
+            note: o.note,
+            lines: o.lines.into_iter().map(Into::into).collect(),
+            created_by_name: o.created_by_name,
+            created_at: o.created_at,
+            completed_at: o.completed_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PurchaseSummaryDto {
+    pub id: String,
+    pub code: String,
+    pub status: PurchaseStatusDto,
+    pub supplier_name: Option<String>,
+    /// Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<i64>,
+    pub line_count: i64,
+    pub created_at: String,
+    pub completed_at: Option<String>,
+}
+
+impl From<PurchaseSummary> for PurchaseSummaryDto {
+    fn from(s: PurchaseSummary) -> Self {
+        PurchaseSummaryDto {
+            id: s.id,
+            code: s.code,
+            status: s.status.into(),
+            supplier_name: s.supplier_name,
+            total: s.total,
+            line_count: s.line_count,
+            created_at: s.created_at,
+            completed_at: s.completed_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PurchasePage {
+    pub items: Vec<PurchaseSummaryDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<PurchaseSummary>> for PurchasePage {
+    fn from(p: Page<PurchaseSummary>) -> Self {
+        PurchasePage {
+            items: p.items.into_iter().map(Into::into).collect(),
+            next_cursor: p.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreatePurchaseRequest {
+    pub supplier_id: Option<String>,
+    pub note: Option<String>,
+}
+
+/// Vắng trường thì giữ nguyên; `supplier_id: null` bỏ chọn nhà cung cấp.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdatePurchaseRequest {
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>, nullable)]
+    pub supplier_id: Option<Option<String>>,
+    /// Chiết khấu cả phiếu (VND), từ 0 đến tổng tiền hàng.
+    pub discount: Option<i64>,
+    /// Số đã trả NCC (VND), từ 0 đến tổng thanh toán.
+    pub paid: Option<i64>,
+    pub paid_method: Option<PayMethodDto>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct AddPurchaseLineRequest {
+    pub product_id: String,
+    /// Bỏ trống thì dùng đơn vị nhập mặc định.
+    pub unit_id: Option<String>,
+    pub qty_milli: i64,
+    /// Bỏ trống thì dùng giá nhập gần nhất của đơn vị; khác giá đó cần quyền `purchase.edit_cost`.
+    pub unit_price: Option<i64>,
+    /// Chiết khấu dòng (VND), mặc định 0.
+    pub discount: Option<i64>,
+    pub lot_no: Option<String>,
+    /// `YYYY-MM-DD`; bắt buộc với hàng theo lô khi hoàn thành.
+    pub expiry_date: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ScanPurchaseRequest {
+    pub barcode: String,
+    pub qty_milli: i64,
+}
+
+/// Vắng trường thì giữ nguyên; `lot_no` / `expiry_date` là `null` thì xoá giá trị.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdatePurchaseLineRequest {
+    pub unit_id: Option<String>,
+    pub qty_milli: Option<i64>,
+    pub unit_price: Option<i64>,
+    pub discount: Option<i64>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>, nullable)]
+    pub lot_no: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>, nullable)]
+    pub expiry_date: Option<Option<String>>,
 }

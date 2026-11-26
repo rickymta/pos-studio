@@ -6,6 +6,7 @@ pub mod health;
 pub mod images;
 pub mod industries;
 pub mod products;
+pub mod purchases;
 pub mod roles;
 pub mod setup;
 pub mod stock;

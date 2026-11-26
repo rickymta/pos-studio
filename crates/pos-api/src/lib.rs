@@ -140,6 +140,16 @@ impl Modify for SecuritySchemes {
         routes::stock::verify,
         routes::stock::get_settings,
         routes::stock::put_settings,
+        routes::purchases::list,
+        routes::purchases::create,
+        routes::purchases::get,
+        routes::purchases::update,
+        routes::purchases::add_line,
+        routes::purchases::scan,
+        routes::purchases::update_line,
+        routes::purchases::remove_line,
+        routes::purchases::complete,
+        routes::purchases::cancel,
     ),
     components(schemas(
         error::ErrorBody,
@@ -193,6 +203,17 @@ impl Modify for SecuritySchemes {
         dto::ExpiringLotDto,
         dto::BalanceMismatchDto,
         dto::InventorySettingsDto,
+        dto::PayMethodDto,
+        dto::PurchaseStatusDto,
+        dto::PurchaseLineDto,
+        dto::PurchaseDto,
+        dto::PurchaseSummaryDto,
+        dto::PurchasePage,
+        dto::CreatePurchaseRequest,
+        dto::UpdatePurchaseRequest,
+        dto::AddPurchaseLineRequest,
+        dto::ScanPurchaseRequest,
+        dto::UpdatePurchaseLineRequest,
     )),
     modifiers(&SecuritySchemes)
 )]
@@ -236,8 +257,8 @@ async fn not_found() -> ApiError {
 
 pub fn build_router(state: AppState) -> Router {
     use routes::{
-        auth, categories, health, images, industries, products, roles, setup, stock, store,
-        suppliers, users,
+        auth, categories, health, images, industries, products, purchases, roles, setup, stock,
+        store, suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -315,6 +336,22 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/settings/inventory",
             get(stock::get_settings).put(stock::put_settings),
         )
+        .route(
+            "/api/v1/purchases",
+            get(purchases::list).post(purchases::create),
+        )
+        .route(
+            "/api/v1/purchases/{id}",
+            get(purchases::get).patch(purchases::update),
+        )
+        .route("/api/v1/purchases/{id}/lines", post(purchases::add_line))
+        .route("/api/v1/purchases/{id}/scans", post(purchases::scan))
+        .route(
+            "/api/v1/purchases/{id}/lines/{line_id}",
+            patch(purchases::update_line).delete(purchases::remove_line),
+        )
+        .route("/api/v1/purchases/{id}/complete", post(purchases::complete))
+        .route("/api/v1/purchases/{id}/cancel", post(purchases::cancel))
         .fallback(not_found)
         .layer(cors())
         .with_state(state)

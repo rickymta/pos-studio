@@ -283,6 +283,149 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/purchases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Danh sách phiếu nhập, mới nhất trước; cần quyền `purchase.create` hoặc `purchase.complete`.
+         *     `total` chỉ có khi có `product.view_cost`.
+         */
+        get: operations["list"];
+        put?: never;
+        /** Tạo phiếu nhập nháp; cần quyền `purchase.create`. */
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/purchases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Chi tiết phiếu nhập; cần quyền `purchase.create` hoặc `purchase.complete`.
+         *     Các trường tiền chỉ có khi có `product.view_cost`.
+         */
+        get: operations["get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Sửa phần đầu phiếu nháp (NCC, chiết khấu, đã trả, ghi chú); cần quyền `purchase.create`.
+         *     Phiếu không còn là nháp trả `VALIDATION_FAILED` ở trường `status`.
+         */
+        patch: operations["update"];
+        trace?: never;
+    };
+    "/api/v1/purchases/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Huỷ phiếu. Nháp huỷ không ghi sổ; phiếu đã hoàn thành chỉ huỷ được khi chưa có phiếu trả NCC
+         *     và tồn đủ để đảo, khi đó đảo sổ kho, công nợ và hoàn tiền. Cần quyền `purchase.complete`.
+         */
+        post: operations["cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/purchases/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hoàn thành phiếu: ghi sổ kho, công nợ NCC và sổ quỹ. Cần `purchase.complete` và
+         *     `product.view_cost`.
+         */
+        post: operations["complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/purchases/{id}/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Thêm một dòng vào phiếu nháp; cần quyền `purchase.create` (đặt giá khác giá nhập gần nhất
+         *     cần thêm `purchase.edit_cost`). Trả cả phiếu.
+         */
+        post: operations["add_line"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/purchases/{id}/lines/{line_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Xoá một dòng khỏi phiếu nháp; cần quyền `purchase.create`. Trả cả phiếu. */
+        delete: operations["remove_line"];
+        options?: never;
+        head?: never;
+        /** Sửa một dòng của phiếu nháp; cần quyền `purchase.create`. Trả cả phiếu. */
+        patch: operations["update_line"];
+        trace?: never;
+    };
+    "/api/v1/purchases/{id}/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Quét mã vạch vào phiếu nháp: cộng dồn vào dòng cùng (hàng, đơn vị) chưa có lô / hạn, không thì
+         *     thêm dòng mới. Mã không tồn tại trả 404. Cần quyền `purchase.create`. Trả cả phiếu.
+         */
+        post: operations["scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/roles": {
         parameters: {
             query?: never;
@@ -573,6 +716,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AddPurchaseLineRequest: {
+            /**
+             * Format: int64
+             * @description Chiết khấu dòng (VND), mặc định 0.
+             */
+            discount?: number | null;
+            /** @description `YYYY-MM-DD`; bắt buộc với hàng theo lô khi hoàn thành. */
+            expiry_date?: string | null;
+            lot_no?: string | null;
+            product_id: string;
+            /** Format: int64 */
+            qty_milli: number;
+            /** @description Bỏ trống thì dùng đơn vị nhập mặc định. */
+            unit_id?: string | null;
+            /**
+             * Format: int64
+             * @description Bỏ trống thì dùng giá nhập gần nhất của đơn vị; khác giá đó cần quyền `purchase.edit_cost`.
+             */
+            unit_price?: number | null;
+        };
         BalanceMismatchDto: {
             /** Format: int64 */
             actual_qty_milli: number;
@@ -615,6 +778,10 @@ export interface components {
             name: string;
             /** Format: int64 */
             sort?: number | null;
+        };
+        CreatePurchaseRequest: {
+            note?: string | null;
+            supplier_id?: string | null;
         };
         CreateRoleRequest: {
             name: string;
@@ -752,6 +919,8 @@ export interface components {
             permissions: string[];
             user: components["schemas"]["UserDto"];
         };
+        /** @enum {string} */
+        PayMethodDto: "cash" | "transfer";
         PermissionGrantDto: {
             /** @description Khoá quyền, ví dụ `sale.discount`. */
             permission: string;
@@ -868,6 +1037,86 @@ export interface components {
             /** Format: int64 */
             sale_price: number;
         };
+        PurchaseDto: {
+            code: string;
+            completed_at?: string | null;
+            created_at: string;
+            created_by_name?: string | null;
+            /** Format: int64 */
+            debt?: number | null;
+            /** Format: int64 */
+            discount?: number | null;
+            id: string;
+            lines: components["schemas"]["PurchaseLineDto"][];
+            note: string;
+            /** Format: int64 */
+            paid?: number | null;
+            paid_method: components["schemas"]["PayMethodDto"];
+            status: components["schemas"]["PurchaseStatusDto"];
+            /**
+             * Format: int64
+             * @description Các trường tiền (`subtotal`, `discount`, `total`, `paid`, `debt`) bị bỏ hẳn khỏi JSON
+             *     nếu thiếu quyền `product.view_cost`.
+             */
+            subtotal?: number | null;
+            supplier_id?: string | null;
+            supplier_name?: string | null;
+            /** Format: int64 */
+            total?: number | null;
+        };
+        PurchaseLineDto: {
+            /**
+             * Format: int64
+             * @description Chiết khấu dòng; bị bỏ hẳn nếu thiếu `product.view_cost`.
+             */
+            discount?: number | null;
+            /** @description `YYYY-MM-DD`. */
+            expiry_date?: string | null;
+            /** Format: int64 */
+            factor_milli: number;
+            id: string;
+            /**
+             * Format: int64
+             * @description Thành tiền; bị bỏ hẳn nếu thiếu `product.view_cost`.
+             */
+            line_total?: number | null;
+            lot_no?: string | null;
+            product_id: string;
+            product_name: string;
+            /** Format: int64 */
+            qty_milli: number;
+            sku: string;
+            track_lot: boolean;
+            unit_id: string;
+            unit_name: string;
+            /**
+             * Format: int64
+             * @description Giá nhập; bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+             */
+            unit_price?: number | null;
+        };
+        PurchasePage: {
+            items: components["schemas"]["PurchaseSummaryDto"][];
+            /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
+            next_cursor?: string | null;
+        };
+        /** @enum {string} */
+        PurchaseStatusDto: "draft" | "completed" | "cancelled";
+        PurchaseSummaryDto: {
+            code: string;
+            completed_at?: string | null;
+            created_at: string;
+            id: string;
+            /** Format: int64 */
+            line_count: number;
+            status: components["schemas"]["PurchaseStatusDto"];
+            supplier_name?: string | null;
+            /**
+             * Format: int64
+             * @description Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+             */
+            total?: number | null;
+        };
         /** @description Thân của `PUT /products/{id}/images/order`. */
         ReorderImagesRequest: {
             /** @description Đủ mọi id ảnh của sản phẩm; ảnh đứng đầu là ảnh đại diện. */
@@ -880,6 +1129,11 @@ export interface components {
             is_builtin: boolean;
             name: string;
             permissions: components["schemas"]["PermissionGrantDto"][];
+        };
+        ScanPurchaseRequest: {
+            barcode: string;
+            /** Format: int64 */
+            qty_milli: number;
         };
         SetPasswordRequest: {
             password: string;
@@ -980,6 +1234,34 @@ export interface components {
             name?: string | null;
             /** Format: int64 */
             sort?: number | null;
+        };
+        /** @description Vắng trường thì giữ nguyên; `lot_no` / `expiry_date` là `null` thì xoá giá trị. */
+        UpdatePurchaseLineRequest: {
+            /** Format: int64 */
+            discount?: number | null;
+            expiry_date?: string | null;
+            lot_no?: string | null;
+            /** Format: int64 */
+            qty_milli?: number | null;
+            unit_id?: string | null;
+            /** Format: int64 */
+            unit_price?: number | null;
+        };
+        /** @description Vắng trường thì giữ nguyên; `supplier_id: null` bỏ chọn nhà cung cấp. */
+        UpdatePurchaseRequest: {
+            /**
+             * Format: int64
+             * @description Chiết khấu cả phiếu (VND), từ 0 đến tổng tiền hàng.
+             */
+            discount?: number | null;
+            note?: string | null;
+            /**
+             * Format: int64
+             * @description Số đã trả NCC (VND), từ 0 đến tổng thanh toán.
+             */
+            paid?: number | null;
+            paid_method?: null | components["schemas"]["PayMethodDto"];
+            supplier_id?: string | null;
         };
         /** @description Các trường vắng mặt giữ nguyên giá trị cũ. */
         UpdateRoleRequest: {
@@ -2048,6 +2330,497 @@ export interface operations {
                 content?: never;
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["PurchaseStatusDto"];
+                supplier_id?: string;
+                /** @description Tìm theo mã phiếu (khớp một phần). */
+                q?: string;
+                /** @description Từ ngày tạo, `YYYY-MM-DD`. */
+                from?: string;
+                /** @description Đến ngày tạo, `YYYY-MM-DD`. */
+                to?: string;
+                /** @description `next_cursor` của trang trước. */
+                cursor?: string;
+                /** @description Số dòng mỗi trang, mặc định 50, tối đa 200. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchasePage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePurchaseRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu nhập */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu nhập */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePurchaseRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu nhập */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    complete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu nhập */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_line: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu nhập */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddPurchaseLineRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_line: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu nhập */
+                id: string;
+                /** @description ID dòng */
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_line: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu nhập */
+                id: string;
+                /** @description ID dòng */
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePurchaseLineRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID phiếu nhập */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanPurchaseRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDto"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

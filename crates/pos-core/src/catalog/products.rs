@@ -911,3 +911,26 @@ pub fn delete(db: &mut Db, actor: &Actor, id: &str) -> Result<(), CoreError> {
         )
     })
 }
+
+/// Ghi giá nhập gần nhất của một đơn vị (dùng khi hoàn thành phiếu nhập). Không kiểm quyền:
+/// caller (phiếu nhập) đã kiểm.
+pub(crate) fn set_last_purchase_price(
+    ctx: &WriteCtx,
+    unit_id: &str,
+    price: i64,
+) -> Result<(), CoreError> {
+    if !(0..=MAX_PRICE).contains(&price) {
+        return Err(bad(
+            "unit_price",
+            "giá phải trong khoảng 0 đến 1.000.000.000.000",
+        ));
+    }
+    let s = ctx.stamp();
+    ctx.tx.execute(
+        "UPDATE product_units SET last_purchase_price = ?1, updated_at = ?2, row_version = ?3, \
+         updated_by_device = ?4 WHERE id = ?5 AND deleted_at IS NULL \
+         AND last_purchase_price != ?1",
+        params![price, s.now, s.row_version, s.device_id, unit_id],
+    )?;
+    Ok(())
+}
