@@ -16,6 +16,13 @@ pub enum DeviceMode {
     Mobile,
 }
 
+impl DeviceMode {
+    /// Quầy phụ và điện thoại đều là thiết bị khách: gọi API của máy chính ở `server_url`.
+    pub fn is_client(self) -> bool {
+        matches!(self, Self::Counter | Self::Mobile)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeviceConfig {
@@ -206,5 +213,18 @@ mod tests {
 
         cfg.mode = None;
         assert_eq!(cfg.base_url(), None);
+    }
+
+    #[test]
+    fn is_client_for_counter_and_mobile() {
+        assert!(!DeviceMode::Main.is_client());
+        assert!(DeviceMode::Counter.is_client());
+        assert!(DeviceMode::Mobile.is_client());
+        let cfg = DeviceConfig {
+            mode: Some(DeviceMode::Mobile),
+            server_url: Some("http://192.168.1.10:47615".into()),
+            ..DeviceConfig::default()
+        };
+        assert_eq!(cfg.base_url().as_deref(), Some("http://192.168.1.10:47615"));
     }
 }

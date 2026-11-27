@@ -16,6 +16,9 @@
     "dev:api": "cargo run -p pos-api --bin pos-server -- --data-dir ./.devdata",
     "seed": "cargo run -p pos-api --bin pos-server -- --data-dir ./.devdata --seed-demo --force",
     "gen:contract": "node scripts/gen-contract.mjs",
+    "check:android": "node scripts/check-android.mjs",
+    "android:dev": "tauri android dev",
+    "android:build": "tauri android build --apk --target aarch64",
     "check": "pnpm lint && pnpm typecheck && pnpm test && cargo clippy --workspace -- -D warnings && cargo test --workspace"
   },
   "dependencies": {

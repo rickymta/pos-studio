@@ -21,6 +21,9 @@ function appVersion(): string {
   return pkg.version;
 }
 
+/** `tauri android dev` đặt địa chỉ LAN của máy dev để điện thoại tải giao diện và HMR. */
+const tauriDevHost = process.env.TAURI_DEV_HOST;
+
 // Cổng cố định để khớp `devUrl` trong tauri.conf.json (và danh sách CORS của pos-api).
 export default defineConfig(({ command, mode }) => ({
   plugins: [react(), tailwindcss()],
@@ -37,6 +40,8 @@ export default defineConfig(({ command, mode }) => ({
   server: {
     port: 1420,
     strictPort: true,
+    host: tauriDevHost || false,
+    hmr: tauriDevHost ? { protocol: 'ws', host: tauriDevHost, port: 1421 } : undefined,
     watch: { ignored: ['**/src-tauri/**', '**/crates/**', '**/target/**', '**/.devdata/**'] },
   },
   build: { target: 'es2022', sourcemap: false },

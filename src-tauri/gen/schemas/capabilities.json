@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Permissions for the main window.","local":true,"windows":["main"],"permissions":["core:default"]}}
+{"default":{"identifier":"default","description":"Permissions for the main window.","local":true,"windows":["main"],"permissions":["core:default"]},"mobile":{"identifier":"mobile","description":"Camera barcode / QR scanning on the phone (Android, iOS).","local":true,"windows":["main"],"permissions":["core:default","barcode-scanner:default"],"platforms":["android","iOS"]}}

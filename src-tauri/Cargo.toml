@@ -15,8 +15,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.7.4", features = [] }
 
 [dependencies]
-pos-api = { path = "../crates/pos-api" }
-pos-print = { path = "../crates/pos-print" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.12.5", features = [] }
@@ -24,9 +22,16 @@ tauri = { version = "2.12.5", features = [] }
 [dev-dependencies]
 tempfile.workspace = true
 
-# Desktop only: a second launch focuses the running window instead of starting another.
-[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+# Desktop only: embedded server (pos-api), receipt printing (pos-print), and a second launch
+# focusing the running window instead of starting another. Android is a pure client (A1).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+pos-api = { path = "../crates/pos-api" }
+pos-print = { path = "../crates/pos-print" }
 tauri-plugin-single-instance = "2.4.5"
+
+# Mobile only: camera barcode / QR scanning. Stay on 2.x (3.0 needs Tauri 3).
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-barcode-scanner = "2.5"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
