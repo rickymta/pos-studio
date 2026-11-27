@@ -162,7 +162,10 @@ fn plu_candidates(plu: &str) -> Vec<String> {
 }
 
 /// `(product_id, unit_id của đơn vị hệ số 1000)` của hàng cân có PLU khớp.
-fn weighed_by_plu(conn: &Connection, plu: &str) -> Result<Option<(String, String)>, CoreError> {
+pub(crate) fn weighed_by_plu(
+    conn: &Connection,
+    plu: &str,
+) -> Result<Option<(String, String)>, CoreError> {
     let c = plu_candidates(plu);
     let get = |i: usize| c.get(i).map(String::as_str);
     let hit = conn

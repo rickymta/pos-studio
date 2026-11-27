@@ -1,7 +1,8 @@
-//! Bán hàng: cài đặt bán hàng, công nợ khách, mã cân, tra hàng bán, VietQR và (các task sau)
-//! hoá đơn, trả hàng.
+//! Bán hàng: cài đặt bán hàng, công nợ khách, mã cân, tra hàng bán, VietQR, hoá đơn và (task
+//! sau) trả hàng.
 
 pub mod customer_debt;
+pub mod invoices;
 pub mod lookup;
 pub mod scale;
 pub mod settings;

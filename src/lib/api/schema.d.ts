@@ -404,6 +404,71 @@ export interface paths {
     patch: operations['update'];
     trace?: never;
   };
+  '/api/v1/invoices': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Danh sách hoá đơn, mới nhất trước; cần quyền `sale.sell` hoặc `sale.return`. */
+    get: operations['list'];
+    put?: never;
+    /**
+     * Thanh toán hoá đơn. Cần quyền `sale.sell`; giảm giá cần `sale.discount` (trong mức trần của
+     *     vai trò), sửa đơn giá cần `product.edit_price`, ghi nợ cần `sale.customer_debt`, bán vượt
+     *     tồn cần cài đặt cho phép và quyền `sale.sell_out_of_stock`. Quầy phải đang mở ca.
+     * @description Idempotent theo `id`: gặp `id` đã có thì trả 200 với hoá đơn cũ (`replayed: true`) mà không
+     *     kiểm tra hay ghi gì. Không đủ tồn → 409 `STOCK_INSUFFICIENT`; chỉ còn lô hết hạn → 409
+     *     `LOT_EXPIRED`.
+     */
+    post: operations['create'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/invoices/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Chi tiết hoá đơn; cần quyền `sale.sell` hoặc `sale.return`. `cost_value` (dòng và lô) bị
+     *     bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+     */
+    get: operations['get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/invoices/{id}/receipt': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Dữ liệu in hoá đơn nhiệt (thông tin cửa hàng, dòng hàng, tiền, chân trang, QR chuyển khoản
+     *     tuỳ cài đặt); cần quyền `sale.sell`.
+     */
+    get: operations['receipt'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/permissions': {
     parameters: {
       query?: never;
@@ -1417,6 +1482,36 @@ export interface components {
       /** Format: int64 */
       sort: number;
     };
+    CheckoutLineRequest: {
+      discount?: null | components['schemas']['DiscountInputDto'];
+      product_id: string;
+      /**
+       * Format: int64
+       * @description Số lượng theo đơn vị `unit_id` × 1000; dòng mã cân phải khớp tem.
+       */
+      qty_milli: number;
+      /** @description Mã cân đã quét (từ tra hàng bán). */
+      scale_code?: string | null;
+      unit_id: string;
+      /**
+       * Format: int64
+       * @description Bỏ trống: giá bán của đơn vị. Khác giá bán thì cần `product.edit_price`.
+       */
+      unit_price?: number | null;
+    };
+    CheckoutRequest: {
+      customer_id?: string | null;
+      discount?: null | components['schemas']['DiscountInputDto'];
+      /** @description UUID v7 (chữ thường) do client sinh; gửi lại cùng `id` thì nhận lại hoá đơn cũ. */
+      id: string;
+      /** @description 1..=300 dòng. */
+      lines: components['schemas']['CheckoutLineRequest'][];
+      note?: string | null;
+      /** Format: int64 */
+      paid_cash: number;
+      /** Format: int64 */
+      paid_transfer: number;
+    };
     CloseShiftRequest: {
       /**
        * Format: int64
@@ -1544,6 +1639,14 @@ export interface components {
       /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
       next_cursor?: string | null;
     };
+    /** @description Giảm giá: `amount` là số tiền (VND), `percent` là phần trăm nguyên `0..=100`. */
+    DiscountInputDto: {
+      kind: components['schemas']['DiscountKindDto'];
+      /** Format: int64 */
+      value: number;
+    };
+    /** @enum {string} */
+    DiscountKindDto: 'amount' | 'percent';
     /** @description Thân phản hồi lỗi chung của mọi endpoint. */
     ErrorBody: {
       /** @description Mã lỗi ổn định, ví dụ `PERMISSION_DENIED`. */
@@ -1655,6 +1758,138 @@ export interface components {
        * @description Số ngày cảnh báo trước hạn dùng, từ 1 đến 365.
        */
       expiry_warning_days: number;
+    };
+    InvoiceDto: {
+      /**
+       * Format: int64
+       * @description Số phiếu trả hàng chưa huỷ.
+       */
+      active_return_count: number;
+      cancel_reason?: string | null;
+      cancelled_at?: string | null;
+      cashier_id?: string | null;
+      cashier_name?: string | null;
+      /** Format: int64 */
+      change_amount: number;
+      code: string;
+      /** @description UTC ISO. */
+      created_at: string;
+      customer_id?: string | null;
+      customer_name?: string | null;
+      customer_phone?: string | null;
+      /** Format: int64 */
+      debt_amount: number;
+      device_id: string;
+      /**
+       * Format: int64
+       * @description Giảm giá cả đơn (VND).
+       */
+      discount: number;
+      /** Format: int32 */
+      discount_pct?: number | null;
+      id: string;
+      lines: components['schemas']['InvoiceLineDto'][];
+      note: string;
+      /** Format: int64 */
+      paid_cash: number;
+      /** Format: int64 */
+      paid_transfer: number;
+      /** @description `true` khi `POST /invoices` gặp lại `id` đã có (trả hoá đơn cũ, không ghi gì). */
+      replayed: boolean;
+      shift_id: string;
+      status: components['schemas']['InvoiceStatusDto'];
+      /**
+       * Format: int64
+       * @description Tổng thành tiền các dòng (sau giảm giá dòng).
+       */
+      subtotal: number;
+      /** Format: int64 */
+      total: number;
+    };
+    InvoiceLineDto: {
+      /**
+       * Format: int64
+       * @description Phần giảm giá cả đơn phân bổ vào dòng.
+       */
+      alloc_discount: number;
+      /** Format: int64 */
+      base_qty_milli: number;
+      /**
+       * Format: int64
+       * @description Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+       */
+      cost_value?: number | null;
+      /** Format: int64 */
+      discount: number;
+      /** Format: int64 */
+      factor_milli: number;
+      id: string;
+      /**
+       * Format: int64
+       * @description Thành tiền sau giảm giá dòng.
+       */
+      line_total: number;
+      /**
+       * Format: int64
+       * @description Giá bán của đơn vị lúc bán.
+       */
+      list_price: number;
+      /** @description Theo thứ tự đã xuất (FEFO). */
+      lots: components['schemas']['InvoiceLineLotDto'][];
+      /** Format: int64 */
+      net_total: number;
+      product_id: string;
+      product_name: string;
+      /** Format: int64 */
+      qty_milli: number;
+      /** Format: int64 */
+      returned_amount: number;
+      /**
+       * Format: int64
+       * @description Đã trả (phiếu trả chưa huỷ), theo đơn vị của dòng × 1000.
+       */
+      returned_qty_milli: number;
+      scale_code?: string | null;
+      sku: string;
+      unit_id: string;
+      unit_name: string;
+      /** Format: int64 */
+      unit_price: number;
+    };
+    InvoiceLineLotDto: {
+      /**
+       * Format: int64
+       * @description Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+       */
+      cost_value?: number | null;
+      expiry_date?: string | null;
+      /** @description `null`: hàng không theo lô, hoặc phần "không rõ lô" (bán vượt tồn). */
+      lot_id?: string | null;
+      lot_no?: string | null;
+      /**
+       * Format: int64
+       * @description Theo đơn vị cơ bản × 1000.
+       */
+      qty_milli_base: number;
+    };
+    InvoicePage: {
+      items: components['schemas']['InvoiceSummaryDto'][];
+      /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
+      next_cursor?: string | null;
+    };
+    /** @enum {string} */
+    InvoiceStatusDto: 'completed' | 'cancelled';
+    InvoiceSummaryDto: {
+      cashier_name?: string | null;
+      code: string;
+      created_at: string;
+      customer_name?: string | null;
+      /** Format: int64 */
+      debt_amount: number;
+      id: string;
+      status: components['schemas']['InvoiceStatusDto'];
+      /** Format: int64 */
+      total: number;
     };
     LedgerEntryDto: {
       /**
@@ -1967,6 +2202,50 @@ export interface components {
        * @description Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
        */
       total?: number | null;
+    };
+    /** @description Dữ liệu in hoá đơn nhiệt. */
+    ReceiptDto: {
+      cancelled: boolean;
+      cashier_name: string;
+      /** Format: int64 */
+      change_amount: number;
+      code: string;
+      /** @description UTC ISO. */
+      created_at: string;
+      customer_name?: string | null;
+      customer_phone?: string | null;
+      /** Format: int64 */
+      debt_amount: number;
+      /** Format: int64 */
+      discount: number;
+      footer: string;
+      lines: components['schemas']['ReceiptLineDto'][];
+      /** Format: int64 */
+      paid_cash: number;
+      /** Format: int64 */
+      paid_transfer: number;
+      show_barcode: boolean;
+      store_address: string;
+      store_name: string;
+      store_phone: string;
+      /** Format: int64 */
+      subtotal: number;
+      /** Format: int64 */
+      total: number;
+      /** @description Chuỗi VietQR (số tiền = tổng, nội dung = mã HD) khi bật in QR và đã cài VietQR. */
+      transfer_qr?: string | null;
+    };
+    ReceiptLineDto: {
+      /** Format: int64 */
+      discount: number;
+      /** Format: int64 */
+      line_total: number;
+      name: string;
+      /** Format: int64 */
+      qty_milli: number;
+      unit_name: string;
+      /** Format: int64 */
+      unit_price: number;
     };
     ReceiptSettingsDto: {
       /** @description Dòng chữ cuối hoá đơn, tối đa 200 ký tự. */
@@ -3778,6 +4057,221 @@ export interface operations {
         };
       };
       400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  list: {
+    parameters: {
+      query?: {
+        /** @description Đầu mã hoá đơn (`HD…`) hoặc đầu số điện thoại khách (≥ 3 chữ số). */
+        q?: string;
+        /** @description Ngày tạo từ (giờ máy), `YYYY-MM-DD`. */
+        from?: string;
+        /** @description Ngày tạo đến (giờ máy), `YYYY-MM-DD`. */
+        to?: string;
+        /** @description `completed` hoặc `cancelled`. */
+        status?: string;
+        customer_id?: string;
+        shift_id?: string;
+        cashier_id?: string;
+        /** @description `next_cursor` của trang trước. */
+        cursor?: string;
+        /** @description Số dòng mỗi trang, mặc định 50, tối đa 200. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['InvoicePage'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  create: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CheckoutRequest'];
+      };
+    };
+    responses: {
+      /** @description Gửi lại `id` đã có: hoá đơn cũ, `replayed: true` */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['InvoiceDto'];
+        };
+      };
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['InvoiceDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description ID hoá đơn */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['InvoiceDto'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  receipt: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description ID hoá đơn */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReceiptDto'];
+        };
+      };
+      401: {
         headers: {
           [name: string]: unknown;
         };

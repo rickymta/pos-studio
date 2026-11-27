@@ -226,7 +226,6 @@ pub fn invoice_qr(
 }
 
 /// Lấy và xoá mã `HD` đã giữ cho `invoice_id` (nếu có), trong transaction của checkout.
-#[allow(dead_code)] // Task 7 (checkout) dùng.
 pub(crate) fn take_reserved_code(
     ctx: &WriteCtx,
     invoice_id: &str,

@@ -174,6 +174,10 @@ impl Modify for SecuritySchemes {
         routes::sales::put_settings,
         routes::sales::lookup,
         routes::sales::vietqr,
+        routes::invoices::create,
+        routes::invoices::list,
+        routes::invoices::get,
+        routes::invoices::receipt,
         routes::purchases::list,
         routes::purchases::create,
         routes::purchases::get,
@@ -279,6 +283,18 @@ impl Modify for SecuritySchemes {
         dto::SaleLookupDto,
         dto::VietQrRequest,
         dto::VietQrDto,
+        dto::DiscountKindDto,
+        dto::DiscountInputDto,
+        dto::CheckoutLineRequest,
+        dto::CheckoutRequest,
+        dto::InvoiceStatusDto,
+        dto::InvoiceLineLotDto,
+        dto::InvoiceLineDto,
+        dto::InvoiceDto,
+        dto::InvoiceSummaryDto,
+        dto::InvoicePage,
+        dto::ReceiptLineDto,
+        dto::ReceiptDto,
         dto::PayMethodDto,
         dto::PurchaseStatusDto,
         dto::PurchaseLineDto,
@@ -368,9 +384,9 @@ async fn not_found() -> ApiError {
 
 pub fn build_router(state: AppState) -> Router {
     use routes::{
-        auth, cash_entries, categories, customers, health, images, imports, industries, products,
-        purchase_returns, purchases, roles, sales, setup, shifts, stock, stocktakes, store,
-        supplier_debt, suppliers, users,
+        auth, cash_entries, categories, customers, health, images, imports, industries, invoices,
+        products, purchase_returns, purchases, roles, sales, setup, shifts, stock, stocktakes,
+        store, supplier_debt, suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -466,6 +482,12 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/sales/lookup", get(sales::lookup))
         .route("/api/v1/sales/vietqr", post(sales::vietqr))
+        .route(
+            "/api/v1/invoices",
+            get(invoices::list).post(invoices::create),
+        )
+        .route("/api/v1/invoices/{id}", get(invoices::get))
+        .route("/api/v1/invoices/{id}/receipt", get(invoices::receipt))
         .route(
             "/api/v1/purchases",
             get(purchases::list).post(purchases::create),

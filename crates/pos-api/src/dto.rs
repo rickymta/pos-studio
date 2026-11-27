@@ -25,6 +25,10 @@ use pos_core::purchasing::returns::{
     PurchaseReturn, RefundMethod, ReturnLine, ReturnStatus, ReturnSummary,
 };
 use pos_core::purchasing::supplier_debt::DebtEntry;
+use pos_core::sales::invoices::{
+    Checkout, CheckoutLine, CheckoutResult, DiscountInput, Invoice, InvoiceLine, InvoiceLineLot,
+    InvoiceStatus, InvoiceSummary, Receipt, ReceiptLine,
+};
 use pos_core::sales::lookup::{SaleLookup, SaleUnit, ScaleLine};
 use pos_core::sales::settings::{
     ReceiptSettings, SalesSettings, ScaleSettings, ScaleValueKind, VietQrSettings,
@@ -2271,6 +2275,394 @@ impl From<InvoiceQr> for VietQrDto {
             bank_bin: q.bank_bin,
             account_no: q.account_no,
             account_name: q.account_name,
+        }
+    }
+}
+
+// ===== Hoá đơn =====
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscountKindDto {
+    Amount,
+    Percent,
+}
+
+/// Giảm giá: `amount` là số tiền (VND), `percent` là phần trăm nguyên `0..=100`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+pub struct DiscountInputDto {
+    pub kind: DiscountKindDto,
+    pub value: i64,
+}
+
+impl DiscountInputDto {
+    /// Sang kiểu của core; phần trăm ngoài `0..=100` là lỗi ở `field`.
+    pub fn into_core(self, field: &str) -> Result<DiscountInput, CoreError> {
+        match self.kind {
+            DiscountKindDto::Amount => Ok(DiscountInput::Amount(self.value)),
+            DiscountKindDto::Percent => u8::try_from(self.value)
+                .ok()
+                .filter(|p| *p <= 100)
+                .map(DiscountInput::Percent)
+                .ok_or_else(|| CoreError::validation(field, "phần trăm giảm giá từ 0 đến 100")),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CheckoutLineRequest {
+    pub product_id: String,
+    pub unit_id: String,
+    /// Số lượng theo đơn vị `unit_id` × 1000; dòng mã cân phải khớp tem.
+    pub qty_milli: i64,
+    /// Bỏ trống: giá bán của đơn vị. Khác giá bán thì cần `product.edit_price`.
+    pub unit_price: Option<i64>,
+    pub discount: Option<DiscountInputDto>,
+    /// Mã cân đã quét (từ tra hàng bán).
+    pub scale_code: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CheckoutRequest {
+    /// UUID v7 (chữ thường) do client sinh; gửi lại cùng `id` thì nhận lại hoá đơn cũ.
+    pub id: String,
+    pub customer_id: Option<String>,
+    /// 1..=300 dòng.
+    pub lines: Vec<CheckoutLineRequest>,
+    /// Giảm giá cả đơn, tính trên tổng sau giảm giá dòng.
+    pub discount: Option<DiscountInputDto>,
+    pub paid_cash: i64,
+    pub paid_transfer: i64,
+    pub note: Option<String>,
+}
+
+impl CheckoutRequest {
+    pub fn into_core(self) -> Result<Checkout, CoreError> {
+        let mut lines = Vec::with_capacity(self.lines.len());
+        for (i, l) in self.lines.into_iter().enumerate() {
+            lines.push(CheckoutLine {
+                product_id: l.product_id,
+                unit_id: l.unit_id,
+                qty_milli: l.qty_milli,
+                unit_price: l.unit_price,
+                discount: l
+                    .discount
+                    .map(|d| d.into_core(&format!("lines[{i}].discount")))
+                    .transpose()?,
+                scale_code: l.scale_code,
+            });
+        }
+        Ok(Checkout {
+            id: self.id,
+            customer_id: self.customer_id,
+            lines,
+            discount: self.discount.map(|d| d.into_core("discount")).transpose()?,
+            paid_cash: self.paid_cash,
+            paid_transfer: self.paid_transfer,
+            note: self.note.unwrap_or_default(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InvoiceStatusDto {
+    Completed,
+    Cancelled,
+}
+
+impl From<InvoiceStatus> for InvoiceStatusDto {
+    fn from(s: InvoiceStatus) -> Self {
+        match s {
+            InvoiceStatus::Completed => InvoiceStatusDto::Completed,
+            InvoiceStatus::Cancelled => InvoiceStatusDto::Cancelled,
+        }
+    }
+}
+
+impl From<InvoiceStatusDto> for InvoiceStatus {
+    fn from(s: InvoiceStatusDto) -> Self {
+        match s {
+            InvoiceStatusDto::Completed => InvoiceStatus::Completed,
+            InvoiceStatusDto::Cancelled => InvoiceStatus::Cancelled,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InvoiceLineLotDto {
+    /// `null`: hàng không theo lô, hoặc phần "không rõ lô" (bán vượt tồn).
+    pub lot_id: Option<String>,
+    pub lot_no: Option<String>,
+    pub expiry_date: Option<String>,
+    /// Theo đơn vị cơ bản × 1000.
+    pub qty_milli_base: i64,
+    /// Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_value: Option<i64>,
+}
+
+impl From<InvoiceLineLot> for InvoiceLineLotDto {
+    fn from(l: InvoiceLineLot) -> Self {
+        InvoiceLineLotDto {
+            lot_id: l.lot_id,
+            lot_no: l.lot_no,
+            expiry_date: l.expiry_date,
+            qty_milli_base: l.qty_milli_base,
+            cost_value: l.cost_value,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InvoiceLineDto {
+    pub id: String,
+    pub product_id: String,
+    pub sku: String,
+    pub product_name: String,
+    pub unit_id: String,
+    pub unit_name: String,
+    pub factor_milli: i64,
+    pub qty_milli: i64,
+    pub base_qty_milli: i64,
+    /// Giá bán của đơn vị lúc bán.
+    pub list_price: i64,
+    pub unit_price: i64,
+    pub discount: i64,
+    /// Thành tiền sau giảm giá dòng.
+    pub line_total: i64,
+    /// Phần giảm giá cả đơn phân bổ vào dòng.
+    pub alloc_discount: i64,
+    pub net_total: i64,
+    /// Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_value: Option<i64>,
+    /// Đã trả (phiếu trả chưa huỷ), theo đơn vị của dòng × 1000.
+    pub returned_qty_milli: i64,
+    pub returned_amount: i64,
+    pub scale_code: Option<String>,
+    /// Theo thứ tự đã xuất (FEFO).
+    pub lots: Vec<InvoiceLineLotDto>,
+}
+
+impl From<InvoiceLine> for InvoiceLineDto {
+    fn from(l: InvoiceLine) -> Self {
+        InvoiceLineDto {
+            id: l.id,
+            product_id: l.product_id,
+            sku: l.sku,
+            product_name: l.product_name,
+            unit_id: l.unit_id,
+            unit_name: l.unit_name,
+            factor_milli: l.factor_milli,
+            qty_milli: l.qty_milli,
+            base_qty_milli: l.base_qty_milli,
+            list_price: l.list_price,
+            unit_price: l.unit_price,
+            discount: l.discount,
+            line_total: l.line_total,
+            alloc_discount: l.alloc_discount,
+            net_total: l.net_total,
+            cost_value: l.cost_value,
+            returned_qty_milli: l.returned_qty_milli,
+            returned_amount: l.returned_amount,
+            scale_code: l.scale_code,
+            lots: l.lots.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InvoiceDto {
+    pub id: String,
+    pub code: String,
+    pub status: InvoiceStatusDto,
+    pub customer_id: Option<String>,
+    pub customer_name: Option<String>,
+    pub customer_phone: Option<String>,
+    pub shift_id: String,
+    pub device_id: String,
+    pub cashier_id: Option<String>,
+    pub cashier_name: Option<String>,
+    /// Tổng thành tiền các dòng (sau giảm giá dòng).
+    pub subtotal: i64,
+    /// Giảm giá cả đơn (VND).
+    pub discount: i64,
+    pub discount_pct: Option<u8>,
+    pub total: i64,
+    pub paid_cash: i64,
+    pub paid_transfer: i64,
+    pub change_amount: i64,
+    pub debt_amount: i64,
+    pub note: String,
+    pub lines: Vec<InvoiceLineDto>,
+    /// UTC ISO.
+    pub created_at: String,
+    pub cancelled_at: Option<String>,
+    pub cancel_reason: Option<String>,
+    /// Số phiếu trả hàng chưa huỷ.
+    pub active_return_count: i64,
+    /// `true` khi `POST /invoices` gặp lại `id` đã có (trả hoá đơn cũ, không ghi gì).
+    pub replayed: bool,
+}
+
+impl From<Invoice> for InvoiceDto {
+    fn from(i: Invoice) -> Self {
+        InvoiceDto {
+            id: i.id,
+            code: i.code,
+            status: i.status.into(),
+            customer_id: i.customer_id,
+            customer_name: i.customer_name,
+            customer_phone: i.customer_phone,
+            shift_id: i.shift_id,
+            device_id: i.device_id,
+            cashier_id: i.cashier_id,
+            cashier_name: i.cashier_name,
+            subtotal: i.subtotal,
+            discount: i.discount,
+            discount_pct: i.discount_pct,
+            total: i.total,
+            paid_cash: i.paid_cash,
+            paid_transfer: i.paid_transfer,
+            change_amount: i.change_amount,
+            debt_amount: i.debt_amount,
+            note: i.note,
+            lines: i.lines.into_iter().map(Into::into).collect(),
+            created_at: i.created_at,
+            cancelled_at: i.cancelled_at,
+            cancel_reason: i.cancel_reason,
+            active_return_count: i.active_return_count,
+            replayed: false,
+        }
+    }
+}
+
+impl From<CheckoutResult> for InvoiceDto {
+    fn from(r: CheckoutResult) -> Self {
+        InvoiceDto {
+            replayed: r.replayed,
+            ..r.invoice.into()
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InvoiceSummaryDto {
+    pub id: String,
+    pub code: String,
+    pub status: InvoiceStatusDto,
+    pub customer_name: Option<String>,
+    pub cashier_name: Option<String>,
+    pub total: i64,
+    pub debt_amount: i64,
+    pub created_at: String,
+}
+
+impl From<InvoiceSummary> for InvoiceSummaryDto {
+    fn from(s: InvoiceSummary) -> Self {
+        InvoiceSummaryDto {
+            id: s.id,
+            code: s.code,
+            status: s.status.into(),
+            customer_name: s.customer_name,
+            cashier_name: s.cashier_name,
+            total: s.total,
+            debt_amount: s.debt_amount,
+            created_at: s.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InvoicePage {
+    pub items: Vec<InvoiceSummaryDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<InvoiceSummary>> for InvoicePage {
+    fn from(p: Page<InvoiceSummary>) -> Self {
+        InvoicePage {
+            items: p.items.into_iter().map(Into::into).collect(),
+            next_cursor: p.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReceiptLineDto {
+    pub name: String,
+    pub unit_name: String,
+    pub qty_milli: i64,
+    pub unit_price: i64,
+    pub discount: i64,
+    pub line_total: i64,
+}
+
+impl From<ReceiptLine> for ReceiptLineDto {
+    fn from(l: ReceiptLine) -> Self {
+        ReceiptLineDto {
+            name: l.name,
+            unit_name: l.unit_name,
+            qty_milli: l.qty_milli,
+            unit_price: l.unit_price,
+            discount: l.discount,
+            line_total: l.line_total,
+        }
+    }
+}
+
+/// Dữ liệu in hoá đơn nhiệt.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReceiptDto {
+    pub store_name: String,
+    pub store_address: String,
+    pub store_phone: String,
+    pub code: String,
+    /// UTC ISO.
+    pub created_at: String,
+    pub cashier_name: String,
+    pub customer_name: Option<String>,
+    pub customer_phone: Option<String>,
+    pub lines: Vec<ReceiptLineDto>,
+    pub subtotal: i64,
+    pub discount: i64,
+    pub total: i64,
+    pub paid_cash: i64,
+    pub paid_transfer: i64,
+    pub change_amount: i64,
+    pub debt_amount: i64,
+    pub footer: String,
+    pub show_barcode: bool,
+    /// Chuỗi VietQR (số tiền = tổng, nội dung = mã HD) khi bật in QR và đã cài VietQR.
+    pub transfer_qr: Option<String>,
+    pub cancelled: bool,
+}
+
+impl From<Receipt> for ReceiptDto {
+    fn from(r: Receipt) -> Self {
+        ReceiptDto {
+            store_name: r.store_name,
+            store_address: r.store_address,
+            store_phone: r.store_phone,
+            code: r.code,
+            created_at: r.created_at,
+            cashier_name: r.cashier_name,
+            customer_name: r.customer_name,
+            customer_phone: r.customer_phone,
+            lines: r.lines.into_iter().map(Into::into).collect(),
+            subtotal: r.subtotal,
+            discount: r.discount,
+            total: r.total,
+            paid_cash: r.paid_cash,
+            paid_transfer: r.paid_transfer,
+            change_amount: r.change_amount,
+            debt_amount: r.debt_amount,
+            footer: r.footer,
+            show_barcode: r.show_barcode,
+            transfer_qr: r.transfer_qr,
+            cancelled: r.cancelled,
         }
     }
 }

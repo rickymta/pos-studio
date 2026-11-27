@@ -163,3 +163,17 @@ pub fn actor_on(db: &Db, user_id: &str, device_id: &str) -> Actor {
         .expect("user");
     build_actor(db.conn(), user_id, &role_id, device_id).expect("dựng actor")
 }
+
+/// Mở ca trên thiết bị của `actor` với tiền đầu ca `opening` và trả `id` ca. Panic nếu lỗi.
+pub fn open_shift_for_test(db: &mut Db, actor: &Actor, opening: i64) -> String {
+    crate::cash::shifts::open(
+        db,
+        actor,
+        crate::cash::shifts::OpenShift {
+            opening_cash: opening,
+            note: String::new(),
+        },
+    )
+    .expect("mở ca")
+    .id
+}

@@ -1,5 +1,6 @@
 //! Cài đặt kho, lưu ở `settings` khoá `inventory`.
 
+use rusqlite::Connection;
 use serde_json::json;
 
 use crate::audit;
@@ -36,8 +37,12 @@ fn to_json(s: &InventorySettings) -> serde_json::Value {
 
 /// Cài đặt hiện tại; trường thiếu hoặc sai kiểu lấy giá trị mặc định.
 pub fn get(db: &Db) -> InventorySettings {
-    let json: Option<String> = db
-        .conn()
+    get_conn(db.conn())
+}
+
+/// Như [`get`] trên một kết nối (dùng được trong transaction).
+pub(crate) fn get_conn(conn: &Connection) -> InventorySettings {
+    let json: Option<String> = conn
         .query_row(
             "SELECT value_json FROM settings WHERE key = ?1 AND deleted_at IS NULL",
             [KEY],

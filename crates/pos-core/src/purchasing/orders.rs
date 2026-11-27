@@ -891,7 +891,7 @@ pub fn remove_line(
 
 /// Chia chiết khấu phiếu cho các dòng theo tỉ lệ `line_total`; phần dư dồn về dòng cuối
 /// (nếu vượt thành tiền của dòng cuối thì chuyển ngược lên các dòng trước còn chỗ).
-fn allocate_discount(totals: &[i64], discount: i64) -> Vec<i64> {
+pub(crate) fn allocate_discount(totals: &[i64], discount: i64) -> Vec<i64> {
     let subtotal: i64 = totals.iter().sum();
     let n = totals.len();
     let mut alloc = vec![0i64; n];

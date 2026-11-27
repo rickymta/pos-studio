@@ -1969,6 +1969,370 @@
         ]
       }
     },
+    "/api/v1/invoices": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Danh sách hoá đơn, mới nhất trước; cần quyền `sale.sell` hoặc `sale.return`.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Đầu mã hoá đơn (`HD…`) hoặc đầu số điện thoại khách (≥ 3 chữ số).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày tạo từ (giờ máy), `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày tạo đến (giờ máy), `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`completed` hoặc `cancelled`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "customer_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shift_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cashier_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoicePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Thanh toán hoá đơn. Cần quyền `sale.sell`; giảm giá cần `sale.discount` (trong mức trần của\nvai trò), sửa đơn giá cần `product.edit_price`, ghi nợ cần `sale.customer_debt`, bán vượt\ntồn cần cài đặt cho phép và quyền `sale.sell_out_of_stock`. Quầy phải đang mở ca.",
+        "description": "Idempotent theo `id`: gặp `id` đã có thì trả 200 với hoá đơn cũ (`replayed: true`) mà không\nkiểm tra hay ghi gì. Không đủ tồn → 409 `STOCK_INSUFFICIENT`; chỉ còn lô hết hạn → 409\n`LOT_EXPIRED`.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Gửi lại `id` đã có: hoá đơn cũ, `replayed: true`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceDto"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoices/{id}": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Chi tiết hoá đơn; cần quyền `sale.sell` hoặc `sale.return`. `cost_value` (dòng và lô) bị\nbỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID hoá đơn",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoices/{id}/receipt": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Dữ liệu in hoá đơn nhiệt (thông tin cửa hàng, dòng hàng, tiền, chân trang, QR chuyển khoản\ntuỳ cài đặt); cần quyền `sale.sell`.",
+        "operationId": "receipt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID hoá đơn",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/permissions": {
       "get": {
         "tags": [
@@ -7222,6 +7586,105 @@
           }
         }
       },
+      "CheckoutLineRequest": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "unit_id",
+          "qty_milli"
+        ],
+        "properties": {
+          "discount": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DiscountInputDto"
+              }
+            ]
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số lượng theo đơn vị `unit_id` × 1000; dòng mã cân phải khớp tem."
+          },
+          "scale_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Mã cân đã quét (từ tra hàng bán)."
+          },
+          "unit_id": {
+            "type": "string"
+          },
+          "unit_price": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bỏ trống: giá bán của đơn vị. Khác giá bán thì cần `product.edit_price`."
+          }
+        }
+      },
+      "CheckoutRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "lines",
+          "paid_cash",
+          "paid_transfer"
+        ],
+        "properties": {
+          "customer_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "discount": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DiscountInputDto",
+                "description": "Giảm giá cả đơn, tính trên tổng sau giảm giá dòng."
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "UUID v7 (chữ thường) do client sinh; gửi lại cùng `id` thì nhận lại hoá đơn cũ."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckoutLineRequest"
+            },
+            "description": "1..=300 dòng."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paid_cash": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "paid_transfer": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "CloseShiftRequest": {
         "type": "object",
         "required": [
@@ -7653,6 +8116,30 @@
           }
         }
       },
+      "DiscountInputDto": {
+        "type": "object",
+        "description": "Giảm giá: `amount` là số tiền (VND), `percent` là phần trăm nguyên `0..=100`.",
+        "required": [
+          "kind",
+          "value"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/DiscountKindDto"
+          },
+          "value": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "DiscountKindDto": {
+        "type": "string",
+        "enum": [
+          "amount",
+          "percent"
+        ]
+      },
       "ErrorBody": {
         "type": "object",
         "description": "Thân phản hồi lỗi chung của mọi endpoint.",
@@ -7940,6 +8427,372 @@
             "type": "integer",
             "format": "int64",
             "description": "Số ngày cảnh báo trước hạn dùng, từ 1 đến 365."
+          }
+        }
+      },
+      "InvoiceDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "status",
+          "shift_id",
+          "device_id",
+          "subtotal",
+          "discount",
+          "total",
+          "paid_cash",
+          "paid_transfer",
+          "change_amount",
+          "debt_amount",
+          "note",
+          "lines",
+          "created_at",
+          "active_return_count",
+          "replayed"
+        ],
+        "properties": {
+          "active_return_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số phiếu trả hàng chưa huỷ."
+          },
+          "cancel_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cancelled_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cashier_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cashier_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "change_amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "UTC ISO."
+          },
+          "customer_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customer_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customer_phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "debt_amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "discount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Giảm giá cả đơn (VND)."
+          },
+          "discount_pct": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceLineDto"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "paid_cash": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "paid_transfer": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "`true` khi `POST /invoices` gặp lại `id` đã có (trả hoá đơn cũ, không ghi gì)."
+          },
+          "shift_id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InvoiceStatusDto"
+          },
+          "subtotal": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tổng thành tiền các dòng (sau giảm giá dòng)."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "InvoiceLineDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "sku",
+          "product_name",
+          "unit_id",
+          "unit_name",
+          "factor_milli",
+          "qty_milli",
+          "base_qty_milli",
+          "list_price",
+          "unit_price",
+          "discount",
+          "line_total",
+          "alloc_discount",
+          "net_total",
+          "returned_qty_milli",
+          "returned_amount",
+          "lots"
+        ],
+        "properties": {
+          "alloc_discount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Phần giảm giá cả đơn phân bổ vào dòng."
+          },
+          "base_qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cost_value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
+          },
+          "discount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "factor_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "line_total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Thành tiền sau giảm giá dòng."
+          },
+          "list_price": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Giá bán của đơn vị lúc bán."
+          },
+          "lots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceLineLotDto"
+            },
+            "description": "Theo thứ tự đã xuất (FEFO)."
+          },
+          "net_total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": "string"
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "returned_amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "returned_qty_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Đã trả (phiếu trả chưa huỷ), theo đơn vị của dòng × 1000."
+          },
+          "scale_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sku": {
+            "type": "string"
+          },
+          "unit_id": {
+            "type": "string"
+          },
+          "unit_name": {
+            "type": "string"
+          },
+          "unit_price": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "InvoiceLineLotDto": {
+        "type": "object",
+        "required": [
+          "qty_milli_base"
+        ],
+        "properties": {
+          "cost_value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
+          },
+          "expiry_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null`: hàng không theo lô, hoặc phần \"không rõ lô\" (bán vượt tồn)."
+          },
+          "lot_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "qty_milli_base": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Theo đơn vị cơ bản × 1000."
+          }
+        }
+      },
+      "InvoicePage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
+      "InvoiceStatusDto": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "cancelled"
+        ]
+      },
+      "InvoiceSummaryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "status",
+          "total",
+          "debt_amount",
+          "created_at"
+        ],
+        "properties": {
+          "cashier_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "customer_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "debt_amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InvoiceStatusDto"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -8965,6 +9818,147 @@
             ],
             "format": "int64",
             "description": "Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
+          }
+        }
+      },
+      "ReceiptDto": {
+        "type": "object",
+        "description": "Dữ liệu in hoá đơn nhiệt.",
+        "required": [
+          "store_name",
+          "store_address",
+          "store_phone",
+          "code",
+          "created_at",
+          "cashier_name",
+          "lines",
+          "subtotal",
+          "discount",
+          "total",
+          "paid_cash",
+          "paid_transfer",
+          "change_amount",
+          "debt_amount",
+          "footer",
+          "show_barcode",
+          "cancelled"
+        ],
+        "properties": {
+          "cancelled": {
+            "type": "boolean"
+          },
+          "cashier_name": {
+            "type": "string"
+          },
+          "change_amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "UTC ISO."
+          },
+          "customer_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customer_phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "debt_amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "discount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "footer": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReceiptLineDto"
+            }
+          },
+          "paid_cash": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "paid_transfer": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "show_barcode": {
+            "type": "boolean"
+          },
+          "store_address": {
+            "type": "string"
+          },
+          "store_name": {
+            "type": "string"
+          },
+          "store_phone": {
+            "type": "string"
+          },
+          "subtotal": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "transfer_qr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi VietQR (số tiền = tổng, nội dung = mã HD) khi bật in QR và đã cài VietQR."
+          }
+        }
+      },
+      "ReceiptLineDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "unit_name",
+          "qty_milli",
+          "unit_price",
+          "discount",
+          "line_total"
+        ],
+        "properties": {
+          "discount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "line_total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unit_name": {
+            "type": "string"
+          },
+          "unit_price": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

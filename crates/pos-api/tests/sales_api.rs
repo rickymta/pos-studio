@@ -498,3 +498,233 @@ async fn vietqr_endpoint_returns_payload_and_svg() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{err}");
     assert_eq!(err["details"]["permission"], "sale.sell");
 }
+
+// ===== Task 7: thanh toán hoá đơn qua HTTP =====
+
+#[tokio::test]
+async fn checkout_over_http() {
+    let app = TestApp::new();
+    let chu = app.login("chu").await;
+    let ngan = app.login("thu_ngan").await;
+    let kho = app.login("thu_kho").await;
+
+    let (status, p) = app
+        .call(
+            Method::POST,
+            "/api/v1/products",
+            Some(product_body("Nước suối", "8930000000011", true)),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    let product_id = p["id"].as_str().unwrap().to_string();
+    let unit_id = p["units"][0]["id"].as_str().unwrap().to_string();
+    {
+        let mut db = app.db.lock().unwrap();
+        let system = pos_core::auth::Actor::system(app.ids.device_id.clone());
+        pos_core::testing::post_for_test(
+            &mut db,
+            &system,
+            pos_core::inventory::ledger::Movement {
+                product_id: &product_id,
+                lot: pos_core::inventory::ledger::LotRef::None,
+                qty_delta_milli: 24_000,
+                kind: pos_core::inventory::ledger::MovementKind::Opening,
+                ref_type: "test",
+                ref_id: "opening",
+                ref_line_id: None,
+                amount: Some(168_000),
+            },
+        );
+    }
+    let body = |id: &str, qty: i64, cash: i64| {
+        json!({
+            "id": id,
+            "lines": [{"product_id": product_id, "unit_id": unit_id, "qty_milli": qty}],
+            "paid_cash": cash,
+            "paid_transfer": 0,
+        })
+    };
+    let id = pos_core::ids::new_id();
+
+    // Chưa mở ca.
+    let (status, err) = app
+        .call(
+            Method::POST,
+            "/api/v1/invoices",
+            Some(body(&id, 2_000, 20_000)),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["details"]["field"], "shift");
+    let (status, shift) = app
+        .call(
+            Method::POST,
+            "/api/v1/shifts",
+            Some(json!({"opening_cash": 0})),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{shift}");
+
+    let (status, inv) = app
+        .call(
+            Method::POST,
+            "/api/v1/invoices",
+            Some(body(&id, 2_000, 50_000)),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{inv}");
+    assert_eq!(inv["code"], "HD000001");
+    assert_eq!(inv["replayed"], false);
+    assert_eq!(inv["status"], "completed");
+    assert_eq!(inv["total"], 20_000);
+    assert_eq!(inv["change_amount"], 30_000);
+    assert_eq!(inv["shift_id"], shift["id"]);
+    assert!(inv["lines"][0].get("cost_value").is_none(), "{inv}");
+
+    // Gửi lại cùng id (khác số lượng): 200, cùng mã, không ghi thêm.
+    let (status, again) = app
+        .call(
+            Method::POST,
+            "/api/v1/invoices",
+            Some(body(&id, 9_000, 90_000)),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["code"], "HD000001");
+    assert_eq!(again["lines"][0]["qty_milli"], 2_000);
+
+    // Thu ngân không bán vượt tồn: 409 kèm tồn còn lại.
+    let (status, err) = app
+        .call(
+            Method::POST,
+            "/api/v1/invoices",
+            Some(body(&pos_core::ids::new_id(), 30_000, 300_000)),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["code"], "STOCK_INSUFFICIENT");
+    assert_eq!(err["details"]["available_milli"], 22_000);
+    assert_eq!(err["details"]["requested_milli"], 30_000);
+    assert_eq!(err["details"]["product_id"], product_id.as_str());
+
+    // Giảm giá: phần trăm ngoài 0..=100 là lỗi field của dòng; vượt trần là 403.
+    let mut bad = body(&pos_core::ids::new_id(), 1_000, 10_000);
+    bad["lines"][0]["discount"] = json!({"kind": "percent", "value": 150});
+    let (status, err) = app
+        .call(Method::POST, "/api/v1/invoices", Some(bad), Some(&ngan))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["details"]["field"], "lines[0].discount");
+    let mut over = body(&pos_core::ids::new_id(), 1_000, 10_000);
+    over["discount"] = json!({"kind": "amount", "value": 1_001});
+    let (status, err) = app
+        .call(Method::POST, "/api/v1/invoices", Some(over), Some(&ngan))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{err}");
+    assert_eq!(err["details"]["permission"], "sale.discount");
+    let mut ok = body(&pos_core::ids::new_id(), 1_000, 9_000);
+    ok["discount"] = json!({"kind": "percent", "value": 10});
+    let (status, second) = app
+        .call(Method::POST, "/api/v1/invoices", Some(ok), Some(&ngan))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{second}");
+    assert_eq!(second["discount"], 1_000);
+    assert_eq!(second["discount_pct"], 10);
+    assert_eq!(second["total"], 9_000);
+
+    // Chi tiết: thu ngân không thấy khoá `cost_value`, chủ thấy.
+    let path = format!("/api/v1/invoices/{id}");
+    let (status, got) = app.call(Method::GET, &path, None, Some(&ngan)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["replayed"], false);
+    let line = &got["lines"][0];
+    assert!(line.get("cost_value").is_none(), "{got}");
+    assert!(line["lots"][0].get("cost_value").is_none(), "{got}");
+    assert_eq!(line["lots"][0]["qty_milli_base"], 2_000);
+    assert!(!got.to_string().contains("cost_value"), "{got}");
+    let (status, got) = app.call(Method::GET, &path, None, Some(&chu)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["lines"][0]["cost_value"], 14_000);
+    assert_eq!(got["lines"][0]["lots"][0]["cost_value"], 14_000);
+    let (status, err) = app.call(Method::GET, &path, None, Some(&kho)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{err}");
+    let (status, _) = app
+        .call(Method::GET, "/api/v1/invoices/khong-co", None, Some(&ngan))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Danh sách, lọc theo trạng thái và mã.
+    let (status, page) = app
+        .call(Method::GET, "/api/v1/invoices", None, Some(&ngan))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["code"], "HD000002");
+    assert_eq!(items[1]["cashier_name"], "Thu ngân");
+    let (_, page) = app
+        .call(
+            Method::GET,
+            "/api/v1/invoices?q=HD000001&status=completed",
+            None,
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    let (_, page) = app
+        .call(Method::GET, "/api/v1/invoices?limit=1", None, Some(&ngan))
+        .await;
+    let cursor = page["next_cursor"].as_str().unwrap().to_string();
+    let (_, page) = app
+        .call(
+            Method::GET,
+            &format!("/api/v1/invoices?limit=1&cursor={cursor}"),
+            None,
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(page["items"][0]["code"], "HD000001");
+    assert_eq!(page["next_cursor"], serde_json::Value::Null);
+    let (status, err) = app
+        .call(
+            Method::GET,
+            "/api/v1/invoices?status=foo",
+            None,
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["details"]["field"], "status");
+
+    // Dữ liệu in.
+    let (status, r) = app
+        .call(Method::GET, &format!("{path}/receipt"), None, Some(&ngan))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["code"], "HD000001");
+    assert_eq!(r["store_name"], "Tạp hoá Test");
+    assert_eq!(r["lines"][0]["name"], "Nước suối");
+    assert_eq!(r["total"], 20_000);
+    assert_eq!(r["transfer_qr"], serde_json::Value::Null);
+    assert_eq!(r["cancelled"], false);
+    let (status, _) = app
+        .call(Method::GET, &format!("{path}/receipt"), None, Some(&kho))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Sổ kho cân sau các lần bán.
+    let db = app.db.lock().unwrap();
+    let owner = pos_core::testing::actor_for(&db, &app.ids.owner_user_id);
+    assert!(
+        pos_core::inventory::ledger::verify_balances(&db, &owner)
+            .unwrap()
+            .is_empty()
+    );
+}
