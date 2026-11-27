@@ -61,7 +61,7 @@ interface Call {
   body?: unknown;
 }
 
-function fakeApi() {
+function fakeApi(opts: { holdCode?: Promise<void> } = {}) {
   const state = { devices: [MAIN, Q1, Q2, OLD] };
   const calls: Call[] = [];
   vi.stubGlobal(
@@ -77,7 +77,7 @@ function fakeApi() {
         );
       if (path === '/api/v1/devices') return Promise.resolve(json(200, state.devices));
       if (path === '/api/v1/devices/pairing-codes' && method === 'POST')
-        return Promise.resolve(
+        return (opts.holdCode ?? Promise.resolve()).then(() =>
           json(200, {
             code: '482913',
             expires_at: new Date(Date.now() + 300_000).toISOString(),
@@ -228,5 +228,59 @@ describe('DevicesPage', () => {
       ]),
     );
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('Ghép lại thiết bị chưa thu hồi phải xác nhận (máy cũ bị ngắt) trước khi tạo mã', async () => {
+    const { calls } = fakeApi();
+    renderPage();
+    await screen.findByText('Quầy 1');
+    const user = userEvent.setup();
+
+    await user.click(within(row('Quầy 1')).getByRole('button', { name: d.repair }));
+    let confirm = await screen.findByRole('alertdialog', { name: d.repairActiveTitle('Quầy 1') });
+    expect(within(confirm).getByText(d.repairActiveConfirm)).toBeTruthy();
+    await user.click(within(confirm).getByRole('button', { name: t.common.cancel }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(calls.some((c) => c.path === '/api/v1/devices/pairing-codes')).toBe(false);
+
+    await user.click(within(row('Quầy 1')).getByRole('button', { name: d.repair }));
+    confirm = await screen.findByRole('alertdialog', { name: d.repairActiveTitle('Quầy 1') });
+    await user.click(within(confirm).getByRole('button', { name: d.repairActiveSubmit }));
+    const dialog = await screen.findByRole('dialog', { name: d.repairTitle('Quầy 1') });
+    await within(dialog).findByText('482 913');
+    expect(calls.find((c) => c.path === '/api/v1/devices/pairing-codes')!.body).toEqual({
+      replace_device_id: 'q1',
+    });
+  });
+
+  it('AddDeviceDialog: đóng trước khi máy chính trả mã thì mã đó vẫn bị huỷ (sau khi trả)', async () => {
+    let release!: () => void;
+    const holdCode = new Promise<void>((r) => {
+      release = r;
+    });
+    const { calls } = fakeApi({ holdCode });
+    renderPage();
+    await screen.findByText('Quầy 1');
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: d.add }));
+    const dialog = await screen.findByRole('dialog', { name: d.addTitle });
+    expect(within(dialog).getByText(d.creating)).toBeTruthy();
+    const closes = within(dialog).getAllByRole('button', { name: t.catalog.common.close });
+    await user.click(closes[closes.length - 1]!);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // Chưa trả mã: huỷ phải chờ sau request cấp mã (tuần tự).
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+    await act(async () => release());
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+        '/api/v1/devices/pairing-codes/current',
+      ]),
+    );
+    // Thứ tự trên máy chính: cấp đúng một mã rồi huỷ.
+    const order = calls
+      .filter((c) => c.path.startsWith('/api/v1/devices/pairing-codes'))
+      .map((c) => c.method);
+    expect(order).toEqual(['POST', 'DELETE']);
   });
 });

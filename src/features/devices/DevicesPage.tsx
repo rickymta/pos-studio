@@ -97,6 +97,8 @@ function DevicesContent() {
   const [adding, setAdding] = useState<{ replace?: { id: string; name: string } } | null>(null);
   const [renaming, setRenaming] = useState<Device | null>(null);
   const [revoking, setRevoking] = useState<Device | null>(null);
+  /** "Ghép lại" một thiết bị chưa thu hồi: hỏi trước, vì máy đang dùng sẽ bị ngắt (N2). */
+  const [repairing, setRepairing] = useState<Device | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const devices = useQuery({
     queryKey: ['devices'],
@@ -208,7 +210,11 @@ function DevicesContent() {
                       <button
                         type="button"
                         className="text-blue-700 hover:underline"
-                        onClick={() => setAdding({ replace: { id: d.id, name: d.name } })}
+                        onClick={() =>
+                          d.revoked_at
+                            ? setAdding({ replace: { id: d.id, name: d.name } })
+                            : setRepairing(d)
+                        }
                       >
                         {t.repair}
                       </button>
@@ -247,6 +253,18 @@ function DevicesContent() {
         danger
         onConfirm={() => revoking && void revoke(revoking)}
         onCancel={() => setRevoking(null)}
+      />
+      <ConfirmDialog
+        open={repairing !== null}
+        title={repairing ? t.repairActiveTitle(repairing.name) : ''}
+        body={t.repairActiveConfirm}
+        confirmLabel={t.repairActiveSubmit}
+        danger
+        onConfirm={() => {
+          if (repairing) setAdding({ replace: { id: repairing.id, name: repairing.name } });
+          setRepairing(null);
+        }}
+        onCancel={() => setRepairing(null)}
       />
     </div>
   );

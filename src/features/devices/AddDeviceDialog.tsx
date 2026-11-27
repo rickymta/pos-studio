@@ -41,32 +41,65 @@ export function AddDeviceDialog({ replace, devices, onClose, onPaired }: AddDevi
   useEffect(() => {
     devicesRef.current = devices;
   }, [devices]);
+  /** Lượt cấp mã gần nhất; đóng hộp cũng tăng để bỏ kết quả đang chờ. */
   const round = useRef(0);
+  /**
+   * Hàng đợi tuần tự của việc cấp / huỷ mã: máy chính chỉ giữ mã mới nhất, nên hai request cấp mã
+   * chạy song song (StrictMode, bấm "Tạo mã mới" liên tiếp) có thể để lại mã khác mã đang hiện.
+   */
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  /** Đã gửi yêu cầu cấp mã mà chưa huỷ / chưa dùng: đóng hộp thì phải huỷ. */
+  const live = useRef(false);
   const replaceId = replace?.id ?? null;
+
+  const enqueue = useCallback((op: () => Promise<void>) => {
+    const next = queue.current.then(op).catch(() => {});
+    queue.current = next;
+    return next;
+  }, []);
 
   /** Tạo mã (mã mới huỷ mã cũ trên máy chính); chỉ nhận kết quả của lượt gần nhất. */
   const issue = useCallback(() => {
     const my = ++round.current;
-    const body: PairingCodeRequest = { replace_device_id: replaceId };
-    return api.post<PairingCode>('/api/v1/devices/pairing-codes', body).then(
-      (out) => {
+    return enqueue(async () => {
+      // Đã có lượt mới hơn hoặc hộp đã đóng trước khi tới lượt: không xin mã nữa.
+      if (my !== round.current) return;
+      const body: PairingCodeRequest = { replace_device_id: replaceId };
+      live.current = true;
+      try {
+        const out = await api.post<PairingCode>('/api/v1/devices/pairing-codes', body);
         if (my !== round.current) return;
         before.current = devicesRef.current ? pairedMarks(devicesRef.current) : null;
         setCode(out);
         setNow(Date.now());
         setBusy(false);
-      },
-      (e: unknown) => {
+      } catch (e: unknown) {
         if (my !== round.current) return;
         setError(errorMessage(e));
         setBusy(false);
-      },
-    );
-  }, [api, replaceId]);
+      }
+    });
+  }, [api, enqueue, replaceId]);
+
+  /**
+   * Huỷ mã trên máy chính nếu đã xin: xếp sau request cấp mã đang chạy, nên kể cả khi đóng hộp
+   * trước khi máy chính trả mã thì mã đó cũng bị huỷ.
+   */
+  const cancel = useCallback(() => {
+    round.current++;
+    void enqueue(async () => {
+      if (!live.current) return;
+      live.current = false;
+      await api.del('/api/v1/devices/pairing-codes/current').catch(() => {});
+      void qc.invalidateQueries({ queryKey: ['devices'] });
+    });
+  }, [api, enqueue, qc]);
 
   useEffect(() => {
     void issue();
-  }, [issue]);
+    // Gỡ hộp (đóng, đổi trang) thì huỷ mã chưa dùng.
+    return cancel;
+  }, [issue, cancel]);
 
   function reissue() {
     setBusy(true);
@@ -87,18 +120,16 @@ export function AddDeviceDialog({ replace, devices, onClose, onPaired }: AddDevi
       return;
     }
     const d = newlyPaired(before.current, devices);
-    if (d && (!replace || d.id === replace.id)) onPaired(d);
+    if (d && (!replace || d.id === replace.id)) {
+      // Mã đã dùng: không cần huỷ.
+      live.current = false;
+      onPaired(d);
+    }
   }, [code, devices, replace, onPaired]);
 
   function close() {
-    round.current++;
     // Mã chưa dùng thì huỷ, để không ai ghép được sau khi chủ đã đóng hộp.
-    if (code) {
-      api
-        .del('/api/v1/devices/pairing-codes/current')
-        .catch(() => {})
-        .finally(() => void qc.invalidateQueries({ queryKey: ['devices'] }));
-    }
+    cancel();
     onClose();
   }
 
