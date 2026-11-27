@@ -20,9 +20,10 @@ use crate::catalog::{
 };
 use crate::db::{Db, WriteCtx, next_code};
 use crate::error::CoreError;
-use crate::ids::new_id;
+use crate::ids::{new_id, now_utc};
 use crate::inventory::costing::{CostState, round_div, unit_cost};
 use crate::inventory::ledger::{self, LotRef, Movement, MovementKind, valid_date};
+use crate::requests::{self, Claim};
 
 const CODE_PREFIX: &str = "KK";
 
@@ -117,6 +118,8 @@ pub struct StocktakeScan {
     pub lot: LotRef,
     /// Theo đơn vị quét, phải > 0.
     pub qty_milli: i64,
+    /// UUID do client sinh để gửi lại an toàn (A10): gửi lại cùng id thì không cộng thêm.
+    pub request_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -297,6 +300,26 @@ pub fn list(
 
 fn require_counting(st: &Stocktake) -> Result<(), CoreError> {
     if st.status == StocktakeStatus::Counting {
+        Ok(())
+    } else {
+        Err(bad(
+            "status",
+            "phiếu kiểm kho không còn ở trạng thái đang đếm",
+        ))
+    }
+}
+
+/// Như [`require_counting`] nhưng chỉ đọc trạng thái (trước khi giữ `request_id`).
+fn require_counting_status(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    let status: String = conn
+        .query_row(
+            "SELECT status FROM stocktakes WHERE id = ?1 AND deleted_at IS NULL",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(CoreError::NotFound)?;
+    if StocktakeStatus::parse(&status)? == StocktakeStatus::Counting {
         Ok(())
     } else {
         Err(bad(
@@ -701,7 +724,8 @@ pub fn create(db: &mut Db, actor: &Actor, input: NewStocktake) -> Result<Stockta
     Ok(redact(load(db.conn(), &id)?, actor))
 }
 
-/// Quét một mặt hàng: cộng dồn số đếm vào dòng (hàng, lô), thêm dòng mới nếu chưa có.
+/// Quét một mặt hàng: cộng dồn số đếm vào dòng (hàng, lô), thêm dòng mới nếu chưa có. Gửi lại
+/// cùng `request_id` thì không ghi gì và trả phiếu hiện tại (phiếu đã cân bằng / huỷ vẫn báo lỗi).
 pub fn scan(
     db: &mut Db,
     actor: &Actor,
@@ -719,6 +743,17 @@ pub fn scan(
         None => None,
     };
     db.write(actor, |ctx| {
+        require_counting_status(ctx.tx, id)?;
+        let request = requests::claim(
+            ctx.tx,
+            input.request_id.as_deref(),
+            requests::STOCKTAKE_SCAN,
+            id,
+            &now_utc(),
+        )?;
+        if request == Claim::Replayed {
+            return Ok(());
+        }
         reconcile_pending(ctx, id)?;
         let st = load(ctx.tx, id)?;
         require_counting(&st)?;

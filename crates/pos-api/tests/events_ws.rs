@@ -92,6 +92,7 @@ async fn start_with(hub: HubConfig) -> Server {
             data_dir: dir.path().to_path_buf(),
             bind: "127.0.0.1:0".parse().unwrap(),
             advertise: false,
+            dev_cors_origins: Vec::new(),
         },
         hub,
     )

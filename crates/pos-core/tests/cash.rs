@@ -423,6 +423,8 @@ fn legacy_m2_entries_stay_in_store_fund() {
             discount: 0,
             lot_no: None,
             expiry_date: None,
+            request_id: None,
+            merge: false,
         },
     )
     .unwrap();

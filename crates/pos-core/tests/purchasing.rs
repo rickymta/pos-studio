@@ -135,6 +135,8 @@ fn line(product_id: &str, qty: i64, price: Option<i64>) -> NewPurchaseLine {
         discount: 0,
         lot_no: None,
         expiry_date: None,
+        request_id: None,
+        merge: false,
     }
 }
 
@@ -506,8 +508,8 @@ fn add_scan_merges_same_unit_and_unknown_barcode_404() {
     let owner = e.owner.clone();
     let p = product(&mut e, "Nước", false, &["8938500000017"]);
     let o = draft(&mut e, None);
-    orders::add_scan(&mut e.db, &owner, &o.id, "8938500000017", 1000).unwrap();
-    let o = orders::add_scan(&mut e.db, &owner, &o.id, "8938500000017", 1000).unwrap();
+    orders::add_scan(&mut e.db, &owner, &o.id, "8938500000017", 1000, None).unwrap();
+    let o = orders::add_scan(&mut e.db, &owner, &o.id, "8938500000017", 1000, None).unwrap();
     assert_eq!(o.lines.len(), 1);
     assert_eq!(o.lines[0].qty_milli, 2000);
     assert_eq!(o.lines[0].unit_name, "thùng");
@@ -515,12 +517,12 @@ fn add_scan_merges_same_unit_and_unknown_barcode_404() {
     assert_eq!(o.subtotal, Some(200_000));
     // Dòng thêm tay cùng (hàng, đơn vị) không bị gộp lại; quét tiếp cộng vào dòng đầu.
     orders::add_line(&mut e.db, &owner, &o.id, line(&p, 1000, None)).unwrap();
-    let o = orders::add_scan(&mut e.db, &owner, &o.id, "8938500000017", 500).unwrap();
+    let o = orders::add_scan(&mut e.db, &owner, &o.id, "8938500000017", 500, None).unwrap();
     assert_eq!(o.lines.len(), 2);
     assert_eq!(o.lines[0].qty_milli, 2500);
-    let err = orders::add_scan(&mut e.db, &owner, &o.id, "0000000000000", 1000).unwrap_err();
+    let err = orders::add_scan(&mut e.db, &owner, &o.id, "0000000000000", 1000, None).unwrap_err();
     assert_eq!(err, CoreError::NotFound);
-    let err = orders::add_scan(&mut e.db, &owner, &o.id, "8938500000017", 0).unwrap_err();
+    let err = orders::add_scan(&mut e.db, &owner, &o.id, "8938500000017", 0, None).unwrap_err();
     assert_eq!(field_of(&err), Some("qty_milli"));
 }
 

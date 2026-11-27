@@ -17,7 +17,8 @@ use crate::extract::{ApiJson, Auth, VersionOnly};
 use crate::{AppState, now_ms};
 
 /// Tạo mã ghép nối 6 số (huỷ mã cũ; hết hạn sau 5 phút). Có `replace_device_id` thì thiết bị
-/// ghép bằng mã này nhận lại đúng `device_id` cũ. Cần quyền `system.devices`.
+/// ghép bằng mã này nhận lại đúng `device_id` cũ. Kèm mã QR (`qr_payload`, `qr_svg`) cho điện thoại
+/// quét. Cần quyền `system.devices`.
 #[utoipa::path(
     post,
     path = "/api/v1/devices/pairing-codes",
@@ -36,15 +37,18 @@ pub async fn create_pairing_code(
     Auth(actor): Auth,
     ApiJson(req): ApiJson<PairingCodeRequest>,
 ) -> Result<Json<PairingCodeDto>, ApiError> {
-    let code = state
-        .db(move |db| issue_pairing_code(db, &actor, req.replace_device_id.as_deref(), now_ms()))
+    let (code, store_id) = state
+        .db(move |db| {
+            let code = issue_pairing_code(db, &actor, req.replace_device_id.as_deref(), now_ms())?;
+            Ok((code, db.store_id().unwrap_or_default()))
+        })
         .await?;
-    // Địa chỉ LAN (`ip:cổng`) của máy chính để nhập trên quầy phụ.
+    // Địa chỉ LAN (`ip:cổng`) của máy chính để nhập trên quầy phụ / quét QR trên điện thoại.
     let addresses = state
         .port
         .map(crate::discovery::lan_addresses)
         .unwrap_or_default();
-    Ok(Json(PairingCodeDto::new(code, addresses)))
+    Ok(Json(PairingCodeDto::new(code, &store_id, addresses)))
 }
 
 /// Huỷ mã ghép nối đang hiệu lực (nếu có). Cần quyền `system.devices`.

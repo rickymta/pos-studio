@@ -173,7 +173,8 @@ pub async fn update(
 }
 
 /// Thêm một dòng vào phiếu nháp; cần quyền `purchase.create` (đặt giá khác giá nhập gần nhất
-/// cần thêm `purchase.edit_cost`). Trả cả phiếu.
+/// cần thêm `purchase.edit_cost`). `merge` cộng vào dòng giống hệt thay vì thêm dòng; gửi lại cùng
+/// `request_id` thì không ghi gì. Trả cả phiếu.
 #[utoipa::path(
     post,
     path = "/api/v1/purchases/{id}/lines",
@@ -208,6 +209,8 @@ pub async fn add_line(
                     discount: req.discount.unwrap_or(0),
                     lot_no: req.lot_no,
                     expiry_date: req.expiry_date,
+                    request_id: req.request_id,
+                    merge: req.merge,
                 },
             )
         })
@@ -216,7 +219,8 @@ pub async fn add_line(
 }
 
 /// Quét mã vạch vào phiếu nháp: cộng dồn vào dòng cùng (hàng, đơn vị) chưa có lô / hạn, không thì
-/// thêm dòng mới. Mã không tồn tại trả 404. Cần quyền `purchase.create`. Trả cả phiếu.
+/// thêm dòng mới. Mã không tồn tại trả 404. Gửi lại cùng `request_id` thì không cộng thêm. Cần
+/// quyền `purchase.create`. Trả cả phiếu.
 #[utoipa::path(
     post,
     path = "/api/v1/purchases/{id}/scans",
@@ -238,7 +242,16 @@ pub async fn scan(
     ApiJson(req): ApiJson<ScanPurchaseRequest>,
 ) -> Result<Json<PurchaseDto>, ApiError> {
     let item = state
-        .db(move |db| orders::add_scan(db, &actor, &id, &req.barcode, req.qty_milli))
+        .db(move |db| {
+            orders::add_scan(
+                db,
+                &actor,
+                &id,
+                &req.barcode,
+                req.qty_milli,
+                req.request_id.as_deref(),
+            )
+        })
         .await?;
     Ok(Json(item.into()))
 }

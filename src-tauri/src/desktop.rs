@@ -104,6 +104,8 @@ impl Shell {
             bind: SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
             // Máy chính quảng bá mDNS để quầy phụ tìm thấy (N11).
             advertise: true,
+            // Vỏ ứng dụng chỉ dùng danh sách CORS cố định (A21).
+            dev_cors_origins: Vec::new(),
         };
         match pos_api::serve(config).await {
             Ok(handle) => {

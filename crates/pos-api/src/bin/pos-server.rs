@@ -1,14 +1,15 @@
 //! Máy chủ POS Studio chạy độc lập:
 //! `pos-server --data-dir <dir> [--port 47615] [--mdns] [--print-openapi]
-//! [--print-pairing-code] [--seed-demo [--force] [--perf-products <n>]]`.
+//! [--print-pairing-code] [--dev-cors-origin <origin>]… [--seed-demo [--force]
+//! [--perf-products <n>]]`.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use pos_api::{ServerConfig, now_ms, openapi, serve};
+use pos_api::{ServerConfig, now_ms, openapi, pairing_qr, serve, validate_cors_origin};
 use pos_core::auth::Actor;
-use pos_core::auth::devices::{DeviceKind, issue_pairing_code, list_devices};
+use pos_core::auth::devices::{DeviceKind, PairingCode, issue_pairing_code, list_devices};
 use pos_core::auth::roles::list_roles;
 use pos_core::auth::session::{Credential, authenticate, login, logout};
 use pos_core::auth::setup::{SetupInput, setup_store};
@@ -19,6 +20,7 @@ use pos_core::import::{ImportReport, commit_bytes, load_sample, perf_xlsx};
 const DEFAULT_PORT: u16 = 47615;
 const USAGE: &str = "Cách dùng: pos-server --data-dir <dir> [--port 47615] [--mdns] \
                      [--print-openapi] [--print-pairing-code] \
+                     [--dev-cors-origin http://<ip>:1420]... \
                      [--seed-demo [--force] [--perf-products <n>]]";
 
 /// Mật khẩu dev của các tài khoản demo do `--seed-demo` tạo.
@@ -33,6 +35,8 @@ struct Args {
     print_pairing_code: bool,
     /// Quảng bá mDNS `_posstudio._tcp` (mặc định tắt khi dev).
     mdns: bool,
+    /// Origin CORS thêm (lặp được), để thử giao diện trên trình duyệt của điện thoại thật (A21).
+    dev_cors_origins: Vec<String>,
     seed_demo: bool,
     force: bool,
     /// Số hàng thử hiệu năng nạp thêm sau dữ liệu mẫu (`--perf-products`), tối đa 20.000.
@@ -46,6 +50,7 @@ fn parse_args() -> Result<Args, String> {
         print_openapi: false,
         print_pairing_code: false,
         mdns: false,
+        dev_cors_origins: Vec::new(),
         seed_demo: false,
         force: false,
         perf_products: None,
@@ -66,6 +71,10 @@ fn parse_args() -> Result<Args, String> {
             "--print-openapi" => args.print_openapi = true,
             "--print-pairing-code" => args.print_pairing_code = true,
             "--mdns" => args.mdns = true,
+            "--dev-cors-origin" => {
+                let origin = it.next().ok_or("--dev-cors-origin cần một giá trị")?;
+                args.dev_cors_origins.push(validate_cors_origin(&origin)?);
+            }
             "--seed-demo" => args.seed_demo = true,
             "--force" => args.force = true,
             "--perf-products" => {
@@ -93,6 +102,9 @@ fn parse_args() -> Result<Args, String> {
     }
     if args.mdns && args.seed_demo {
         return Err("--mdns không dùng cùng --seed-demo".into());
+    }
+    if !args.dev_cors_origins.is_empty() && args.seed_demo {
+        return Err("--dev-cors-origin không dùng cùng --seed-demo".into());
     }
     Ok(args)
 }
@@ -231,8 +243,9 @@ fn populate_demo(
 }
 
 /// Tạo một mã ghép nối mới bằng actor hệ thống của máy chính (chỉ để dev / e2e: ghép quầy phụ
-/// mà không cần mở trang Thiết bị). Mở DB riêng rồi đóng ngay, trước khi server mở DB.
-fn issue_dev_pairing_code(dir: &Path) -> Result<String, String> {
+/// mà không cần mở trang Thiết bị). Mở DB riêng rồi đóng ngay, trước khi server mở DB. Trả mã
+/// kèm `store_id` (để dựng chuỗi QR khi đã biết cổng).
+fn issue_dev_pairing_code(dir: &Path) -> Result<(PairingCode, String), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("không tạo được thư mục dữ liệu: {e}"))?;
     let mut db = Db::open(&dir.join("pos.db")).map_err(|e| format!("không mở được CSDL: {e}"))?;
     let main = list_devices(&db, &Actor::system(String::new()))
@@ -240,12 +253,25 @@ fn issue_dev_pairing_code(dir: &Path) -> Result<String, String> {
         .into_iter()
         .find(|d| d.kind == DeviceKind::Main)
         .ok_or("cửa hàng chưa được thiết lập")?;
+    let store_id = db.store_id().ok_or("cửa hàng chưa được thiết lập")?;
     let code = issue_pairing_code(&mut db, &Actor::system(main.id), None, now_ms())
         .map_err(|e| format!("không tạo được mã: {e}"))?;
-    Ok(format!(
-        "Mã ghép nối: {} (hết hạn {})",
-        code.code, code.expires_at
-    ))
+    Ok((code, store_id))
+}
+
+/// Dòng in ra cho `--print-pairing-code`: mã và chuỗi QR (dán vào ô nhập tay của giao diện điện
+/// thoại trên trình duyệt). Chuỗi QR dev có thêm `127.0.0.1` sau các địa chỉ LAN, để máy dev
+/// không có mạng LAN vẫn thử được.
+fn dev_pairing_lines(code: &PairingCode, store_id: &str, port: u16) -> String {
+    let mut addresses = pos_api::discovery::lan_addresses(port);
+    addresses.truncate(pairing_qr::MAX_ADDRESSES - 1);
+    addresses.push(format!("127.0.0.1:{port}"));
+    format!(
+        "Mã ghép nối: {} (hết hạn {})\nChuỗi QR: {}",
+        code.code,
+        code.expires_at,
+        pairing_qr::payload(store_id, &code.code, &addresses)
+    )
 }
 
 /// Lỗi kèm tối đa 20 dòng lỗi đầu nếu file nhập `what` không nạp được.
@@ -338,6 +364,7 @@ async fn main() -> ExitCode {
         data_dir,
         bind,
         advertise: args.mdns,
+        dev_cors_origins: args.dev_cors_origins.clone(),
     };
     let handle = match serve(config).await {
         Ok(h) => h,
@@ -354,8 +381,19 @@ async fn main() -> ExitCode {
             lan.join(", ")
         );
     }
+    if !args.dev_cors_origins.is_empty() {
+        eprintln!(
+            "CORS dev cho phép thêm: {}",
+            args.dev_cors_origins.join(", ")
+        );
+    }
     match pairing {
-        Some(Ok(line)) => println!("{line}"),
+        Some(Ok((code, store_id))) => {
+            println!(
+                "{}",
+                dev_pairing_lines(&code, &store_id, handle.local_addr.port())
+            );
+        }
         Some(Err(e)) => eprintln!("không in được mã ghép nối: {e}"),
         None => {}
     }

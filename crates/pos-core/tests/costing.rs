@@ -157,7 +157,7 @@ const COMMON: [&str; 7] = [
 #[test]
 fn migration_3_creates_inventory_tables_with_sync_columns() {
     let db = Db::open_in_memory().unwrap();
-    assert_eq!(db.schema_version(), 5);
+    assert_eq!(db.schema_version(), 6);
     let triggers: BTreeSet<String> = {
         let mut stmt = db
             .conn()

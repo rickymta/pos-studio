@@ -1411,7 +1411,7 @@
         "tags": [
           "devices"
         ],
-        "summary": "Tạo mã ghép nối 6 số (huỷ mã cũ; hết hạn sau 5 phút). Có `replace_device_id` thì thiết bị\nghép bằng mã này nhận lại đúng `device_id` cũ. Cần quyền `system.devices`.",
+        "summary": "Tạo mã ghép nối 6 số (huỷ mã cũ; hết hạn sau 5 phút). Có `replace_device_id` thì thiết bị\nghép bằng mã này nhận lại đúng `device_id` cũ. Kèm mã QR (`qr_payload`, `qr_svg`) cho điện thoại\nquét. Cần quyền `system.devices`.",
         "operationId": "create_pairing_code",
         "requestBody": {
           "content": {
@@ -4415,7 +4415,7 @@
         "tags": [
           "inventory"
         ],
-        "summary": "Thêm một dòng vào phiếu nháp; cần quyền `purchase.create` (đặt giá khác giá nhập gần nhất\ncần thêm `purchase.edit_cost`). Trả cả phiếu.",
+        "summary": "Thêm một dòng vào phiếu nháp; cần quyền `purchase.create` (đặt giá khác giá nhập gần nhất\ncần thêm `purchase.edit_cost`). `merge` cộng vào dòng giống hệt thay vì thêm dòng; gửi lại cùng\n`request_id` thì không ghi gì. Trả cả phiếu.",
         "operationId": "add_line",
         "parameters": [
           {
@@ -4658,7 +4658,7 @@
         "tags": [
           "inventory"
         ],
-        "summary": "Quét mã vạch vào phiếu nháp: cộng dồn vào dòng cùng (hàng, đơn vị) chưa có lô / hạn, không thì\nthêm dòng mới. Mã không tồn tại trả 404. Cần quyền `purchase.create`. Trả cả phiếu.",
+        "summary": "Quét mã vạch vào phiếu nháp: cộng dồn vào dòng cùng (hàng, đơn vị) chưa có lô / hạn, không thì\nthêm dòng mới. Mã không tồn tại trả 404. Gửi lại cùng `request_id` thì không cộng thêm. Cần\nquyền `purchase.create`. Trả cả phiếu.",
         "operationId": "scan",
         "parameters": [
           {
@@ -7267,7 +7267,7 @@
         "tags": [
           "inventory"
         ],
-        "summary": "Quét một mặt hàng vào phiếu: cộng dồn vào dòng (hàng, lô), thêm dòng mới nếu chưa có; chụp\nthời điểm đếm và tồn hệ thống lúc đó. Mã vạch không tồn tại trả 404. Cần `stocktake.count`.",
+        "summary": "Quét một mặt hàng vào phiếu: cộng dồn vào dòng (hàng, lô), thêm dòng mới nếu chưa có; chụp\nthời điểm đếm và tồn hệ thống lúc đó. Mã vạch không tồn tại trả 404. Gửi lại cùng `request_id`\nthì không cộng thêm và trả phiếu hiện tại. Cần `stocktake.count`.",
         "operationId": "scan",
         "parameters": [
           {
@@ -8266,12 +8266,23 @@
               "null"
             ]
           },
+          "merge": {
+            "type": "boolean",
+            "description": "`true`: cộng vào dòng cùng (hàng, đơn vị, số lô, hạn dùng, đơn giá) không chiết khấu thay vì\nthêm dòng mới (dòng có chiết khấu không gộp). Mặc định `false`."
+          },
           "product_id": {
             "type": "string"
           },
           "qty_milli": {
             "type": "integer",
             "format": "int64"
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "UUID do client sinh để gửi lại an toàn khi mất phản hồi. Gửi lại cùng id cho cùng phiếu\nthì không ghi gì và trả phiếu hiện tại; id đã dùng cho thao tác / phiếu khác hoặc không\nphải UUID trả `VALIDATION_FAILED` (`request_id`). Giữ 7 ngày."
           },
           "unit_id": {
             "type": [
@@ -10439,7 +10450,9 @@
         "required": [
           "code",
           "expires_at",
-          "addresses"
+          "addresses",
+          "qr_payload",
+          "qr_svg"
         ],
         "properties": {
           "addresses": {
@@ -10455,6 +10468,14 @@
           },
           "expires_at": {
             "type": "string"
+          },
+          "qr_payload": {
+            "type": "string",
+            "description": "Nội dung QR cho điện thoại quét:\n`posstudio://pair?v=1&s=<store_id>&c=<mã>&u=http://<ip:cổng>…` (tối đa 4 địa chỉ, theo\nthứ tự `addresses`). Chỉ hiện trên màn hình; không đặt vào URL hay log."
+          },
+          "qr_svg": {
+            "type": "string",
+            "description": "Ảnh SVG của `qr_payload`, bắt đầu bằng `<svg`."
           },
           "replace_device_id": {
             "type": [
@@ -12147,6 +12168,13 @@
           "qty_milli": {
             "type": "integer",
             "format": "int64"
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "UUID do client sinh để gửi lại an toàn khi mất phản hồi. Gửi lại cùng id cho cùng phiếu\nthì không cộng thêm và trả phiếu hiện tại; id đã dùng cho thao tác / phiếu khác hoặc không\nphải UUID trả `VALIDATION_FAILED` (`request_id`). Giữ 7 ngày."
           }
         }
       },
@@ -12192,6 +12220,13 @@
             ],
             "format": "int64",
             "description": "Theo đơn vị quét, phải lớn hơn 0; mặc định 1000 (một đơn vị)."
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "UUID do client sinh để gửi lại an toàn khi mất phản hồi. Gửi lại cùng id cho cùng phiếu\nthì không cộng thêm và trả phiếu hiện tại; id đã dùng cho thao tác / phiếu khác hoặc không\nphải UUID trả `VALIDATION_FAILED` (`request_id`). Giữ 7 ngày."
           },
           "unit_id": {
             "type": [

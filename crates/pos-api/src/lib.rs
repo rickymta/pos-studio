@@ -5,6 +5,7 @@ pub mod dto;
 pub mod error;
 pub mod extract;
 pub mod hub;
+pub mod pairing_qr;
 pub mod proof;
 pub mod routes;
 
@@ -45,6 +46,8 @@ pub struct AppState {
     pub port: Option<u16>,
     /// Bí mật ngẫu nhiên của tiến trình: khoá giả của `POST /devices/prove` khi thiết bị không có.
     pub proof_secret: Arc<str>,
+    /// Origin CORS thêm ngoài danh sách cố định (chỉ `pos-server --dev-cors-origin`, A21).
+    pub dev_cors_origins: Vec<String>,
 }
 
 impl AppState {
@@ -61,6 +64,7 @@ impl AppState {
             hub: Arc::new(EventHub::with_config(hub)),
             port: None,
             proof_secret: pos_core::auth::token::new_token().into(),
+            dev_cors_origins: Vec::new(),
         }
     }
 
@@ -441,15 +445,57 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     ApiDoc::openapi()
 }
 
-fn cors() -> CorsLayer {
-    let origins = [
-        "tauri://localhost",
-        "http://tauri.localhost",
-        "https://tauri.localhost",
-        "http://localhost:1420",
-        "http://127.0.0.1:1420",
-    ]
-    .map(HeaderValue::from_static);
+/// Origin luôn được phép: webview của Tauri (Windows, Android) và Vite dev.
+const CORS_ORIGINS: [&str; 5] = [
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+];
+
+/// `http(s)://host[:port]` (không đường dẫn, không `/` cuối): dạng origin hợp lệ cho
+/// `pos-server --dev-cors-origin`.
+pub fn validate_cors_origin(raw: &str) -> Result<String, String> {
+    let bad = || format!("origin không hợp lệ: {raw} (cần dạng http://host[:cổng])");
+    let rest = raw
+        .strip_prefix("http://")
+        .or_else(|| raw.strip_prefix("https://"))
+        .ok_or_else(bad)?;
+    let (host_ok, port) = if let Some(v6) = rest.strip_prefix('[') {
+        let (host, after) = v6.split_once(']').ok_or_else(bad)?;
+        let port = match after {
+            "" => None,
+            _ => Some(after.strip_prefix(':').ok_or_else(bad)?),
+        };
+        let ok = !host.is_empty() && host.chars().all(|c| c.is_ascii_hexdigit() || c == ':');
+        (ok, port)
+    } else {
+        let (host, port) = match rest.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (rest, None),
+        };
+        let ok = !host.is_empty()
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'));
+        (ok, port)
+    };
+    let port_ok = port.is_none_or(|p| p.parse::<u16>().is_ok_and(|n| n > 0));
+    if host_ok && port_ok && HeaderValue::from_str(raw).is_ok() {
+        Ok(raw.to_string())
+    } else {
+        Err(bad())
+    }
+}
+
+/// CORS cố định cộng thêm `extra` (đã kiểm bằng [`validate_cors_origin`]; origin hỏng bị bỏ).
+fn cors(extra: &[String]) -> CorsLayer {
+    let origins: Vec<HeaderValue> = CORS_ORIGINS
+        .iter()
+        .map(|o| HeaderValue::from_static(o))
+        .chain(extra.iter().filter_map(|o| HeaderValue::from_str(o).ok()))
+        .collect();
     CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
         .allow_methods([
@@ -670,7 +716,7 @@ pub fn build_router(state: AppState) -> Router {
             get(imports::export_products),
         )
         .fallback(not_found)
-        .layer(cors())
+        .layer(cors(&state.dev_cors_origins))
         .with_state(state)
 }
 
@@ -681,6 +727,9 @@ pub struct ServerConfig {
     /// Quảng bá mDNS `_posstudio._tcp` sau khi lắng nghe (cần feature `discovery`; không có
     /// feature thì bỏ qua). Lỗi mDNS chỉ ghi log, server vẫn chạy.
     pub advertise: bool,
+    /// Origin CORS thêm cho trình duyệt của điện thoại thật khi dev (`pos-server
+    /// --dev-cors-origin`, A21). Vỏ Tauri luôn truyền rỗng.
+    pub dev_cors_origins: Vec<String>,
 }
 
 pub struct ServerHandle {
@@ -806,8 +855,13 @@ pub async fn serve_with_hub(
     hub: HubConfig,
 ) -> Result<ServerHandle, BoxError> {
     std::fs::create_dir_all(config.data_dir.join("images"))?;
-    let db = Db::open(&config.data_dir.join("pos.db"))?;
+    let mut db = Db::open(&config.data_dir.join("pos.db"))?;
+    // `request_id` cũ hơn 7 ngày (A10); lỗi chỉ ghi log, bảng chỉ dài thêm.
+    if let Err(e) = pos_core::requests::prune_applied_requests(&mut db, now_ms()) {
+        eprintln!("[pos-api] không dọn được applied_requests: {e}");
+    }
     let mut state = AppState::with_hub(db, config.data_dir, hub);
+    state.dev_cors_origins = config.dev_cors_origins;
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     let local_addr = listener.local_addr()?;
     state.port = Some(local_addr.port());

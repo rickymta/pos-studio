@@ -268,7 +268,8 @@ export interface paths {
     put?: never;
     /**
      * Tạo mã ghép nối 6 số (huỷ mã cũ; hết hạn sau 5 phút). Có `replace_device_id` thì thiết bị
-     *     ghép bằng mã này nhận lại đúng `device_id` cũ. Cần quyền `system.devices`.
+     *     ghép bằng mã này nhận lại đúng `device_id` cũ. Kèm mã QR (`qr_payload`, `qr_svg`) cho điện thoại
+     *     quét. Cần quyền `system.devices`.
      */
     post: operations['create_pairing_code'];
     delete?: never;
@@ -917,7 +918,8 @@ export interface paths {
     put?: never;
     /**
      * Thêm một dòng vào phiếu nháp; cần quyền `purchase.create` (đặt giá khác giá nhập gần nhất
-     *     cần thêm `purchase.edit_cost`). Trả cả phiếu.
+     *     cần thêm `purchase.edit_cost`). `merge` cộng vào dòng giống hệt thay vì thêm dòng; gửi lại cùng
+     *     `request_id` thì không ghi gì. Trả cả phiếu.
      */
     post: operations['add_line'];
     delete?: never;
@@ -955,7 +957,8 @@ export interface paths {
     put?: never;
     /**
      * Quét mã vạch vào phiếu nháp: cộng dồn vào dòng cùng (hàng, đơn vị) chưa có lô / hạn, không thì
-     *     thêm dòng mới. Mã không tồn tại trả 404. Cần quyền `purchase.create`. Trả cả phiếu.
+     *     thêm dòng mới. Mã không tồn tại trả 404. Gửi lại cùng `request_id` thì không cộng thêm. Cần
+     *     quyền `purchase.create`. Trả cả phiếu.
      */
     post: operations['scan'];
     delete?: never;
@@ -1480,7 +1483,8 @@ export interface paths {
     put?: never;
     /**
      * Quét một mặt hàng vào phiếu: cộng dồn vào dòng (hàng, lô), thêm dòng mới nếu chưa có; chụp
-     *     thời điểm đếm và tồn hệ thống lúc đó. Mã vạch không tồn tại trả 404. Cần `stocktake.count`.
+     *     thời điểm đếm và tồn hệ thống lúc đó. Mã vạch không tồn tại trả 404. Gửi lại cùng `request_id`
+     *     thì không cộng thêm và trả phiếu hiện tại. Cần `stocktake.count`.
      */
     post: operations['scan'];
     delete?: never;
@@ -1648,9 +1652,20 @@ export interface components {
       /** @description `YYYY-MM-DD`; bắt buộc với hàng theo lô khi hoàn thành. */
       expiry_date?: string | null;
       lot_no?: string | null;
+      /**
+       * @description `true`: cộng vào dòng cùng (hàng, đơn vị, số lô, hạn dùng, đơn giá) không chiết khấu thay vì
+       *     thêm dòng mới (dòng có chiết khấu không gộp). Mặc định `false`.
+       */
+      merge?: boolean;
       product_id: string;
       /** Format: int64 */
       qty_milli: number;
+      /**
+       * @description UUID do client sinh để gửi lại an toàn khi mất phản hồi. Gửi lại cùng id cho cùng phiếu
+       *     thì không ghi gì và trả phiếu hiện tại; id đã dùng cho thao tác / phiếu khác hoặc không
+       *     phải UUID trả `VALIDATION_FAILED` (`request_id`). Giữ 7 ngày.
+       */
+      request_id?: string | null;
       /** @description Bỏ trống thì dùng đơn vị nhập mặc định. */
       unit_id?: string | null;
       /**
@@ -2423,6 +2438,14 @@ export interface components {
       /** @description 6 chữ số; hết hạn sau 5 phút, sai 5 lần thì bị huỷ. */
       code: string;
       expires_at: string;
+      /**
+       * @description Nội dung QR cho điện thoại quét:
+       *     `posstudio://pair?v=1&s=<store_id>&c=<mã>&u=http://<ip:cổng>…` (tối đa 4 địa chỉ, theo
+       *     thứ tự `addresses`). Chỉ hiện trên màn hình; không đặt vào URL hay log.
+       */
+      qr_payload: string;
+      /** @description Ảnh SVG của `qr_payload`, bắt đầu bằng `<svg`. */
+      qr_svg: string;
       replace_device_id?: string | null;
     };
     /** @description Tạo mã ghép nối; có `replace_device_id` thì là mã ghép lại vào thiết bị đó (giữ `device_id`). */
@@ -2951,6 +2974,12 @@ export interface components {
       barcode: string;
       /** Format: int64 */
       qty_milli: number;
+      /**
+       * @description UUID do client sinh để gửi lại an toàn khi mất phản hồi. Gửi lại cùng id cho cùng phiếu
+       *     thì không cộng thêm và trả phiếu hiện tại; id đã dùng cho thao tác / phiếu khác hoặc không
+       *     phải UUID trả `VALIDATION_FAILED` (`request_id`). Giữ 7 ngày.
+       */
+      request_id?: string | null;
     };
     /**
      * @description Quét một mặt hàng vào phiếu kiểm. Cần `barcode` hoặc `product_id`. Hàng theo lô: truyền
@@ -2968,6 +2997,12 @@ export interface components {
        * @description Theo đơn vị quét, phải lớn hơn 0; mặc định 1000 (một đơn vị).
        */
       qty_milli?: number | null;
+      /**
+       * @description UUID do client sinh để gửi lại an toàn khi mất phản hồi. Gửi lại cùng id cho cùng phiếu
+       *     thì không cộng thêm và trả phiếu hiện tại; id đã dùng cho thao tác / phiếu khác hoặc không
+       *     phải UUID trả `VALIDATION_FAILED` (`request_id`). Giữ 7 ngày.
+       */
+      request_id?: string | null;
       /** @description Đơn vị của `qty_milli` khi không có mã vạch; bỏ trống thì đơn vị cơ bản. */
       unit_id?: string | null;
     };

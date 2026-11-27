@@ -138,6 +138,7 @@ fn scan_product(product_id: &str, qty: i64) -> StocktakeScan {
         unit_id: None,
         lot: LotRef::None,
         qty_milli: qty,
+        request_id: None,
     }
 }
 
@@ -148,6 +149,7 @@ fn scan_code(code: &str, qty: i64) -> StocktakeScan {
         unit_id: None,
         lot: LotRef::None,
         qty_milli: qty,
+        request_id: None,
     }
 }
 
@@ -367,6 +369,7 @@ fn found_new_lot_created_on_balance() {
             expiry_date: d.into(),
         },
         qty_milli: 3000,
+        request_id: None,
     };
     // Lô đã có resolve về lô cũ; lô mới chỉ lưu lot_no/expiry trên dòng.
     let s = stocktake::scan(&mut e.db, &owner, &st.id, by("L1", "2027-01-01")).unwrap();

@@ -255,15 +255,25 @@ pub struct PairingCodeDto {
     pub replace_device_id: Option<String>,
     /// Các địa chỉ `ip:cổng` trong LAN của máy chính để nhập trên quầy phụ.
     pub addresses: Vec<String>,
+    /// Nội dung QR cho điện thoại quét:
+    /// `posstudio://pair?v=1&s=<store_id>&c=<mã>&u=http://<ip:cổng>…` (tối đa 4 địa chỉ, theo
+    /// thứ tự `addresses`). Chỉ hiện trên màn hình; không đặt vào URL hay log.
+    pub qr_payload: String,
+    /// Ảnh SVG của `qr_payload`, bắt đầu bằng `<svg`.
+    pub qr_svg: String,
 }
 
 impl PairingCodeDto {
-    pub fn new(c: PairingCode, addresses: Vec<String>) -> PairingCodeDto {
+    pub fn new(c: PairingCode, store_id: &str, addresses: Vec<String>) -> PairingCodeDto {
+        let qr_payload = crate::pairing_qr::payload(store_id, &c.code, &addresses);
+        let qr_svg = crate::pairing_qr::svg(&qr_payload);
         PairingCodeDto {
             code: c.code,
             expires_at: c.expires_at,
             replace_device_id: c.replace_device_id,
             addresses,
+            qr_payload,
+            qr_svg,
         }
     }
 }
@@ -1583,12 +1593,24 @@ pub struct AddPurchaseLineRequest {
     pub lot_no: Option<String>,
     /// `YYYY-MM-DD`; bắt buộc với hàng theo lô khi hoàn thành.
     pub expiry_date: Option<String>,
+    /// UUID do client sinh để gửi lại an toàn khi mất phản hồi. Gửi lại cùng id cho cùng phiếu
+    /// thì không ghi gì và trả phiếu hiện tại; id đã dùng cho thao tác / phiếu khác hoặc không
+    /// phải UUID trả `VALIDATION_FAILED` (`request_id`). Giữ 7 ngày.
+    pub request_id: Option<String>,
+    /// `true`: cộng vào dòng cùng (hàng, đơn vị, số lô, hạn dùng, đơn giá) không chiết khấu thay vì
+    /// thêm dòng mới (dòng có chiết khấu không gộp). Mặc định `false`.
+    #[serde(default)]
+    pub merge: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ScanPurchaseRequest {
     pub barcode: String,
     pub qty_milli: i64,
+    /// UUID do client sinh để gửi lại an toàn khi mất phản hồi. Gửi lại cùng id cho cùng phiếu
+    /// thì không cộng thêm và trả phiếu hiện tại; id đã dùng cho thao tác / phiếu khác hoặc không
+    /// phải UUID trả `VALIDATION_FAILED` (`request_id`). Giữ 7 ngày.
+    pub request_id: Option<String>,
 }
 
 /// Vắng trường thì giữ nguyên; `lot_no` / `expiry_date` là `null` thì xoá giá trị.
@@ -2283,6 +2305,10 @@ pub struct ScanStocktakeRequest {
     pub expiry_date: Option<String>,
     /// Theo đơn vị quét, phải lớn hơn 0; mặc định 1000 (một đơn vị).
     pub qty_milli: Option<i64>,
+    /// UUID do client sinh để gửi lại an toàn khi mất phản hồi. Gửi lại cùng id cho cùng phiếu
+    /// thì không cộng thêm và trả phiếu hiện tại; id đã dùng cho thao tác / phiếu khác hoặc không
+    /// phải UUID trả `VALIDATION_FAILED` (`request_id`). Giữ 7 ngày.
+    pub request_id: Option<String>,
 }
 
 /// Đặt số đếm tuyệt đối theo đơn vị cơ bản. Trường bắt buộc: số (>= 0) để đặt, `null` để đánh

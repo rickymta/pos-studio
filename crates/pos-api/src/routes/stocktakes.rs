@@ -139,7 +139,8 @@ fn lot_ref(req: &ScanStocktakeRequest) -> Result<LotRef, CoreError> {
 }
 
 /// Quét một mặt hàng vào phiếu: cộng dồn vào dòng (hàng, lô), thêm dòng mới nếu chưa có; chụp
-/// thời điểm đếm và tồn hệ thống lúc đó. Mã vạch không tồn tại trả 404. Cần `stocktake.count`.
+/// thời điểm đếm và tồn hệ thống lúc đó. Mã vạch không tồn tại trả 404. Gửi lại cùng `request_id`
+/// thì không cộng thêm và trả phiếu hiện tại. Cần `stocktake.count`.
 #[utoipa::path(
     post,
     path = "/api/v1/stocktakes/{id}/scans",
@@ -173,6 +174,7 @@ pub async fn scan(
                     unit_id: req.unit_id,
                     lot,
                     qty_milli: req.qty_milli.unwrap_or(1000),
+                    request_id: req.request_id,
                 },
             )
         })

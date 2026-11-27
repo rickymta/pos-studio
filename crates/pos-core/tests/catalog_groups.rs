@@ -279,7 +279,7 @@ fn migration_0002_backfills_supplier_search_text() {
         assert_eq!(before, 1);
     }
     let db = pos_core::db::Db::open(&path).unwrap();
-    assert_eq!(db.schema_version(), 5);
+    assert_eq!(db.schema_version(), 6);
     let text: String = db
         .conn()
         .query_row("SELECT search_text FROM suppliers", [], |r| r.get(0))

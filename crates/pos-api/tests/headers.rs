@@ -218,3 +218,83 @@ async fn login_header_requirements() {
         (StatusCode::UNAUTHORIZED, Some("DEVICE_REVOKED"))
     );
 }
+
+/// Preflight CORS từ `origin`; trả header `access-control-allow-origin` (nếu có).
+async fn preflight(router: &axum::Router, origin: &str) -> Option<String> {
+    let (_, headers, _) = common::send_full(
+        router,
+        Method::OPTIONS,
+        "/api/v1/auth/login",
+        None,
+        &[
+            ("origin", origin.to_string()),
+            ("access-control-request-method", "POST".into()),
+            (
+                "access-control-request-headers",
+                "x-pos-api-version,x-device-token,content-type".into(),
+            ),
+        ],
+    )
+    .await;
+    headers
+        .get("access-control-allow-origin")
+        .map(|v| v.to_str().unwrap().to_string())
+}
+
+#[tokio::test]
+async fn dev_cors_origin_allowed_only_when_configured() {
+    const PHONE: &str = "http://192.168.1.5:1420";
+    let app = TestApp::new();
+    assert_eq!(
+        preflight(&app.router, PHONE).await,
+        None,
+        "mặc định từ chối"
+    );
+    assert_eq!(
+        preflight(&app.router, "http://tauri.localhost")
+            .await
+            .as_deref(),
+        Some("http://tauri.localhost")
+    );
+
+    let (db, _) = pos_core::testing::seeded_db();
+    let mut state = pos_api::AppState::new(db, std::env::temp_dir());
+    state.dev_cors_origins = vec![PHONE.to_string()];
+    let router = pos_api::build_router(state);
+    assert_eq!(preflight(&router, PHONE).await.as_deref(), Some(PHONE));
+    assert_eq!(
+        preflight(&router, "http://localhost:1420").await.as_deref(),
+        Some("http://localhost:1420"),
+        "danh sách cố định vẫn còn"
+    );
+    assert_eq!(preflight(&router, "http://192.168.1.6:1420").await, None);
+}
+
+#[test]
+fn validate_cors_origin_accepts_only_scheme_host_port() {
+    use pos_api::validate_cors_origin as check;
+    for ok in [
+        "http://192.168.1.5:1420",
+        "https://may-dev.local",
+        "http://localhost:5173",
+        "http://[fe80::1]:1420",
+    ] {
+        assert_eq!(check(ok).as_deref(), Ok(ok), "{ok}");
+    }
+    for bad in [
+        "",
+        "192.168.1.5:1420",
+        "ftp://x",
+        "http://",
+        "http://x/",
+        "http://x:0",
+        "http://x:99999",
+        "http://x/path",
+        "http://a b",
+        "http://user@x",
+        "http://[::1]junk",
+        "*",
+    ] {
+        assert!(check(bad).is_err(), "{bad}");
+    }
+}

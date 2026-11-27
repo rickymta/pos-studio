@@ -496,6 +496,7 @@ fn server_config(dir: &std::path::Path) -> pos_api::ServerConfig {
         data_dir: dir.to_path_buf(),
         bind: "127.0.0.1:0".parse().unwrap(),
         advertise: false,
+        dev_cors_origins: Vec::new(),
     }
 }
 
@@ -694,4 +695,93 @@ async fn verify_server_against_real_server() {
             .await
             .is_err()
     );
+}
+
+/// Tách `posstudio://pair?…` thành các cặp (khoá, giá trị) theo đúng thứ tự.
+fn qr_params(payload: &str) -> Vec<(String, String)> {
+    let query = payload
+        .strip_prefix("posstudio://pair?")
+        .unwrap_or_else(|| panic!("tiền tố lạ: {payload}"));
+    query
+        .split('&')
+        .map(|kv| {
+            let (k, v) = kv.split_once('=').unwrap();
+            (k.to_string(), v.to_string())
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn pairing_code_has_qr_payload_and_svg() {
+    // Server thật (có cổng) để `addresses` là địa chỉ LAN thật của máy chạy test.
+    let dir = tempfile::tempdir().unwrap();
+    let (db, ids) = pos_core::testing::seeded_db_at(&dir.path().join("pos.db"));
+    drop(db);
+    let server = pos_api::serve(server_config(dir.path())).await.unwrap();
+    let router = server.router_for_test();
+    let (status, login) = send(
+        &router,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({"username": "chu", "password": SEED_PASSWORD})),
+        &[v1(), ("x-device-token", ids.device_token.clone())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{login}");
+    let session = login["session_token"].as_str().unwrap();
+    let (status, code) = send(
+        &router,
+        Method::POST,
+        "/api/v1/devices/pairing-codes",
+        Some(json!({})),
+        &[
+            v1(),
+            ("x-device-token", ids.device_token.clone()),
+            ("authorization", format!("Bearer {session}")),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{code}");
+
+    let payload = code["qr_payload"].as_str().unwrap();
+    assert!(payload.starts_with("posstudio://pair?v=1&"), "{payload}");
+    assert!(payload.len() <= 300, "QR quá dài: {}", payload.len());
+    let params = qr_params(payload);
+    let get = |k: &str| -> Vec<&str> {
+        params
+            .iter()
+            .filter(|(key, _)| key == k)
+            .map(|(_, v)| v.as_str())
+            .collect()
+    };
+    assert_eq!(get("v"), ["1"]);
+    assert_eq!(get("s"), [ids.store_id.as_str()]);
+    assert_eq!(get("c"), [code["code"].as_str().unwrap()]);
+    let expected: Vec<String> = code["addresses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(4)
+        .map(|a| format!("http://{}", a.as_str().unwrap()))
+        .collect();
+    assert_eq!(get("u"), expected, "mỗi u là một địa chỉ, giữ thứ tự");
+    assert!(code["qr_svg"].as_str().unwrap().starts_with("<svg"));
+    server
+        .shutdown_and_wait(std::time::Duration::from_secs(2))
+        .await;
+
+    // Router không qua `serve` (không biết cổng): QR không có địa chỉ.
+    let app = TestApp::new();
+    let owner = app.login("chu").await;
+    let (status, code) = app
+        .call(
+            Method::POST,
+            "/api/v1/devices/pairing-codes",
+            Some(json!({})),
+            Some(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{code}");
+    let params = qr_params(code["qr_payload"].as_str().unwrap());
+    assert!(params.iter().all(|(k, _)| k != "u"), "{params:?}");
 }

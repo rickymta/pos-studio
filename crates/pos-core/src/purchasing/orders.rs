@@ -20,9 +20,10 @@ use crate::catalog::{
 };
 use crate::db::{Db, WriteCtx, next_code};
 use crate::error::CoreError;
-use crate::ids::new_id;
+use crate::ids::{new_id, now_utc};
 use crate::inventory::costing::round_div;
 use crate::inventory::ledger::{self, LotRef, Movement, MovementKind, valid_date};
+use crate::requests::{self, Claim};
 
 const CODE_PREFIX: &str = "PN";
 const MAX_MONEY: i64 = 1_000_000_000_000;
@@ -131,6 +132,11 @@ pub struct NewPurchaseLine {
     pub discount: i64,
     pub lot_no: Option<String>,
     pub expiry_date: Option<String>,
+    /// UUID do client sinh để gửi lại an toàn (A10): gửi lại cùng id thì không thêm dòng.
+    pub request_id: Option<String>,
+    /// `true`: cộng vào dòng cùng (hàng, đơn vị, lô, hạn dùng, đơn giá) không chiết khấu thay vì
+    /// thêm dòng mới, để nhiều thiết bị cùng thêm một hàng không đè số của nhau (spec 7.5).
+    pub merge: bool,
 }
 
 /// Trường `None` giữ nguyên; `lot_no` / `expiry_date` `Some(None)` xoá giá trị.
@@ -564,10 +570,28 @@ fn edit_draft(
     id: &str,
     f: impl FnOnce(&WriteCtx, &PurchaseOrder) -> Result<(), CoreError>,
 ) -> Result<PurchaseOrder, CoreError> {
+    edit_draft_once(db, actor, id, None, f)
+}
+
+/// Như [`edit_draft`], kèm `request` = `(kind, request_id)`: giữ `request_id` ngay sau khi kiểm
+/// phiếu còn nháp; đã áp dụng thì không chạy `f`, không tính lại (không đổi cả `updated_at`) và
+/// trả phiếu hiện tại.
+fn edit_draft_once(
+    db: &mut Db,
+    actor: &Actor,
+    id: &str,
+    request: Option<(&str, Option<&str>)>,
+    f: impl FnOnce(&WriteCtx, &PurchaseOrder) -> Result<(), CoreError>,
+) -> Result<PurchaseOrder, CoreError> {
     actor.require(Permission::PurchaseCreate)?;
     db.write(actor, |ctx| {
         let order = load(ctx.tx, id)?;
         require_draft(&order)?;
+        if let Some((kind, request_id)) = request
+            && requests::claim(ctx.tx, request_id, kind, id, &now_utc())? == Claim::Replayed
+        {
+            return Ok(());
+        }
         f(ctx, &order)?;
         recalc(ctx, id)
     })?;
@@ -713,13 +737,17 @@ fn insert_line(
     Ok(())
 }
 
+/// Thêm một dòng. `merge` cộng vào dòng cùng (hàng, đơn vị, lô, hạn dùng, đơn giá) không chiết
+/// khấu (dòng mới cũng không chiết khấu), kiểm chia hết trên số lượng sau khi cộng. Gửi lại cùng
+/// `request_id` thì không ghi gì và trả phiếu hiện tại.
 pub fn add_line(
     db: &mut Db,
     actor: &Actor,
     id: &str,
     line: NewPurchaseLine,
 ) -> Result<PurchaseOrder, CoreError> {
-    edit_draft(db, actor, id, |ctx, order| {
+    let request = Some((requests::PURCHASE_LINE, line.request_id.as_deref()));
+    edit_draft_once(db, actor, id, request, |ctx, order| {
         let unit = unit_info(ctx.tx, &line.product_id, line.unit_id.as_deref())?;
         let price = match line.unit_price {
             Some(p) => {
@@ -734,31 +762,75 @@ pub fn add_line(
             ctx.actor.require(Permission::PurchaseEditCost)?;
         }
         let (lot_no, expiry) = clean_lot(unit.track_lot, line.lot_no, line.expiry_date)?;
-        insert_line(
-            ctx,
-            &order.id,
-            &unit,
-            line.qty_milli,
-            price,
-            line.discount,
-            lot_no.as_deref(),
-            expiry.as_deref(),
-        )
+        let target = (line.merge && line.discount == 0)
+            .then(|| {
+                order.lines.iter().find(|l| {
+                    l.product_id == unit.product_id
+                        && l.unit_id == unit.id
+                        && l.lot_no == lot_no
+                        && l.expiry_date == expiry
+                        && l.unit_price == Some(price)
+                        && l.discount == Some(0)
+                })
+            })
+            .flatten();
+        match target {
+            Some(l) => add_to_line(ctx, l, unit.factor_milli, line.qty_milli),
+            None => insert_line(
+                ctx,
+                &order.id,
+                &unit,
+                line.qty_milli,
+                price,
+                line.discount,
+                lot_no.as_deref(),
+                expiry.as_deref(),
+            ),
+        }
     })
 }
 
+/// Cộng `qty_milli` (> 0) vào dòng có sẵn, giữ đơn giá và chiết khấu của dòng; kiểm chia hết
+/// trên số lượng sau khi cộng.
+fn add_to_line(
+    ctx: &WriteCtx,
+    l: &PurchaseLine,
+    factor_milli: i64,
+    qty_milli: i64,
+) -> Result<(), CoreError> {
+    if qty_milli <= 0 {
+        return Err(bad("qty_milli", "số lượng phải lớn hơn 0"));
+    }
+    let qty = l
+        .qty_milli
+        .checked_add(qty_milli)
+        .ok_or_else(|| bad("qty_milli", "số lượng quá lớn"))?;
+    base_qty(qty, factor_milli)?;
+    let total = line_total(qty, l.unit_price.unwrap_or(0), l.discount.unwrap_or(0))?;
+    let s = ctx.stamp();
+    ctx.tx.execute(
+        "UPDATE purchase_order_lines SET qty_milli = ?1, line_total = ?2, \
+         updated_at = ?3, row_version = ?4, updated_by_device = ?5 WHERE id = ?6",
+        params![qty, total, s.now, s.row_version, s.device_id, l.id],
+    )?;
+    Ok(())
+}
+
 /// Quét mã vạch: cộng dồn vào dòng cùng (hàng, đơn vị) chưa có lô / hạn, không thì thêm dòng mới
-/// (giá = giá nhập gần nhất). Mã không tồn tại trả `NOT_FOUND`.
+/// (giá = giá nhập gần nhất). Mã không tồn tại trả `NOT_FOUND`. Gửi lại cùng `request_id` thì
+/// không cộng thêm và trả phiếu hiện tại.
 pub fn add_scan(
     db: &mut Db,
     actor: &Actor,
     id: &str,
     barcode: &str,
     qty_milli: i64,
+    request_id: Option<&str>,
 ) -> Result<PurchaseOrder, CoreError> {
     actor.require(Permission::PurchaseCreate)?;
     let hit = lookup_barcode(db, actor, barcode)?.ok_or(CoreError::NotFound)?;
-    edit_draft(db, actor, id, |ctx, order| {
+    let request = Some((requests::PURCHASE_SCAN, request_id));
+    edit_draft_once(db, actor, id, request, |ctx, order| {
         let unit = unit_info(ctx.tx, &hit.product_id, Some(&hit.unit_id))?;
         let existing = order.lines.iter().find(|l| {
             l.product_id == unit.product_id
@@ -767,24 +839,7 @@ pub fn add_scan(
                 && l.expiry_date.is_none()
         });
         match existing {
-            Some(l) => {
-                let qty = l
-                    .qty_milli
-                    .checked_add(qty_milli)
-                    .ok_or_else(|| bad("qty_milli", "số lượng quá lớn"))?;
-                if qty_milli <= 0 {
-                    return Err(bad("qty_milli", "số lượng phải lớn hơn 0"));
-                }
-                base_qty(qty, unit.factor_milli)?;
-                let total = line_total(qty, l.unit_price.unwrap_or(0), l.discount.unwrap_or(0))?;
-                let s = ctx.stamp();
-                ctx.tx.execute(
-                    "UPDATE purchase_order_lines SET qty_milli = ?1, line_total = ?2, \
-                     updated_at = ?3, row_version = ?4, updated_by_device = ?5 WHERE id = ?6",
-                    params![qty, total, s.now, s.row_version, s.device_id, l.id],
-                )?;
-                Ok(())
-            }
+            Some(l) => add_to_line(ctx, l, unit.factor_milli, qty_milli),
             None => insert_line(
                 ctx,
                 &order.id,
