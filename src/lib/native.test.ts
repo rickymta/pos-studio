@@ -224,6 +224,7 @@ describe('kết nối (trình duyệt, N15)', () => {
     const mobile = await setMode('mobile', 'http://192.168.1.10:47615');
     expect(mobile).toMatchObject({ mode: 'mobile', base_url: 'http://192.168.1.10:47615' });
     expect(wantsMobileUi(mobile)).toBe(true);
+    await expect(deviceHostname()).resolves.toBe('Điện thoại trên trình duyệt');
     await saveDeviceCredentials('tok', 'dev-3', 'store-1');
     const forgot = await forgetServer();
     expect(forgot.mode).toBeNull();

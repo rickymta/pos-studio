@@ -9,7 +9,7 @@ import { changeServer } from './changeServer';
 
 export function Centered({ children }: { children: ReactNode }) {
   return (
-    <div className="flex h-full min-h-screen items-center justify-center p-8 text-center">
+    <div className="flex h-full min-h-screen items-center justify-center p-4 text-center sm:p-8">
       {children}
     </div>
   );
@@ -18,13 +18,19 @@ export function Centered({ children }: { children: ReactNode }) {
 function Panel({ children }: { children: ReactNode }) {
   return (
     <Centered>
-      <div className="w-[32rem] space-y-4 rounded-lg bg-white p-6 text-left shadow">{children}</div>
+      <div className="w-full max-w-lg space-y-4 rounded-lg bg-white p-5 text-left shadow sm:p-6">
+        {children}
+      </div>
     </Centered>
   );
 }
 
 /** "Đổi máy chính" (quên máy chính hiện tại, về màn chọn chế độ). */
-export function ChangeServerButton({ className = btnSecondary }: { className?: string }) {
+export function ChangeServerButton({
+  className = `${btnSecondary} min-h-11`,
+}: {
+  className?: string;
+}) {
   const control = useApiControl();
   const [error, setError] = useState(false);
   return (
@@ -103,11 +109,11 @@ export function UnreachableScreen({ url, onRetry }: { url: string; onRetry: () =
       <p className="text-slate-600">{vi.connect.unreachableHint}</p>
       {secs !== null && <p className="text-slate-500">{vi.connect.retryIn(secs)}</p>}
       {rediscoverMsg && <p className="text-amber-700">{rediscoverMsg}</p>}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         {canDiscover() && (
           <button
             type="button"
-            className={btnSecondary}
+            className={`${btnSecondary} min-h-11`}
             disabled={busy}
             onClick={() => void rediscover()}
           >
@@ -116,7 +122,7 @@ export function UnreachableScreen({ url, onRetry }: { url: string; onRetry: () =
         )}
         <button
           type="button"
-          className={btnPrimary}
+          className={`${btnPrimary} min-h-11`}
           onClick={() => {
             onRetry();
             setAttempt(0);
@@ -138,7 +144,7 @@ export function StoreMismatchScreen({ storeName }: { storeName?: string | null }
       </h1>
       <p className="text-slate-600">{vi.connect.otherStoreHint}</p>
       <div className="flex justify-end">
-        <ChangeServerButton className={btnPrimary} />
+        <ChangeServerButton className={`${btnPrimary} min-h-11`} />
       </div>
     </Panel>
   );
@@ -152,9 +158,9 @@ export function NotSetUpScreen({ onRetry }: { onRetry: () => void }) {
         {vi.connect.notSetUp}
       </h1>
       <p className="text-slate-600">{vi.connect.notSetUpHint}</p>
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <ChangeServerButton />
-        <button type="button" className={btnPrimary} onClick={onRetry}>
+        <button type="button" className={`${btnPrimary} min-h-11`} onClick={onRetry}>
           {vi.common.retry}
         </button>
       </div>

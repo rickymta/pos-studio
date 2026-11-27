@@ -37,8 +37,9 @@ function Authed() {
 
 /**
  * Chọn màn theo `/health` và chế độ thiết bị (theo thứ tự): đang tải → không kết nối được →
- * khác phiên bản → khác cửa hàng (quầy phụ) → chưa thiết lập (máy chính: thiết lập; quầy phụ:
- * báo, vì `/setup` chỉ nhận từ loopback) → quầy phụ chưa ghép nối → đăng nhập → giao diện chính.
+ * khác phiên bản → khác cửa hàng (thiết bị khách) → chưa thiết lập (máy chính: thiết lập; thiết
+ * bị khách: báo, vì `/setup` chỉ nhận từ loopback) → thiết bị khách chưa ghép nối → đăng nhập →
+ * giao diện chính. "Thiết bị khách" là quầy phụ hoặc điện thoại (`isClientMode`).
  */
 export function Gate({ conn }: { conn: Pick<ConnectionInfo, 'mode' | 'store_id'> }) {
   const api = useApi();
@@ -90,7 +91,9 @@ export function Gate({ conn }: { conn: Pick<ConnectionInfo, 'mode' | 'store_id'>
     return <StoreMismatchScreen storeName={h.store_name} />;
   }
   if (h.setup_required) return counter ? <NotSetUpScreen onRetry={retry} /> : <SetupPage />;
-  if (counter && !hasDevice) return <PairPage storeName={h.store_name} serverUrl={baseUrl} />;
+  if (counter && !hasDevice) {
+    return <PairPage storeName={h.store_name} storeId={h.store_id} serverUrl={baseUrl} />;
+  }
   if (!hasSession) return <LoginPage />;
   return <Authed />;
 }

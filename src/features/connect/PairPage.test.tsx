@@ -1,14 +1,23 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiProvider } from '@/lib/api/hooks';
 import { vi as t } from '@/locales/vi';
+import { usePairDraft } from '@/stores/pairDraft';
 import { useSession } from '@/stores/session';
+import { fakeScanner as fake } from '@/test/fakeScanner';
 import { PairPage } from './PairPage';
+
+vi.mock(
+  '@tauri-apps/plugin-barcode-scanner',
+  async () => (await import('@/test/fakeScanner')).fakeScanner,
+);
+vi.mock('@/lib/scanner/feedback', () => ({ scanFeedback: vi.fn() }));
 
 const native = vi.hoisted(() => ({
   deviceHostname: vi.fn(() => Promise.resolve('QUAY-1')),
   saveDeviceCredentials: vi.fn(() => Promise.resolve()),
   forgetServer: vi.fn(() => Promise.resolve({ mode: null, base_url: null, app_version: 'x' })),
+  canScanCamera: vi.fn(() => false),
 }));
 vi.mock('@/lib/native', async (orig) => ({ ...(await orig<object>()), ...native }));
 
@@ -134,5 +143,64 @@ describe('PairPage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: t.connect.changeServer }));
     await waitFor(() => expect(native.forgetServer).toHaveBeenCalled());
+  });
+});
+
+describe('PairPage (điện thoại)', () => {
+  function mountMobile() {
+    return render(
+      <ApiProvider baseUrl="http://10.0.0.5:47615" mode="mobile">
+        <PairPage storeName="Tạp hoá Mẫu" storeId="s1" serverUrl="http://10.0.0.5:47615" />
+      </ApiProvider>,
+    );
+  }
+
+  beforeEach(() => {
+    fake.reset();
+    usePairDraft.getState().clear();
+    native.canScanCamera.mockReturnValue(false);
+    native.deviceHostname.mockResolvedValue('Điện thoại');
+  });
+  afterEach(() => native.deviceHostname.mockResolvedValue('QUAY-1'));
+
+  it('PairPage (mobile): mã điền sẵn từ pairDraft; gửi kind "mobile"; QR cửa hàng khác bị từ chối', async () => {
+    const calls = stubPair(() => json(200, { ...PAIRED, kind: 'mobile', name: 'Điện thoại' }));
+    usePairDraft.getState().set('482913', 's1');
+    native.canScanCamera.mockReturnValue(true);
+    mountMobile();
+    const code = screen.getByLabelText(t.pair.code) as HTMLInputElement;
+    expect(code.value).toBe('482 913');
+    // Đã dùng: không còn trong bộ nhớ.
+    expect(usePairDraft.getState().peek()).toBeNull();
+    const name = screen.getByLabelText(t.pair.name) as HTMLInputElement;
+    await waitFor(() => expect(name.value).toBe('Điện thoại'));
+
+    // Quét lại QR của cửa hàng khác: từ chối, giữ mã cũ.
+    await userEvent.click(screen.getByRole('button', { name: t.pair.scanQr }));
+    await vi.waitFor(() => expect(fake.scanning).toBe(true));
+    await act(async () =>
+      fake.emit('posstudio://pair?v=1&s=khac&c=111111&u=http://10.0.0.5:47615'),
+    );
+    expect(await screen.findByText(t.mobileConnect.otherStore)).toBeTruthy();
+    expect(code.value).toBe('482 913');
+
+    // Dán chuỗi QR đúng cửa hàng vào ô mã: lấy mã mới.
+    fireEvent.change(code, {
+      target: { value: 'posstudio://pair?v=1&s=s1&c=654321&u=http://10.0.0.5:47615' },
+    });
+    expect(code.value).toBe('654 321');
+
+    await userEvent.click(screen.getByRole('button', { name: t.pair.submit }));
+    await waitFor(() => expect(useSession.getState().deviceToken).toBe('tok-2'));
+    expect(calls[0]!.body).toEqual({ code: '654321', name: 'Điện thoại', kind: 'mobile' });
+  });
+
+  it('bản nháp của cửa hàng khác bị bỏ qua', () => {
+    stubPair(() => json(200, PAIRED));
+    usePairDraft.getState().set('482913', 'khac');
+    mountMobile();
+    expect((screen.getByLabelText(t.pair.code) as HTMLInputElement).value).toBe('');
+    // Trình duyệt: không có nút quét.
+    expect(screen.queryByRole('button', { name: t.pair.scanQr })).toBeNull();
   });
 });

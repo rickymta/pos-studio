@@ -1,7 +1,9 @@
 import { X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import type { KeyboardEvent, ReactNode } from 'react';
+import { useIsNarrow } from '@/hooks/useMediaQuery';
 import { vi } from '@/locales/vi';
+import { BottomSheet } from './mobile/BottomSheet';
 
 interface ModalProps {
   open: boolean;
@@ -23,6 +25,21 @@ export function Modal({
   widthClass = 'w-[32rem]',
   onKeyDown,
 }: ModalProps) {
+  // Màn hẹp (< 640 px, điện thoại): bottom sheet rộng hết chiều ngang thay cho hộp giữa màn.
+  const narrow = useIsNarrow();
+  if (narrow) {
+    return (
+      <BottomSheet
+        open={open}
+        onClose={onClose}
+        title={title}
+        footer={footer}
+        onKeyDown={onKeyDown}
+      >
+        {children}
+      </BottomSheet>
+    );
+  }
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>

@@ -37,6 +37,7 @@ export const vi = {
     counter: 'Máy bán phụ',
     counterDesc: 'Bán hàng, dùng dữ liệu của máy chính trong cùng mạng.',
     mobile: 'Điện thoại',
+    mobileNote: 'Điện thoại: cài ứng dụng POS Studio cho Android.',
     failed: 'Không đặt được chế độ máy',
   },
   connect: {
@@ -67,6 +68,22 @@ export const vi = {
     unknownStore: 'không rõ tên',
     changeServer: 'Đổi máy chính',
   },
+  mobileConnect: {
+    title: 'Kết nối với máy chính',
+    hint: 'Trên máy chính, mở trang Thiết bị → "Thêm thiết bị", rồi quét mã QR hiện trên màn hình.',
+    scanQr: 'Quét mã QR trên máy chính',
+    scanHint: 'Đưa mã QR trên máy chính vào giữa khung',
+    or: 'hoặc',
+    manualLabel: 'Nhập địa chỉ máy chính',
+    manualPlaceholder: '192.168.1.10',
+    manualHint: 'Địa chỉ có ở hộp "Thêm thiết bị" trên máy chính. Ô này cũng nhận chuỗi mã QR.',
+    connect: 'Kết nối',
+    checking: 'Đang kết nối máy chính…',
+    unreachable: 'Không kết nối được máy chính. Điện thoại và máy chính phải cùng mạng Wi-Fi.',
+    otherStore: 'Mã QR của cửa hàng khác',
+    badQr:
+      'Đây không phải mã QR ghép nối của POS Studio, hoặc mã của bản khác. Tạo mã mới trên máy chính.',
+  },
   pair: {
     title: (store: string) => `Ghép nối với ${store}`,
     hint: 'Trên máy chính, mở trang Thiết bị → "Thêm thiết bị" để lấy mã 6 số.',
@@ -79,6 +96,8 @@ export const vi = {
     server: (url: string) => `Máy chính: ${url}`,
     nameRequired: 'Nhập tên thiết bị',
     codeRequired: 'Nhập đủ 6 chữ số của mã ghép nối',
+    scanQr: 'Quét mã QR',
+    mobileHint: 'Mã đã điền sẵn từ mã QR. Đặt tên cho điện thoại rồi bấm "Ghép nối".',
   },
   incompatible: {
     title: 'Phiên bản không tương thích',
@@ -93,11 +112,14 @@ export const vi = {
     unreachable: 'Không kết nối được máy chính',
     lost: (secs: number | null) =>
       `Mất kết nối máy chính. Chưa bán / nhập / kiểm được. Đang thử lại${secs !== null ? ` sau ${secs} giây` : ''}.`,
+    lostShort: (secs: number | null) =>
+      `Mất kết nối máy chính. Thử lại${secs !== null ? ` sau ${secs} giây` : ''}.`,
     shutdown: 'Máy chính đã tắt. Đang chờ máy chính mở lại…',
     reconnected: 'Đã kết nối lại',
     retryNow: 'Thử ngay',
     writeLocked: 'Mất kết nối: tạm khoá thao tác ghi cho tới khi kết nối lại',
     browserDeviceName: 'Quầy trên trình duyệt',
+    browserPhoneName: 'Điện thoại trên trình duyệt',
   },
   setup: {
     title: 'Thiết lập cửa hàng',
@@ -164,6 +186,8 @@ export const vi = {
     repairTitle: (name: string) => `Ghép nối lại "${name}"`,
     codeLabel: 'Mã ghép nối',
     codeHint: 'Nhập mã này trên quầy phụ. Mã chỉ dùng được một lần.',
+    qrAlt: 'Mã QR ghép nối',
+    qrHint: 'Điện thoại: mở POS Studio, bấm "Quét mã QR trên máy chính" rồi quét mã này.',
     creating: 'Đang tạo mã…',
     expiresIn: (mmss: string) => `Hết hạn sau ${mmss}`,
     expired: 'Mã đã hết hạn',

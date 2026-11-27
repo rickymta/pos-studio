@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FindServerPage } from '@/features/connect/FindServerPage';
+import { MobileConnectPage } from '@/features/connect/MobileConnectPage';
 import { ModeSelect } from '@/features/connect/ModeSelect';
 import { Centered } from '@/features/connect/StatusScreens';
 import { ApiProvider } from '@/lib/api/hooks';
+import { wantsMobileUi } from '@/lib/native';
 import { vi } from '@/locales/vi';
 import { Gate } from './Gate';
 import { loadConnection } from './loadConnection';
@@ -20,7 +22,14 @@ export function App() {
   if (conn.isError) return <Centered>{vi.error.unknown}</Centered>;
   const info = conn.data;
 
-  if (info.mode === null) return <ModeSelect onDone={refresh} />;
+  if (info.mode === null) {
+    // Android (và `?mode=mobile` trên trình duyệt) không có màn chọn chế độ (A3).
+    return wantsMobileUi(info) ? (
+      <MobileConnectPage onDone={refresh} />
+    ) : (
+      <ModeSelect onDone={refresh} />
+    );
+  }
   if (info.error) {
     return (
       <Centered>
@@ -29,7 +38,8 @@ export function App() {
     );
   }
   if (!info.base_url) {
-    // Quầy phụ chưa có địa chỉ máy chính (vd. cấu hình cũ): tìm máy chính.
+    // Thiết bị khách chưa có địa chỉ máy chính (vd. cấu hình cũ): tìm / kết nối máy chính.
+    if (info.mode === 'mobile') return <MobileConnectPage onDone={refresh} />;
     if (info.mode === 'counter') return <FindServerPage onDone={refresh} />;
     return <Centered>{vi.connection.unreachable}</Centered>;
   }

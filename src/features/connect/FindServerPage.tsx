@@ -1,53 +1,17 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { btnPrimary, btnSecondary, inputCls } from '@/components/styles';
-import { apiVersion, createApiClient } from '@/lib/api/client';
-import type { VersionMismatch } from '@/lib/api/client';
-import type { components } from '@/lib/api/schema';
+import { apiVersion } from '@/lib/api/client';
 import { canDiscover, discoverServers, setMode } from '@/lib/native';
 import type { DiscoveredServer } from '@/lib/native';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
-import { compareApi, normalizeServerInput } from './connectModel';
+import { checkServer } from './checkServer';
+import { normalizeServerInput } from './connectModel';
 import { IncompatiblePage } from './IncompatiblePage';
-
-type Health = components['schemas']['HealthResponse'];
 
 /** Thời gian tìm máy chính qua mDNS mỗi lượt. */
 const DISCOVER_MS = 3000;
-
-type Check =
-  | { kind: 'ok' }
-  | { kind: 'unreachable' }
-  | { kind: 'not-setup' }
-  | { kind: 'incompatible'; server: string; serverApp?: string };
-
-/** Gọi `GET /health` của địa chỉ (không token) và xét có dùng được làm máy chính không. */
-async function checkServer(url: string): Promise<Check> {
-  let mismatch: VersionMismatch | null = null;
-  const client = createApiClient({
-    baseUrl: url,
-    getTokens: () => ({}),
-    onUnauthenticated: () => {},
-    onVersionMismatch: (m) => {
-      mismatch = m;
-    },
-  });
-  let health: Health;
-  try {
-    health = await client.get<Health>('/api/v1/health');
-  } catch {
-    const m = mismatch as VersionMismatch | null;
-    return m
-      ? { kind: 'incompatible', server: m.server, serverApp: m.serverApp }
-      : { kind: 'unreachable' };
-  }
-  if (compareApi(apiVersion(), health.api_version) !== 'ok') {
-    return { kind: 'incompatible', server: health.api_version, serverApp: health.app_version };
-  }
-  if (health.setup_required) return { kind: 'not-setup' };
-  return { kind: 'ok' };
-}
 
 /**
  * Quầy phụ chọn máy chính: danh sách tìm được qua mDNS (ứng dụng desktop) và ô nhập địa chỉ tay
@@ -135,8 +99,8 @@ export function FindServerPage({ onDone, onBack }: { onDone: () => void; onBack?
   }
 
   return (
-    <div className="flex h-full min-h-screen items-center justify-center p-8">
-      <div className="w-[32rem] space-y-4 rounded-lg bg-white p-6 shadow">
+    <div className="flex h-full min-h-screen items-center justify-center p-4 sm:p-8">
+      <div className="w-full max-w-lg space-y-4 rounded-lg bg-white p-5 shadow sm:p-6">
         <h1 className="text-lg font-semibold">{vi.connect.findTitle}</h1>
 
         {discover && (
@@ -185,7 +149,7 @@ export function FindServerPage({ onDone, onBack }: { onDone: () => void; onBack?
           <label className="block">
             <span className="mb-1 block font-medium">{vi.connect.manualLabel}</span>
             <input
-              className={inputCls}
+              className={`${inputCls} min-h-11`}
               value={input}
               placeholder={vi.connect.manualPlaceholder}
               autoFocus={!discover}
@@ -200,11 +164,15 @@ export function FindServerPage({ onDone, onBack }: { onDone: () => void; onBack?
           )}
           <div className="flex justify-end gap-2">
             {onBack && (
-              <button type="button" className={btnSecondary} onClick={onBack}>
+              <button type="button" className={`${btnSecondary} min-h-11`} onClick={onBack}>
                 {vi.connect.back}
               </button>
             )}
-            <button type="submit" className={btnPrimary} disabled={busy || !input.trim()}>
+            <button
+              type="submit"
+              className={`${btnPrimary} min-h-11`}
+              disabled={busy || !input.trim()}
+            >
               {busy ? vi.connect.checking : vi.connect.connect}
             </button>
           </div>

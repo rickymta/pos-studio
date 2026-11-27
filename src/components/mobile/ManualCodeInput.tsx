@@ -14,7 +14,9 @@ export interface ManualCodeInputProps {
   disabled?: boolean;
   autoFocus?: boolean;
   /** Bàn phím ảo: mặc định số (mã vạch EAN / UPC). */
-  inputMode?: 'numeric' | 'text';
+  inputMode?: 'numeric' | 'text' | 'url';
+  /** Xoá ô sau khi gửi (mặc định có; ô địa chỉ giữ lại để sửa khi sai). */
+  clearOnSubmit?: boolean;
 }
 
 /**
@@ -30,6 +32,7 @@ export function ManualCodeInput({
   disabled = false,
   autoFocus = false,
   inputMode = 'numeric',
+  clearOnSubmit = true,
 }: ManualCodeInputProps) {
   const [value, setValue] = useState('');
 
@@ -37,8 +40,10 @@ export function ManualCodeInput({
     e.preventDefault();
     const text = value.trim();
     if (!text || disabled) return;
-    setValue('');
-    if (onQr && looksLikePairQr(text)) onQr(text);
+    // Chuỗi QR (có mã ghép nối) luôn được xoá khỏi ô sau khi đọc.
+    const qr = onQr !== undefined && looksLikePairQr(text);
+    if (clearOnSubmit || qr) setValue('');
+    if (qr) onQr(text);
     else onCode(text);
   }
 

@@ -55,6 +55,9 @@ const Q2 = device({
 });
 const OLD = device({ id: 'q3', name: 'Quầy cũ', revoked_at: '2026-11-27T09:00:00.000Z' });
 
+const QR_PAYLOAD = 'posstudio://pair?v=1&s=s1&c=482913&u=http://192.168.1.10:47615';
+const QR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect/></svg>';
+
 interface Call {
   method: string;
   path: string;
@@ -82,6 +85,8 @@ function fakeApi(opts: { holdCode?: Promise<void> } = {}) {
             code: '482913',
             expires_at: new Date(Date.now() + 300_000).toISOString(),
             addresses: ['192.168.1.10:47615'],
+            qr_payload: QR_PAYLOAD,
+            qr_svg: QR_SVG,
             replace_device_id: (body as { replace_device_id?: string | null }).replace_device_id,
           }),
         );
@@ -205,6 +210,28 @@ describe('DevicesPage', () => {
     expect(useToasts.getState().items.map((i) => i.message)).toContain(d.pairedToast('Quầy 3'));
     // Mã đã dùng: không gọi huỷ mã.
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+  });
+
+  it('AddDeviceDialog: hiện ảnh QR từ qr_svg cạnh mã 6 số; mã hết hạn thì ẩn QR cùng mã', async () => {
+    fakeApi();
+    renderPage();
+    await screen.findByText('Quầy 1');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: d.add }));
+    const dialog = await screen.findByRole('dialog', { name: d.addTitle });
+    await within(dialog).findByText('482 913');
+    const img = within(dialog).getByRole('img', { name: d.qrAlt }) as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe(
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(QR_SVG)}`,
+    );
+    expect(within(dialog).getByText(d.qrHint)).toBeTruthy();
+    // Chuỗi QR (có mã ghép nối) không hiện ra dạng chữ.
+    expect(dialog.textContent).not.toContain('posstudio://');
+
+    act(() => vi.advanceTimersByTime(300_000));
+    expect(within(dialog).getByText(d.expired)).toBeTruthy();
+    expect(within(dialog).queryByRole('img', { name: d.qrAlt })).toBeNull();
+    expect(within(dialog).queryByText(d.qrHint)).toBeNull();
   });
 
   it('AddDeviceDialog: Ghép lại gửi replace_device_id; đóng hộp huỷ mã', async () => {

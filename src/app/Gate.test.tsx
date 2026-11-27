@@ -91,6 +91,51 @@ describe('Gate', () => {
     expect(screen.queryByText(t.setup.title)).toBeNull();
   });
 
+  it('Gate: chế độ mobile không token → PairPage; setup_required → NotSetUpScreen, không SetupPage', async () => {
+    const calls = stub({
+      'GET /api/v1/health': () => json(200, HEALTH),
+      'POST /api/v1/devices/pair': () =>
+        json(200, {
+          device_id: 'dev-3',
+          device_token: 'tok-3',
+          kind: 'mobile',
+          name: 'Điện thoại',
+          replaced: false,
+          store_id: 's1',
+          store_name: 'Tạp hoá Mẫu',
+        }),
+    });
+    const a = mount({ mode: 'mobile', store_id: null });
+    expect(await screen.findByText('Ghép nối với Tạp hoá Mẫu')).toBeTruthy();
+    await userEvent.type(screen.getByLabelText(t.pair.code), '482913');
+    await userEvent.click(screen.getByRole('button', { name: t.pair.submit }));
+    // Ghép xong → đăng nhập (điện thoại mặc định dùng PIN).
+    expect(await screen.findByLabelText(t.login.pin)).toBeTruthy();
+    expect(calls.find((c) => c.path === '/api/v1/devices/pair')?.body).toMatchObject({
+      code: '482913',
+      kind: 'mobile',
+    });
+    a.unmount();
+
+    useSession.setState(useSession.getInitialState(), true);
+    stub({
+      'GET /api/v1/health': () =>
+        json(200, { ...HEALTH, setup_required: true, store_id: null, store_name: null }),
+    });
+    const b = mount({ mode: 'mobile', store_id: null });
+    expect(await screen.findByText(t.connect.notSetUp)).toBeTruthy();
+    expect(screen.queryByText(t.setup.title)).toBeNull();
+    b.unmount();
+
+    // Có token mà máy chính là cửa hàng khác → màn khác cửa hàng.
+    useSession.setState({ deviceToken: 'd1' });
+    stub({ 'GET /api/v1/health': () => json(200, HEALTH) });
+    mount({ mode: 'mobile', store_id: 'khac' });
+    expect(
+      await screen.findByText('Địa chỉ này là máy chính của cửa hàng khác (Tạp hoá Mẫu)'),
+    ).toBeTruthy();
+  });
+
   it('quầy phụ có token, đúng cửa hàng → đăng nhập hiện tên thiết bị và máy chính', async () => {
     stub({ 'GET /api/v1/health': () => json(200, HEALTH) });
     useSession.setState({ deviceToken: 'd1', deviceName: 'Quầy 1' });

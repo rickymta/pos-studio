@@ -31,17 +31,17 @@ export function IncompatiblePage({
       ? vi.incompatible.updateMain(serverApp)
       : vi.incompatible.updateThis(serverApp, server, client);
   return (
-    <div className="flex h-full min-h-screen items-center justify-center p-8">
-      <div role="alert" className="w-[32rem] space-y-4 rounded-lg bg-white p-6 shadow">
+    <div className="flex h-full min-h-screen items-center justify-center p-4 sm:p-8">
+      <div role="alert" className="w-full max-w-lg space-y-4 rounded-lg bg-white p-5 shadow sm:p-6">
         <h1 className="text-lg font-semibold">{vi.incompatible.title}</h1>
         <p>{message}</p>
         <div className="flex justify-end gap-2">
           {onBack && (
-            <button type="button" className={btnSecondary} onClick={onBack}>
+            <button type="button" className={`${btnSecondary} min-h-11`} onClick={onBack}>
               {vi.connect.back}
             </button>
           )}
-          <button type="button" className={btnPrimary} onClick={onRetry}>
+          <button type="button" className={`${btnPrimary} min-h-11`} onClick={onRetry}>
             {vi.common.retry}
           </button>
         </div>

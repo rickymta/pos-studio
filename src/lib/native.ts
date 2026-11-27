@@ -206,7 +206,12 @@ export function rediscoverServer(): Promise<ConnectionInfo> {
 
 /** Tên mặc định của thiết bị khi ghép nối (tên máy của hệ điều hành). */
 export function deviceHostname(): Promise<string> {
-  if (!isTauri()) return Promise.resolve(vi.connection.browserDeviceName);
+  if (!isTauri()) {
+    const phone = browserConnection().mode === 'mobile' || askedMode() === 'mobile';
+    return Promise.resolve(
+      phone ? vi.connection.browserPhoneName : vi.connection.browserDeviceName,
+    );
+  }
   return invoke<string>('device_hostname');
 }
 

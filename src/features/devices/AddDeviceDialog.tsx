@@ -25,8 +25,9 @@ interface AddDeviceDialogProps {
 }
 
 /**
- * Tạo mã ghép nối khi mở: mã cỡ lớn, đếm ngược tới `expires_at`, địa chỉ LAN để nhập tay trên
- * quầy. Đóng hộp thì huỷ mã; thiết bị mới xuất hiện trong danh sách thì báo `onPaired`.
+ * Tạo mã ghép nối khi mở: mã cỡ lớn kèm mã QR cho điện thoại quét (A9), đếm ngược tới
+ * `expires_at`, địa chỉ LAN để nhập tay trên quầy. Mã hết hạn thì ẩn QR. Đóng hộp thì huỷ mã;
+ * thiết bị mới xuất hiện trong danh sách thì báo `onPaired`.
  */
 export function AddDeviceDialog({ replace, devices, onClose, onPaired }: AddDeviceDialogProps) {
   const api = useApi();
@@ -141,7 +142,7 @@ export function AddDeviceDialog({ replace, devices, onClose, onPaired }: AddDevi
       open
       onClose={close}
       title={replace ? t.repairTitle(replace.name) : t.addTitle}
-      widthClass="w-[30rem]"
+      widthClass="w-[36rem]"
       footer={
         <button type="button" className={btnSecondary} onClick={close}>
           {vi.catalog.common.close}
@@ -159,31 +160,41 @@ export function AddDeviceDialog({ replace, devices, onClose, onPaired }: AddDevi
         )}
         {!code && busy && !error && <p className="text-slate-500">{t.creating}</p>}
         {code && (
-          <section className="space-y-1 text-center">
-            <div className="text-slate-600">{t.codeLabel}</div>
-            <div
-              aria-label={t.codeLabel}
-              className={`font-mono text-5xl font-bold tracking-widest ${
-                expired ? 'text-slate-300 line-through' : 'text-blue-700'
-              }`}
-            >
-              {formatCode(code.code)}
-            </div>
-            {expired ? (
-              <div className="space-y-2">
-                <p role="alert" className="font-medium text-red-600">
-                  {t.expired}
-                </p>
-                <button type="button" className={btnPrimary} disabled={busy} onClick={reissue}>
-                  {t.newCode}
-                </button>
-              </div>
-            ) : (
-              <p className="text-slate-500 tabular-nums">{t.expiresIn(left!.text)}</p>
+          <section className="flex flex-col items-center gap-4 sm:flex-row sm:justify-center">
+            {!expired && (
+              <img
+                src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(code.qr_svg)}`}
+                alt={t.qrAlt}
+                className="h-44 w-44 shrink-0 rounded border border-slate-200 bg-white p-2"
+              />
             )}
-            <p className="text-slate-500">{t.codeHint}</p>
+            <div className="space-y-1 text-center">
+              <div className="text-slate-600">{t.codeLabel}</div>
+              <div
+                aria-label={t.codeLabel}
+                className={`font-mono text-5xl font-bold tracking-widest ${
+                  expired ? 'text-slate-300 line-through' : 'text-blue-700'
+                }`}
+              >
+                {formatCode(code.code)}
+              </div>
+              {expired ? (
+                <div className="space-y-2">
+                  <p role="alert" className="font-medium text-red-600">
+                    {t.expired}
+                  </p>
+                  <button type="button" className={btnPrimary} disabled={busy} onClick={reissue}>
+                    {t.newCode}
+                  </button>
+                </div>
+              ) : (
+                <p className="text-slate-500 tabular-nums">{t.expiresIn(left!.text)}</p>
+              )}
+              <p className="text-slate-500">{t.codeHint}</p>
+            </div>
           </section>
         )}
+        {code && !expired && <p className="text-center text-slate-600">{t.qrHint}</p>}
         {code && (
           <section>
             <h3 className="font-medium">{t.addresses}</h3>
