@@ -1608,9 +1608,10 @@ export interface components {
             unit_id: string;
             /**
              * Format: int64
-             * @description Giá trả theo đơn vị `unit_id` (VND).
+             * @description Giá trả theo đơn vị `unit_id` (VND). Bỏ trống: giá trên phiếu nhập gốc (cùng hàng, cùng
+             *     đơn vị), không có thì giá nhập gần nhất của đơn vị.
              */
-            unit_price: number;
+            unit_price?: number | null;
         };
         /** @enum {string} */
         ReturnStatusDto: "completed" | "cancelled";

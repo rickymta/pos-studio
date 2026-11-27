@@ -1360,8 +1360,9 @@ pub struct ReturnLineRequest {
     /// Bắt buộc với hàng theo lô; không được có với hàng không theo lô.
     pub lot_id: Option<String>,
     pub qty_milli: i64,
-    /// Giá trả theo đơn vị `unit_id` (VND).
-    pub unit_price: i64,
+    /// Giá trả theo đơn vị `unit_id` (VND). Bỏ trống: giá trên phiếu nhập gốc (cùng hàng, cùng
+    /// đơn vị), không có thì giá nhập gần nhất của đơn vị.
+    pub unit_price: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

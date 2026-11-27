@@ -100,19 +100,25 @@ function fakeApi() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+function renderPage() {
+  const router = createMemoryRouter(
+    [{ path: '/purchase-returns/new', element: <PurchaseReturnPage /> }],
+    { initialEntries: ['/purchase-returns/new?supplier=s1'] },
+  );
+  render(
+    <ApiProvider baseUrl="http://x">
+      <RouterProvider router={router} />
+    </ApiProvider>,
+  );
+}
+
 describe('PurchaseReturnPage', () => {
   it('hàng theo lô phải chọn lô; hoàn tất gửi đúng phiếu trả sau khi xác nhận', async () => {
-    useSession.setState({ permissions: ['purchase.return', 'product.view'] });
+    useSession.setState({
+      permissions: ['purchase.return', 'product.view', 'product.view_cost'],
+    });
     const posts = fakeApi();
-    const router = createMemoryRouter(
-      [{ path: '/purchase-returns/new', element: <PurchaseReturnPage /> }],
-      { initialEntries: ['/purchase-returns/new?supplier=s1'] },
-    );
-    render(
-      <ApiProvider baseUrl="http://x">
-        <RouterProvider router={router} />
-      </ApiProvider>,
-    );
+    renderPage();
     const user = userEvent.setup();
     await user.type(screen.getByRole('combobox', { name: t.productPicker.label }), 'sua');
     await within(await screen.findByRole('listbox')).findByRole('option');
@@ -145,5 +151,29 @@ describe('PurchaseReturnPage', () => {
         },
       ]),
     );
+  });
+
+  it('thiếu product.view_cost: ẩn giá, không gửi unit_price để máy chính tự lấy giá', async () => {
+    useSession.setState({ permissions: ['purchase.return', 'product.view'] });
+    const posts = fakeApi();
+    renderPage();
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('combobox', { name: t.productPicker.label }), 'sua');
+    await within(await screen.findByRole('listbox')).findByRole('option');
+    await user.keyboard('{Enter}');
+    const row = (await screen.findByText('Sữa tươi')).closest('tr')!;
+    expect(within(row).queryByLabelText(r.unitPrice)).toBeNull();
+    expect(screen.queryByText(r.total)).toBeNull();
+
+    const lot = within(row).getByLabelText(r.lot);
+    await waitFor(() => expect(within(lot).getAllByRole('option')).toHaveLength(3));
+    await user.selectOptions(lot, 'lot1');
+    await user.click(screen.getByRole('button', { name: r.submit }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: r.submit }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect((posts[0] as { lines: object[] }).lines).toEqual([
+      { product_id: 'p2', unit_id: 'u3', lot_id: 'lot1', qty_milli: 1000 },
+    ]);
   });
 });

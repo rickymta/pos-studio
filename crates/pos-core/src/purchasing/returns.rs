@@ -94,8 +94,10 @@ pub struct NewReturnLine {
     /// Bắt buộc với hàng theo lô; không được có với hàng không theo lô.
     pub lot_id: Option<String>,
     pub qty_milli: i64,
-    /// Giá trả theo đơn vị `unit_id`.
-    pub unit_price: i64,
+    /// Giá trả theo đơn vị `unit_id`. `None`: giá trên phiếu nhập gốc (cùng hàng, cùng đơn vị),
+    /// không có thì giá nhập gần nhất của đơn vị — để người không xem được giá vốn vẫn trả đúng
+    /// giá mà không phải tự gõ.
+    pub unit_price: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -356,6 +358,35 @@ fn unit_row(conn: &Connection, product_id: &str, unit_id: &str) -> Result<UnitRo
     .ok_or_else(|| bad("unit_id", "đơn vị không thuộc hàng này"))
 }
 
+/// Giá trả mặc định khi dòng không gửi giá: giá dòng phiếu nhập gốc cùng hàng và đơn vị (dòng
+/// đầu tiên theo thứ tự trên phiếu), không có thì giá nhập gần nhất của đơn vị.
+fn default_return_price(
+    conn: &Connection,
+    order_id: Option<&str>,
+    product_id: &str,
+    unit_id: &str,
+) -> Result<i64, CoreError> {
+    if let Some(oid) = order_id {
+        let from_order: Option<i64> = conn
+            .query_row(
+                "SELECT unit_price FROM purchase_order_lines \
+                 WHERE order_id = ?1 AND product_id = ?2 AND unit_id = ?3 AND deleted_at IS NULL \
+                 ORDER BY sort, id LIMIT 1",
+                params![oid, product_id, unit_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(p) = from_order {
+            return Ok(p);
+        }
+    }
+    Ok(conn.query_row(
+        "SELECT last_purchase_price FROM product_units WHERE id = ?1",
+        [unit_id],
+        |r| r.get(0),
+    )?)
+}
+
 /// Số lượng theo đơn vị cơ bản; phải chia hết (không lẻ phần nghìn).
 fn base_qty(qty_milli: i64, factor_milli: i64) -> Result<i64, CoreError> {
     if qty_milli <= 0 {
@@ -506,6 +537,7 @@ pub fn create(
         struct Prepared<'a> {
             line: &'a NewReturnLine,
             base: i64,
+            price: i64,
             total: i64,
         }
         let mut prepared = Vec::with_capacity(input.lines.len());
@@ -515,7 +547,16 @@ pub fn create(
             let unit = unit_row(ctx.tx, &l.product_id, &l.unit_id)?;
             check_lot(ctx.tx, unit.track_lot, &l.product_id, l.lot_id.as_deref())?;
             let base = base_qty(l.qty_milli, unit.factor_milli)?;
-            let lt = line_total(l.qty_milli, l.unit_price)?;
+            let price = match l.unit_price {
+                Some(p) => p,
+                None => default_return_price(
+                    ctx.tx,
+                    input.purchase_order_id.as_deref(),
+                    &l.product_id,
+                    &l.unit_id,
+                )?,
+            };
+            let lt = line_total(l.qty_milli, price)?;
             total = total
                 .checked_add(lt)
                 .filter(|t| *t <= MAX_MONEY)
@@ -524,6 +565,7 @@ pub fn create(
             prepared.push(Prepared {
                 line: l,
                 base,
+                price,
                 total: lt,
             });
         }
@@ -599,7 +641,7 @@ pub fn create(
                     p.line.unit_id,
                     p.line.lot_id,
                     p.line.qty_milli,
-                    p.line.unit_price,
+                    p.price,
                     p.total,
                     p.base,
                     -posted.value_delta

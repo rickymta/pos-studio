@@ -11,6 +11,7 @@ import { btnPrimary, inputCls, inputErrCls } from '@/components/styles';
 import type { Product, SupplierPage } from '@/features/catalog/productModel';
 import { errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
+import { invalidateInventory } from '@/lib/api/invalidate';
 import { formatQty, formatVnd } from '@/lib/format';
 import { toast } from '@/lib/toast';
 import { vi } from '@/locales/vi';
@@ -51,6 +52,9 @@ function PurchaseReturnContent() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const canOpenOrder = useSession((s) => s.can('purchase.create'));
+  // Thiếu quyền xem giá vốn: không thấy giá nhập nên không tự đặt giá trả; máy chính lấy giá
+  // theo phiếu nhập gốc hoặc giá nhập gần nhất.
+  const canViewCost = useSession((s) => s.can('product.view_cost'));
   const [params] = useSearchParams();
   const [supplierId, setSupplierId] = useState(params.get('supplier') ?? '');
   const [orderId, setOrderId] = useState(params.get('order') ?? '');
@@ -64,7 +68,7 @@ function PurchaseReturnContent() {
   const nextKey = useRef(1);
 
   const suppliers = useQuery({
-    queryKey: ['suppliers', 'picker'],
+    queryKey: ['suppliers', { picker: true }],
     queryFn: () => api.get<SupplierPage>('/api/v1/suppliers', { limit: 200 }),
     retry: false,
   });
@@ -198,15 +202,13 @@ function PurchaseReturnContent() {
         unit_id: l.unitId,
         lot_id: l.product.track_lot ? l.lotId : null,
         qty_milli: l.qty,
-        unit_price: l.price,
+        ...(canViewCost ? { unit_price: l.price } : {}),
       })),
     };
     try {
       const r = await api.post<PurchaseReturn>('/api/v1/purchase-returns', body);
       toast.success(t.created(r.code));
-      void qc.invalidateQueries({ queryKey: ['suppliers'] });
-      void qc.invalidateQueries({ queryKey: ['stock-lots'] });
-      void qc.invalidateQueries({ queryKey: ['purchase'] });
+      invalidateInventory(qc);
       if (orderId && canOpenOrder) void navigate(`/purchases/${orderId}`);
       else {
         setLines([]);
@@ -324,8 +326,8 @@ function PurchaseReturnContent() {
               <th className={`${th} w-32`}>{t.unit}</th>
               <th className={`${th} w-72`}>{t.lot}</th>
               <th className={`${th} w-28 text-right`}>{t.qty}</th>
-              <th className={`${th} w-36 text-right`}>{t.unitPrice}</th>
-              <th className={`${th} w-36 text-right`}>{t.lineTotal}</th>
+              {canViewCost && <th className={`${th} w-36 text-right`}>{t.unitPrice}</th>}
+              {canViewCost && <th className={`${th} w-36 text-right`}>{t.lineTotal}</th>}
               <th className="w-10" />
             </tr>
           </thead>
@@ -399,16 +401,20 @@ function PurchaseReturnContent() {
                       onChange={(n) => update(l.key, { qty: n })}
                     />
                   </td>
-                  <td className="px-2 py-1.5">
-                    <MoneyInput
-                      aria-label={t.unitPrice}
-                      value={l.price}
-                      onChange={(n) => update(l.key, { price: n })}
-                    />
-                  </td>
-                  <td className="px-2 py-1.5 text-right font-medium">
-                    {formatVnd(lineTotal(l.qty, l.price, 0))}
-                  </td>
+                  {canViewCost && (
+                    <td className="px-2 py-1.5">
+                      <MoneyInput
+                        aria-label={t.unitPrice}
+                        value={l.price}
+                        onChange={(n) => update(l.key, { price: n })}
+                      />
+                    </td>
+                  )}
+                  {canViewCost && (
+                    <td className="px-2 py-1.5 text-right font-medium">
+                      {formatVnd(lineTotal(l.qty, l.price, 0))}
+                    </td>
+                  )}
                   <td className="px-1 py-1.5 text-right">
                     <button
                       type="button"
@@ -448,12 +454,14 @@ function PurchaseReturnContent() {
             </label>
           ))}
         </fieldset>
-        <div className="w-40">
-          <span className="mb-1 block text-slate-600">{t.total}</span>
-          <span className="block py-1.5 text-right text-base font-semibold">
-            {formatVnd(total)}
-          </span>
-        </div>
+        {canViewCost && (
+          <div className="w-40">
+            <span className="mb-1 block text-slate-600">{t.total}</span>
+            <span className="block py-1.5 text-right text-base font-semibold">
+              {formatVnd(total)}
+            </span>
+          </div>
+        )}
         <button
           type="button"
           onClick={requestSubmit}
@@ -472,7 +480,11 @@ function PurchaseReturnContent() {
       <ConfirmDialog
         open={confirm}
         title={t.confirm}
-        body={t.confirmBody(formatVnd(total), vi.purchasing.refundMethod[refund])}
+        body={
+          canViewCost
+            ? t.confirmBody(formatVnd(total), vi.purchasing.refundMethod[refund])
+            : t.confirmBodyNoPrice(vi.purchasing.refundMethod[refund])
+        }
         confirmLabel={t.submit}
         onConfirm={() => void submit()}
         onCancel={() => setConfirm(false)}

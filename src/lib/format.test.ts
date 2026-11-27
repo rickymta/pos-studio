@@ -4,10 +4,18 @@ import {
   formatQty,
   formatStockQty,
   formatVnd,
+  milliToText,
   parseVnd,
 } from './format';
 
 describe('format', () => {
+  it('milliToText', () => {
+    expect(milliToText(1500)).toBe('1,5');
+    expect(milliToText(2000)).toBe('2');
+    expect(milliToText(-1500)).toBe('-1,5');
+    expect(milliToText(-250)).toBe('-0,25');
+  });
+
   it('formatVnd', () => {
     expect(formatVnd(1234000)).toBe('1.234.000đ');
     expect(formatVnd(0)).toBe('0đ');

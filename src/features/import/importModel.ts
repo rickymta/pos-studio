@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { invalidateInventory } from '@/lib/api/invalidate';
 import type { components } from '@/lib/api/schema';
 import { vi } from '@/locales/vi';
 
@@ -32,20 +33,7 @@ export function issueSheets(errors: ImportIssue[]): string[] {
 }
 
 /** Query cần làm mới sau khi nhập: hàng hoá, nhóm hàng, NCC, tồn kho. */
-const IMPORTED_KEYS = [
-  'products',
-  'product',
-  'product-picker',
-  'barcode',
-  'industries',
-  'categories',
-  'suppliers',
-  'supplier-debt',
-  'stock',
-  'stock-lots',
-  'stock-ledger',
-];
-
 export function invalidateImported(qc: QueryClient): void {
-  for (const k of IMPORTED_KEYS) void qc.invalidateQueries({ queryKey: [k] });
+  invalidateInventory(qc);
+  for (const k of ['industries', 'categories']) void qc.invalidateQueries({ queryKey: [k] });
 }

@@ -11,6 +11,7 @@ import { btnPrimary, btnSecondary, inputCls, inputErrCls } from '@/components/st
 import type { Product, SupplierPage } from '@/features/catalog/productModel';
 import { ApiError, errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
+import { invalidateInventory } from '@/lib/api/invalidate';
 import { formatDate, formatQty, formatVnd } from '@/lib/format';
 import { toast } from '@/lib/toast';
 import { vi } from '@/locales/vi';
@@ -126,7 +127,7 @@ function PurchaseFormContent({ id }: { id: string }) {
   for (const p of products) if (p.data) productById.set(p.data.id, p.data);
 
   const suppliers = useQuery({
-    queryKey: ['suppliers', 'picker'],
+    queryKey: ['suppliers', { picker: true }],
     queryFn: () => api.get<SupplierPage>('/api/v1/suppliers', { limit: 200 }),
     enabled: isDraft,
     retry: false,
@@ -329,7 +330,7 @@ function PurchaseFormContent({ id }: { id: string }) {
       await flushAll();
       const done = await api.post<Purchase>(`${base}/complete`);
       qc.setQueryData(key, done);
-      void qc.invalidateQueries({ queryKey: ['purchases'] });
+      invalidateInventory(qc);
       toast.success(t.completed);
     } catch (e) {
       setError(errorMessage(e));
@@ -342,7 +343,7 @@ function PurchaseFormContent({ id }: { id: string }) {
       await flushAll();
       const done = await api.post<Purchase>(`${base}/cancel`);
       qc.setQueryData(key, done);
-      void qc.invalidateQueries({ queryKey: ['purchases'] });
+      invalidateInventory(qc);
       toast.success(t.cancelled);
     } catch (e) {
       setError(errorMessage(e));

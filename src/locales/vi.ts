@@ -298,6 +298,8 @@ export const vi = {
       confirm: 'Hoàn tất phiếu trả hàng?',
       confirmBody: (total: string, method: string) =>
         `Hàng sẽ được xuất khỏi kho theo giá vốn bình quân. Giá trị trả ${total}, hoàn bằng: ${method}.`,
+      confirmBodyNoPrice: (method: string) =>
+        `Hàng sẽ được xuất khỏi kho theo giá vốn bình quân. Giá trả lấy theo phiếu nhập gốc hoặc giá nhập gần nhất, hoàn bằng: ${method}.`,
       created: (code: string) => `Đã tạo phiếu trả hàng ${code}`,
       errors: {
         supplier: 'Chọn nhà cung cấp',

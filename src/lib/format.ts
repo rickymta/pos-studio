@@ -57,11 +57,13 @@ export function formatStockQty(qtyMilli: number, units: readonly QtyUnit[]): str
 
 /** `1500` → `1,5`; `2000` → `2` (không có dấu phân cách hàng nghìn, gõ lại được). */
 export function milliToText(milli: number): string {
-  const whole = Math.floor(milli / 1000);
-  const frac = String(milli % 1000)
+  const sign = milli < 0 ? '-' : '';
+  const abs = Math.abs(Math.round(milli));
+  const whole = Math.floor(abs / 1000);
+  const frac = String(abs % 1000)
     .padStart(3, '0')
     .replace(/0+$/, '');
-  return frac ? `${whole},${frac}` : String(whole);
+  return sign + (frac ? `${whole},${frac}` : String(whole));
 }
 
 /** Chấp nhận `1.234.000`, `1234000`, `1,234,000`; không hợp lệ → `null`. */

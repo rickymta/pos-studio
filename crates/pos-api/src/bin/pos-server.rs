@@ -101,9 +101,18 @@ fn seed_demo(dir: &Path, force: bool) -> Result<ImportReport, String> {
     }
     std::fs::create_dir_all(dir.join("images"))
         .map_err(|e| format!("không tạo được thư mục dữ liệu: {e}"))?;
-    let fail = |what: &str, e: pos_core::error::CoreError| format!("{what}: {e}");
+    let result = populate_demo(dir, &db_path);
+    if result.is_err() {
+        // Không để lại pos.db dở dang (lần sau phải dùng --force, máy chủ dev chạy trên CSDL thiếu).
+        // CSDL đã đóng khi `populate_demo` trả về nên xoá được cả trên Windows.
+        let _ = wipe_data_dir(dir);
+    }
+    result
+}
 
-    let mut db = Db::open(&db_path).map_err(|e| fail("không mở được CSDL", e))?;
+fn populate_demo(dir: &Path, db_path: &Path) -> Result<ImportReport, String> {
+    let fail = |what: &str, e: pos_core::error::CoreError| format!("{what}: {e}");
+    let mut db = Db::open(db_path).map_err(|e| fail("không mở được CSDL", e))?;
     let setup = setup_store(
         &mut db,
         SetupInput {

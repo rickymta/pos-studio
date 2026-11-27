@@ -13,6 +13,7 @@ import type { BarcodeHit, Product } from '@/features/catalog/productModel';
 import { formatDay } from '@/features/purchasing/purchaseModel';
 import { ApiError, errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
+import { invalidateInventory } from '@/lib/api/invalidate';
 import { formatDate, formatDateTime, formatQty, milliToText } from '@/lib/format';
 import { toast } from '@/lib/toast';
 import { vi } from '@/locales/vi';
@@ -235,11 +236,7 @@ function StocktakeContent({ id }: { id: string }) {
       const done = await api.post<Stocktake>(`${base}/${action}`);
       qc.setQueryData(key, done);
       void qc.invalidateQueries({ queryKey: ['stocktakes'] });
-      if (action === 'balance') {
-        void qc.invalidateQueries({ queryKey: ['stock'] });
-        void qc.invalidateQueries({ queryKey: ['stock-lots'] });
-        void qc.invalidateQueries({ queryKey: ['stock-ledger'] });
-      }
+      if (action === 'balance') invalidateInventory(qc);
       toast.success(action === 'balance' ? t.balanced : t.cancelled);
     } catch (e) {
       setError(errorMessage(e));

@@ -102,6 +102,37 @@ describe('ProductPicker', () => {
     await waitFor(() => expect(onPick).toHaveBeenCalledWith({ product_id: 'p1', unit_id: 'u2' }));
   });
 
+  it('gõ tay mã vạch rồi Enter: tra mã để lấy đúng đơn vị của mã', async () => {
+    fakeApi();
+    const onPick = renderPicker();
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('combobox'), '8935049500469');
+    await screen.findAllByRole('option');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(onPick).toHaveBeenCalledWith({ product_id: 'p1', unit_id: 'u2' }));
+    expect(onPick).toHaveBeenCalledTimes(1);
+  });
+
+  it('gõ tay mã vạch có onScan: chuyển mã cho nơi gọi', async () => {
+    fakeApi();
+    const onScan = vi.fn();
+    const onPick = renderPicker({ onScan });
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('combobox'), '8935049500469{Enter}');
+    await waitFor(() => expect(onScan).toHaveBeenCalledWith('8935049500469'));
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it('chuỗi toàn số không phải mã vạch: Enter chọn gợi ý', async () => {
+    fakeApi();
+    const onPick = renderPicker();
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('combobox'), '12345678');
+    await screen.findAllByRole('option');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(onPick).toHaveBeenCalledWith({ product_id: 'p1' }));
+  });
+
   it('có onScan thì chuyển mã quét cho nơi gọi, không tự tra mã', async () => {
     const calls = fakeApi();
     const onScan = vi.fn();

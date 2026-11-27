@@ -46,7 +46,7 @@ function PurchaseListContent() {
   const [creating, setCreating] = useState(false);
 
   const suppliers = useQuery({
-    queryKey: ['suppliers', 'picker'],
+    queryKey: ['suppliers', { picker: true }],
     queryFn: () => api.get<SupplierPage>('/api/v1/suppliers', { limit: 200 }),
     retry: false,
   });

@@ -1194,7 +1194,7 @@ fn rline(p: &str, unit: &str, lot: Option<&str>, qty: i64, price: i64) -> NewRet
         unit_id: unit.into(),
         lot_id: lot.map(str::to_string),
         qty_milli: qty,
-        unit_price: price,
+        unit_price: Some(price),
     }
 }
 
@@ -1211,6 +1211,59 @@ fn new_return(
         note: String::new(),
         lines,
     }
+}
+
+#[test]
+fn return_without_price_uses_order_price_then_last_purchase_price() {
+    let mut e = env();
+    let keeper = e.keeper.clone();
+    let p = product(&mut e, "Nước", false, &[]);
+    let chai = unit_id(&e, &p, "chai");
+    let thung = unit_id(&e, &p, "thùng");
+    let sup = supplier(&mut e);
+    let o = buy_on_debt(&mut e, &p, &sup, 1000, 240_000, None);
+    assert_eq!(debt_of(&e, &sup), 240_000);
+
+    // Theo phiếu gốc, không gửi giá: lấy giá dòng phiếu (240.000 / thùng) → 0,5 thùng = 120.000.
+    let mut l = rline(&p, &thung, None, 500, 0);
+    l.unit_price = None;
+    returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(&sup, Some(&o.id), RefundMethod::Debt, vec![l]),
+    )
+    .unwrap();
+    assert_eq!(debt_of(&e, &sup), 120_000);
+
+    // Không theo phiếu: lấy giá nhập gần nhất của đơn vị chai.
+    let chai_price: i64 =
+        e.db.conn()
+            .query_row(
+                "SELECT last_purchase_price FROM product_units WHERE id = ?1",
+                [&chai],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert!(chai_price > 0);
+    let mut l = rline(&p, &chai, None, 2000, 0);
+    l.unit_price = None;
+    returns::create(
+        &mut e.db,
+        &keeper,
+        new_return(&sup, None, RefundMethod::Debt, vec![l]),
+    )
+    .unwrap();
+    assert_eq!(debt_of(&e, &sup), 120_000 - 2 * chai_price);
+    let stored: i64 =
+        e.db.conn()
+            .query_row(
+                "SELECT l.unit_price FROM purchase_return_lines l \
+             WHERE l.unit_id = ?1",
+                [&chai],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(stored, chai_price);
 }
 
 #[test]

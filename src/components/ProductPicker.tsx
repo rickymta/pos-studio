@@ -32,6 +32,8 @@ interface ProductPickerProps {
 }
 
 const LIMIT = 20;
+/** Chuỗi toàn số dài 8–14 ký tự (EAN-8, UPC, EAN-13, GTIN-14): coi là mã vạch khi nhấn Enter. */
+const BARCODE_RE = /^\d{8,14}$/;
 
 /** Ô tìm / quét hàng dùng chung: gợi ý theo tên/mã/mã vạch, điều khiển bằng ↑ ↓ Enter, Esc. */
 export function ProductPicker({
@@ -86,6 +88,23 @@ export function ProductPicker({
     }
   }
 
+  /**
+   * Enter trên chuỗi trông như mã vạch (gõ tay hoặc dán): tra mã như khi quét để lấy đúng đơn vị
+   * của mã; mã không có trong hệ thống thì mới chọn gợi ý (mã hàng có thể toàn số).
+   */
+  async function enterCode(code: string, fallback: PickHit | undefined) {
+    reset();
+    try {
+      const hit = await api.get<BarcodeHit>(`/api/v1/barcodes/${encodeURIComponent(code)}`);
+      if (onScan) onScan(code);
+      else onPick({ product_id: hit.product_id, unit_id: hit.unit_id });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === 'NOT_FOUND')) toast.error(errorMessage(e));
+      else if (fallback) onPick(fallback);
+      else toast.error(vi.productPicker.barcodeNotFound(code));
+    }
+  }
+
   useBarcodeScanner(
     (code) => {
       reset();
@@ -107,7 +126,10 @@ export function ProductPicker({
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const it = items[idx];
-      if (shown && it) pick({ product_id: it.id });
+      const code = text.trim();
+      if (BARCODE_RE.test(code))
+        void enterCode(code, shown && it ? { product_id: it.id } : undefined);
+      else if (shown && it) pick({ product_id: it.id });
     } else if (e.key === 'Escape' && text !== '') {
       e.preventDefault();
       e.stopPropagation();
