@@ -17,6 +17,7 @@ const NO_SESSION: &[&str] = &[
     "/api/v1/setup",
     "/api/v1/auth/login",
     "/api/v1/devices/pair",
+    "/api/v1/devices/prove",
 ];
 
 /// Route WebSocket: luôn nhận nâng cấp, lỗi báo bằng tin nhắn + mã đóng (test riêng trong

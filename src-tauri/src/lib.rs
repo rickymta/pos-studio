@@ -52,6 +52,8 @@ const RESTART_TIMEOUT: Duration = Duration::from_secs(5);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 /// Thời gian tìm lại máy chính khi quầy phụ mất kết nối nhiều lần (N12).
 const REDISCOVER_TIMEOUT: Duration = Duration::from_secs(3);
+/// Thời gian chờ một địa chỉ tìm lại được chứng minh biết token thiết bị.
+const PROVE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Giới hạn thời gian tìm máy chính mà giao diện được xin.
 const DISCOVER_MIN_MS: u64 = 500;
 const DISCOVER_MAX_MS: u64 = 10_000;
@@ -208,13 +210,14 @@ fn server_action(current: Option<u16>, cfg: &DeviceConfig) -> ServerAction {
     }
 }
 
-/// Địa chỉ mới của máy chính cùng cửa hàng `store_id` tìm được qua mDNS (N12): `None` khi
-/// không thấy, hoặc địa chỉ đang lưu vẫn nằm trong các địa chỉ máy đó quảng bá.
-fn pick_rediscovered(
+/// Các địa chỉ mới (theo thứ tự ưu tiên) của máy quảng bá cùng cửa hàng `store_id` qua mDNS
+/// (N12): rỗng khi không thấy, hoặc địa chỉ đang lưu vẫn nằm trong các địa chỉ được quảng bá.
+/// `store_id` là công khai nên đây chỉ là ứng viên: phải qua `verify_server` mới được lưu.
+fn rediscover_candidates(
     current: Option<&str>,
     store_id: &str,
     found: &[DiscoveredServer],
-) -> Option<String> {
+) -> Vec<String> {
     let same_store: Vec<&DiscoveredServer> = found
         .iter()
         .filter(|s| s.store_id.as_deref() == Some(store_id))
@@ -228,9 +231,15 @@ fn pick_rediscovered(
     if let Some(current) = current
         && urls().any(|u| u == current)
     {
-        return None;
+        return Vec::new();
     }
-    urls().next()
+    let mut out: Vec<String> = Vec::new();
+    for u in urls() {
+        if !out.contains(&u) {
+            out.push(u);
+        }
+    }
+    out
 }
 
 /// Tên máy của hệ điều hành làm tên thiết bị mặc định khi ghép nối.
@@ -335,25 +344,27 @@ async fn discover_servers(timeout_ms: u64) -> Result<Vec<DiscoveredServer>, Stri
 }
 
 /// Quầy phụ mất kết nối nhiều lần: tìm máy chính cùng `store_id` ở địa chỉ khác (DHCP đổi IP)
-/// rồi lưu địa chỉ mới, không phải ghép lại (N12). Không phải quầy phụ / chưa ghép nối / không
-/// thấy thì trả nguyên thông tin hiện tại.
+/// rồi lưu địa chỉ mới, không phải ghép lại (N12). `store_id` là công khai (TXT mDNS, `/health`)
+/// nên chỉ lưu địa chỉ khi máy ở đó chứng minh biết token của thiết bị này mà quầy không phải
+/// gửi token (`POST /devices/prove`); máy giả mạo cùng `store_id` không nhận được token, phiên
+/// hay mật khẩu thu ngân. Không phải quầy phụ / chưa ghép nối / không thấy / không chứng minh
+/// được thì trả nguyên thông tin hiện tại.
 #[tauri::command]
 async fn rediscover_server(shell: tauri::State<'_, Shell>) -> Result<ConnectionInfo, String> {
     let target = || {
         let cfg = lock(&shell.config);
-        let store_id = lock(&shell.credentials)
-            .as_ref()
-            .map(|c| c.store_id.clone());
-        match (cfg.mode, store_id) {
-            (Some(DeviceMode::Counter), Some(s)) if !s.is_empty() => {
-                Some((s, cfg.server_url.clone()))
+        let creds = lock(&shell.credentials).clone();
+        match (cfg.mode, creds) {
+            (Some(DeviceMode::Counter), Some(c)) if !c.store_id.is_empty() => {
+                Some((c, cfg.server_url.clone()))
             }
             _ => None,
         }
     };
-    let Some((store_id, _)) = target() else {
+    let Some((creds, current)) = target() else {
         return Ok(shell.info());
     };
+    let store_id = creds.store_id.clone();
     // Tìm không giữ khoá: vài giây tìm không chặn get_connection.
     let found = pos_api::discovery::browse(REDISCOVER_TIMEOUT)
         .await
@@ -361,22 +372,42 @@ async fn rediscover_server(shell: tauri::State<'_, Shell>) -> Result<ConnectionI
             eprintln!("[pos-studio] không tìm lại được máy chính qua mDNS: {e}");
             DISCOVERY_FAILED.to_string()
         })?;
-    let _guard = shell.op.lock().await;
-    // Cấu hình có thể đã đổi trong lúc tìm.
-    let Some((now_store, current)) = target() else {
+    // Hỏi từng ứng viên (không giữ khoá); địa chỉ đầu tiên chứng minh được thì dùng.
+    let mut verified = None;
+    for url in rediscover_candidates(current.as_deref(), &store_id, &found) {
+        match pos_api::proof::verify_server(
+            &url,
+            &creds.device_id,
+            &creds.device_token,
+            PROVE_TIMEOUT,
+        )
+        .await
+        {
+            Ok(true) => {
+                verified = Some(url);
+                break;
+            }
+            Ok(false) => {
+                eprintln!("[pos-studio] {url} cùng cửa hàng nhưng không chứng minh được token");
+            }
+            Err(e) => eprintln!("[pos-studio] không hỏi được {url}: {e}"),
+        }
+    }
+    let Some(url) = verified else {
         return Ok(shell.info());
     };
-    if now_store != store_id {
-        return Ok(shell.info());
+    let _guard = shell.op.lock().await;
+    // Cấu hình / token có thể đã đổi trong lúc tìm.
+    match target() {
+        Some((now, _)) if now == creds => {}
+        _ => return Ok(shell.info()),
     }
-    if let Some(url) = pick_rediscovered(current.as_deref(), &store_id, &found) {
-        let mut candidate = lock(&shell.config).clone();
-        candidate.server_url = Some(url);
-        candidate
-            .save(&shell.config_dir)
-            .map_err(|e| e.to_string())?;
-        *lock(&shell.config) = candidate;
-    }
+    let mut candidate = lock(&shell.config).clone();
+    candidate.server_url = Some(url);
+    candidate
+        .save(&shell.config_dir)
+        .map_err(|e| e.to_string())?;
+    *lock(&shell.config) = candidate;
     Ok(shell.info())
 }
 
@@ -509,37 +540,46 @@ mod tests {
     }
 
     #[test]
-    fn pick_rediscovered_only_same_store_and_new_url() {
+    fn rediscover_candidates_only_same_store_and_new_urls() {
         let list = [
             found("other", &["http://192.168.1.50:47615"]),
             found(
                 "s1",
                 &["http://192.168.1.77:47615", "http://10.0.0.2:47615"],
             ),
+            // Máy thứ hai quảng bá cùng store_id (giả mạo, hoặc trùng địa chỉ): vẫn chỉ là ứng
+            // viên, phải chứng minh biết token mới được lưu.
+            found(
+                "s1",
+                &["http://192.168.1.66:47615", "http://192.168.1.77:47615"],
+            ),
         ];
         let cur = Some("http://192.168.1.10:47615");
         assert_eq!(
-            pick_rediscovered(cur, "s1", &list).as_deref(),
-            Some("http://192.168.1.77:47615")
+            rediscover_candidates(cur, "s1", &list),
+            vec![
+                "http://192.168.1.77:47615",
+                "http://10.0.0.2:47615",
+                "http://192.168.1.66:47615"
+            ]
         );
         // Địa chỉ đang lưu vẫn còn quảng bá → không đổi.
-        assert_eq!(
-            pick_rediscovered(Some("http://10.0.0.2:47615"), "s1", &list),
-            None
-        );
+        assert!(rediscover_candidates(Some("http://10.0.0.2:47615"), "s1", &list).is_empty());
         // Không thấy cửa hàng của mình → không nhảy sang cửa hàng khác.
-        assert_eq!(pick_rediscovered(cur, "s2", &list), None);
+        assert!(rediscover_candidates(cur, "s2", &list).is_empty());
         // URL hỏng bị bỏ qua.
         let bad = [found(
             "s1",
             &["http://[::1]junk", "http://192.168.1.9:47615"],
         )];
         assert_eq!(
-            pick_rediscovered(cur, "s1", &bad).as_deref(),
-            Some("http://192.168.1.9:47615")
+            rediscover_candidates(cur, "s1", &bad),
+            vec!["http://192.168.1.9:47615"]
         );
         assert_eq!(
-            pick_rediscovered(None, "s1", &list).as_deref(),
+            rediscover_candidates(None, "s1", &list)
+                .first()
+                .map(String::as_str),
             Some("http://192.168.1.77:47615")
         );
     }

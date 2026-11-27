@@ -5,6 +5,7 @@ pub mod dto;
 pub mod error;
 pub mod extract;
 pub mod hub;
+pub mod proof;
 pub mod routes;
 
 use std::net::SocketAddr;
@@ -42,6 +43,8 @@ pub struct AppState {
     pub hub: Arc<EventHub>,
     /// Cổng server đang lắng nghe (`None` khi router chạy không qua [`serve`], vd. test).
     pub port: Option<u16>,
+    /// Bí mật ngẫu nhiên của tiến trình: khoá giả của `POST /devices/prove` khi thiết bị không có.
+    pub proof_secret: Arc<str>,
 }
 
 impl AppState {
@@ -57,6 +60,7 @@ impl AppState {
             closing: Arc::new(AtomicBool::new(false)),
             hub: Arc::new(EventHub::with_config(hub)),
             port: None,
+            proof_secret: pos_core::auth::token::new_token().into(),
         }
     }
 
@@ -168,6 +172,7 @@ impl Modify for SecuritySchemes {
         routes::devices::create_pairing_code,
         routes::devices::cancel_pairing,
         routes::devices::pair,
+        routes::devices::prove,
         routes::devices::list,
         routes::devices::rename,
         routes::devices::revoke,
@@ -289,6 +294,8 @@ impl Modify for SecuritySchemes {
         dto::PairingCodeDto,
         dto::PairRequest,
         dto::PairResponse,
+        dto::DeviceProofRequest,
+        dto::DeviceProofResponse,
         dto::RenameDeviceRequest,
         dto::EventKindDto,
         dto::EventDto,
@@ -488,6 +495,7 @@ pub fn build_router(state: AppState) -> Router {
             axum::routing::delete(devices::cancel_pairing),
         )
         .route("/api/v1/devices/pair", post(devices::pair))
+        .route("/api/v1/devices/prove", post(devices::prove))
         .route("/api/v1/devices/{id}", patch(devices::rename))
         .route("/api/v1/devices/{id}/revoke", post(devices::revoke))
         .route("/api/v1/events", get(events::events))

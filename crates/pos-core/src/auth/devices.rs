@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
 use super::session::iso;
-use super::token::{new_token, sha256_hex};
+use super::token::{device_proof, new_token, sha256_hex};
 use super::{Actor, Permission};
 use crate::audit;
 use crate::db::Db;
@@ -375,6 +375,34 @@ pub fn list_devices(db: &Db, actor: &Actor) -> Result<Vec<DeviceInfo>, CoreError
 /// Thông tin một thiết bị (không kiểm quyền; dùng cho `/auth/me`).
 pub fn device_info(db: &Db, device_id: &str) -> Result<DeviceInfo, CoreError> {
     find_info(db.conn(), device_id)?.ok_or(CoreError::NotFound)
+}
+
+/// Bằng chứng [`device_proof`] mà máy chính trả cho thiết bị `device_id` (chỉ đọc, không kiểm
+/// quyền: dùng trước khi thiết bị gửi token). Thiết bị không có / đã thu hồi, hoặc `host` không
+/// phải địa chỉ của máy này (`host_ok` sai) thì khoá được thay bằng khoá giả suy từ `secret` (bí
+/// mật ngẫu nhiên của tiến trình), nên câu trả lời không cho biết `device_id` có tồn tại không.
+pub fn device_proof_for(
+    db: &Db,
+    device_id: &str,
+    nonce: &str,
+    host: &str,
+    host_ok: bool,
+    secret: &str,
+) -> Result<String, CoreError> {
+    let real: Option<String> = if host_ok {
+        db.conn()
+            .query_row(
+                "SELECT token_hash FROM devices \
+                 WHERE id = ?1 AND revoked_at IS NULL AND deleted_at IS NULL",
+                [device_id],
+                |r| r.get(0),
+            )
+            .optional()?
+    } else {
+        None
+    };
+    let key = real.unwrap_or_else(|| sha256_hex(&format!("{secret}\n{device_id}")));
+    Ok(device_proof(&key, device_id, nonce, host))
 }
 
 /// Đổi tên thiết bị. Cần `system.devices`; audit `device.rename`.

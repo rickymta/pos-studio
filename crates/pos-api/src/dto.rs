@@ -278,6 +278,24 @@ pub struct PairRequest {
     pub kind: DeviceKindDto,
 }
 
+/// Hỏi máy chính chứng minh nó biết token của thiết bị (quầy phụ hỏi trước khi chuyển sang địa
+/// chỉ mới tìm được qua mDNS, N12); thiết bị không gửi token.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct DeviceProofRequest {
+    pub device_id: String,
+    /// Chuỗi ngẫu nhiên do thiết bị chọn, 16–128 ký tự `[A-Za-z0-9_-]`.
+    pub nonce: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeviceProofResponse {
+    /// HMAC-SHA256 hex, khoá = SHA-256 hex của token thiết bị, trên
+    /// `"pos-studio/device-proof/v1\n{device_id}\n{nonce}\n{host}"` với `host` là header
+    /// `Host` của request. Thiết bị không có / đã thu hồi, hoặc `Host` không phải địa chỉ của máy
+    /// chính, thì là một giá trị không khớp (không báo lỗi riêng).
+    pub proof: String,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PairResponse {
     pub device_id: String,

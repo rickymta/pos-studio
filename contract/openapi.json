@@ -1515,6 +1515,52 @@
         ]
       }
     },
+    "/api/v1/devices/prove": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Máy chính chứng minh nó biết token của thiết bị `device_id` mà thiết bị không phải gửi token\n(quầy phụ hỏi trước khi tự chuyển sang địa chỉ tìm lại được qua mDNS, N12). Chỉ cần header\nphiên bản. Một truy vấn theo khoá chính + một HMAC; luôn 200 với bằng chứng (sai khi thiết bị\nkhông có / đã thu hồi hoặc `Host` không phải địa chỉ của máy này), nên không dò được id.",
+        "operationId": "prove",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceProofRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceProofResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED (field nonce / device_id)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": []
+          }
+        ]
+      }
+    },
     "/api/v1/devices/{id}": {
       "patch": {
         "tags": [
@@ -9230,6 +9276,35 @@
           "counter",
           "mobile"
         ]
+      },
+      "DeviceProofRequest": {
+        "type": "object",
+        "description": "Hỏi máy chính chứng minh nó biết token của thiết bị (quầy phụ hỏi trước khi chuyển sang địa\nchỉ mới tìm được qua mDNS, N12); thiết bị không gửi token.",
+        "required": [
+          "device_id",
+          "nonce"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string",
+            "description": "Chuỗi ngẫu nhiên do thiết bị chọn, 16–128 ký tự `[A-Za-z0-9_-]`."
+          }
+        }
+      },
+      "DeviceProofResponse": {
+        "type": "object",
+        "required": [
+          "proof"
+        ],
+        "properties": {
+          "proof": {
+            "type": "string",
+            "description": "HMAC-SHA256 hex, khoá = SHA-256 hex của token thiết bị, trên\n`\"pos-studio/device-proof/v1\\n{device_id}\\n{nonce}\\n{host}\"` với `host` là header\n`Host` của request. Thiết bị không có / đã thu hồi, hoặc `Host` không phải địa chỉ của máy\nchính, thì là một giá trị không khớp (không báo lỗi riêng)."
+          }
+        }
       },
       "DeviceSummaryDto": {
         "type": "object",

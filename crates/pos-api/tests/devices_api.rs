@@ -589,3 +589,109 @@ async fn ensure_main_token_keeps_valid_and_reissues_missing() {
         .shutdown_and_wait(std::time::Duration::from_secs(2))
         .await;
 }
+
+async fn prove(app: &TestApp, host: &str, device_id: &str, nonce: &str) -> (StatusCode, Value) {
+    send(
+        &app.router,
+        Method::POST,
+        "/api/v1/devices/prove",
+        Some(json!({"device_id": device_id, "nonce": nonce})),
+        &[v1(), ("host", host.to_string())],
+    )
+    .await
+}
+
+/// `POST /devices/prove`: bằng chứng thật chỉ khi thiết bị còn hoạt động và `Host` là địa chỉ
+/// của máy chính; mọi trường hợp khác vẫn 200 với bằng chứng sai (không dò được id).
+#[tokio::test]
+async fn prove_returns_real_proof_only_for_active_device_and_own_host() {
+    use pos_core::auth::token::{device_proof, sha256_hex};
+    let app = TestApp::new();
+    let owner = app.login("chu").await;
+    let paired = pair_counter(&app, &owner, "Quầy 1").await;
+    let id = paired["device_id"].as_str().unwrap().to_string();
+    let token = paired["device_token"].as_str().unwrap().to_string();
+    let nonce = "nonce-ngau-nhien-0123456789";
+    let host = "127.0.0.1:47615";
+    let real = device_proof(&sha256_hex(&token), &id, nonce, host);
+
+    let (status, b) = prove(&app, host, &id, nonce).await;
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_eq!(b["proof"], real.as_str());
+
+    // Máy giả mạo chuyển tiếp câu hỏi với `Host` của nó: máy chính thật không trả bằng chứng thật.
+    let relay_host = "203.0.113.9:47615";
+    let (status, b) = prove(&app, relay_host, &id, nonce).await;
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_ne!(
+        b["proof"],
+        device_proof(&sha256_hex(&token), &id, nonce, relay_host).as_str()
+    );
+
+    // Thiết bị không có: 200, bằng chứng ổn định nhưng sai (trông như thiết bị có thật).
+    let ghost = "0190a5e0-7b3c-7000-8000-000000000000";
+    let (status, a) = prove(&app, host, ghost, nonce).await;
+    assert_eq!(status, StatusCode::OK, "{a}");
+    let (_, again) = prove(&app, host, ghost, nonce).await;
+    assert_eq!(a["proof"], again["proof"]);
+    assert_eq!(a["proof"].as_str().unwrap().len(), 64);
+
+    // Không cần token thiết bị / phiên; đầu vào hỏng → 400.
+    let (status, b) = prove(&app, host, &id, "ngan").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{b}");
+    assert_eq!(b["details"]["field"], "nonce");
+
+    // Thiết bị bị thu hồi: bằng chứng sai.
+    let (status, _) = app
+        .call(
+            Method::POST,
+            &format!("/api/v1/devices/{id}/revoke"),
+            None,
+            Some(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, b) = prove(&app, host, &id, nonce).await;
+    assert_ne!(b["proof"], real.as_str());
+}
+
+/// Quầy phụ (vỏ Tauri) dùng `pos_api::proof::verify_server` trên server thật: đúng token → khớp;
+/// sai token / thiết bị lạ → không khớp; không có máy chính ở địa chỉ đó → lỗi mạng.
+#[tokio::test]
+async fn verify_server_against_real_server() {
+    use pos_api::proof::verify_server;
+    let dir = tempfile::tempdir().unwrap();
+    let (db, _) = pos_core::testing::seeded_db_at(&dir.path().join("pos.db"));
+    drop(db);
+    let server = pos_api::serve(server_config(dir.path())).await.unwrap();
+    let (id, token) = {
+        let db = server.db_for_test();
+        let mut guard = db.lock().unwrap();
+        pos_core::testing::add_paired_device(&mut guard, "Quầy 1")
+    };
+    let url = format!("http://{}", server.local_addr);
+    let wait = std::time::Duration::from_secs(3);
+    assert!(verify_server(&url, &id, &token, wait).await.unwrap());
+    assert!(!verify_server(&url, &id, "token-khac", wait).await.unwrap());
+    assert!(
+        !verify_server(&url, "0190a5e0-7b3c-7000-8000-000000000000", &token, wait)
+            .await
+            .unwrap()
+    );
+    // https / URL lạ: không hỏi, không khớp.
+    assert!(
+        !verify_server("https://127.0.0.1:1", &id, &token, wait)
+            .await
+            .unwrap()
+    );
+    let port = server.local_addr.port();
+    server
+        .shutdown_and_wait(std::time::Duration::from_secs(2))
+        .await;
+    // Máy chính đã tắt: lỗi kết nối, không coi là khớp.
+    assert!(
+        verify_server(&format!("http://127.0.0.1:{port}"), &id, &token, wait)
+            .await
+            .is_err()
+    );
+}

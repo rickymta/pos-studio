@@ -473,6 +473,7 @@ async fn login_verifies_without_holding_db_mutex() {
         closing: Default::default(),
         hub: Default::default(),
         port: None,
+        proof_secret: "bi-mat-test".into(),
     };
     let cred = Credential::Password(SEED_PASSWORD.into());
     let (token, begin_cred) = (app.ids.device_token.clone(), cred.clone());

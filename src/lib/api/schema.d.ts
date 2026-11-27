@@ -294,6 +294,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/devices/prove': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Máy chính chứng minh nó biết token của thiết bị `device_id` mà thiết bị không phải gửi token
+     *     (quầy phụ hỏi trước khi tự chuyển sang địa chỉ tìm lại được qua mDNS, N12). Chỉ cần header
+     *     phiên bản. Một truy vấn theo khoá chính + một HMAC; luôn 200 với bằng chứng (sai khi thiết bị
+     *     không có / đã thu hồi hoặc `Host` không phải địa chỉ của máy này), nên không dò được id.
+     */
+    post: operations['prove'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/devices/{id}': {
     parameters: {
       query?: never;
@@ -1944,6 +1966,24 @@ export interface components {
      * @enum {string}
      */
     DeviceKindDto: 'main' | 'counter' | 'mobile';
+    /**
+     * @description Hỏi máy chính chứng minh nó biết token của thiết bị (quầy phụ hỏi trước khi chuyển sang địa
+     *     chỉ mới tìm được qua mDNS, N12); thiết bị không gửi token.
+     */
+    DeviceProofRequest: {
+      device_id: string;
+      /** @description Chuỗi ngẫu nhiên do thiết bị chọn, 16–128 ký tự `[A-Za-z0-9_-]`. */
+      nonce: string;
+    };
+    DeviceProofResponse: {
+      /**
+       * @description HMAC-SHA256 hex, khoá = SHA-256 hex của token thiết bị, trên
+       *     `"pos-studio/device-proof/v1\n{device_id}\n{nonce}\n{host}"` với `host` là header
+       *     `Host` của request. Thiết bị không có / đã thu hồi, hoặc `Host` không phải địa chỉ của máy
+       *     chính, thì là một giá trị không khớp (không báo lỗi riêng).
+       */
+      proof: string;
+    };
     DeviceSummaryDto: {
       id: string;
       kind: components['schemas']['DeviceKindDto'];
@@ -4308,6 +4348,38 @@ export interface operations {
         };
       };
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  prove: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['DeviceProofRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DeviceProofResponse'];
+        };
+      };
+      /** @description VALIDATION_FAILED (field nonce / device_id) */
+      400: {
         headers: {
           [name: string]: unknown;
         };

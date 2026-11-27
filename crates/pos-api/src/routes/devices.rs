@@ -2,14 +2,15 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
 use pos_core::auth::devices::{
     self, PairInput, cancel_pairing_code, issue_pairing_code, list_devices, rename_device,
     revoke_device,
 };
 
 use crate::dto::{
-    DeviceDto, PairRequest, PairResponse, PairingCodeDto, PairingCodeRequest, RenameDeviceRequest,
+    DeviceDto, DeviceProofRequest, DeviceProofResponse, PairRequest, PairResponse, PairingCodeDto,
+    PairingCodeRequest, RenameDeviceRequest,
 };
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, Auth, VersionOnly};
@@ -102,6 +103,44 @@ pub async fn pair(
         })
         .await?;
     Ok(Json(paired.into()))
+}
+
+/// Máy chính chứng minh nó biết token của thiết bị `device_id` mà thiết bị không phải gửi token
+/// (quầy phụ hỏi trước khi tự chuyển sang địa chỉ tìm lại được qua mDNS, N12). Chỉ cần header
+/// phiên bản. Một truy vấn theo khoá chính + một HMAC; luôn 200 với bằng chứng (sai khi thiết bị
+/// không có / đã thu hồi hoặc `Host` không phải địa chỉ của máy này), nên không dò được id.
+#[utoipa::path(
+    post,
+    path = "/api/v1/devices/prove",
+    tag = "devices",
+    security(("api_version" = [])),
+    request_body = DeviceProofRequest,
+    responses(
+        (status = 200, body = DeviceProofResponse),
+        (status = 400, description = "VALIDATION_FAILED (field nonce / device_id)", body = ErrorBody),
+    )
+)]
+pub async fn prove(
+    State(state): State<AppState>,
+    _v: VersionOnly,
+    headers: HeaderMap,
+    ApiJson(req): ApiJson<DeviceProofRequest>,
+) -> Result<Json<DeviceProofResponse>, ApiError> {
+    crate::proof::validate_request(&req.device_id, &req.nonce)?;
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let host_ok = crate::proof::is_own_host(&host, state.port);
+    let secret = state.proof_secret.clone();
+    let proof = state
+        .db(move |db| {
+            devices::device_proof_for(db, &req.device_id, &req.nonce, &host, host_ok, &secret)
+        })
+        .await?;
+    Ok(Json(DeviceProofResponse { proof }))
 }
 
 /// Mọi thiết bị (kể cả đã thu hồi): máy chính đầu tiên. Cần quyền `system.devices`.
