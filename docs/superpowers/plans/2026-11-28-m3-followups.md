@@ -69,3 +69,18 @@ Các quyết định R1–R29, F1–F8, K1–K12 và S1–S20 của kế hoạch
 - Script `pnpm check` chưa gồm prettier, `cargo fmt --check`, `--all-targets` của clippy và `pnpm build`; kiểm tra cuối M3 chạy tay các lệnh này.
 - Đối chiếu số dư (`GET /api/v1/stock/verify`) vẫn chưa có màn hình (từ M2).
 - `pnpm build` cảnh báo bundle JS lớn hơn 500 kB; chưa tách chunk theo route (không ảnh hưởng ứng dụng desktop chạy file cục bộ).
+
+## Sửa lỗi review M3
+
+Một commit `fix(sales): …` sửa 8 điểm review. Kiểm tra sau khi sửa: `cargo test --workspace` 347 test (2 bỏ qua mặc định), Vitest 193 test (39 file), cùng lint, typecheck, prettier, `cargo fmt --check`, clippy `--all-targets -D warnings`.
+
+**Mã lỗi mới `PRICE_CHANGED`** (409, `CoreError::PriceChanged`, `details`: `expected_total`, `actual_total`; `vi.error.PRICE_CHANGED`). `CheckoutRequest` có thêm `expected_total` (VND). Màn bán hàng luôn gửi trường này; API vẫn để tuỳ chọn cho nơi gọi khác. Tổng khác tổng máy chính tính lại thì báo lỗi và không ghi gì. Gửi lại `id` đã có thì vẫn trả hoá đơn cũ, không so tổng.
+
+1. **Giá đổi khi treo hoá đơn.** Quét lại hàng đã có trong tab thì lấy giá bán mới; đơn giá đã sửa tay vẫn giữ. Khi nhận `PRICE_CHANGED`, màn bán hàng tra lại giá từng dòng, trừ dòng tem cân ghi giá (`GET /sales/lookup?product_id&unit_id`). Dòng đổi giá được tô đỏ "Giá đã đổi: cũ → mới", kèm thông báo; tab mở khoá để thanh toán lại với cùng id tab.
+2. **Lô không rõ của hàng theo lô** (`stock_lots.lot_id` NULL) giờ kiểm kho được. `StocktakeAdjust` với `LotRef::None` chỉ nhận khi hàng đã có dòng lô không rõ. Tồn hệ thống của dòng kiểm kho đó là tồn thật của lô (có thể âm), nên đếm 0 sẽ đưa về 0. Các kind không phải bán hàng / kiểm kho vẫn bị từ chối. Màn kiểm kho ghi "Không rõ lô (bán vượt tồn)".
+3. **Trần giảm giá.** Giảm theo % chỉ cần `p ≤ trần`. Giảm bằng số tiền được tới `round_half_up(trần × tiền gốc / 100)`. Tổng giảm (dòng + cả đơn) được tới số lớn hơn giữa trần tính trên tổng tiền gốc và tổng trần của từng dòng. Nhờ vậy giảm đúng trần % trên nhiều dòng không bị chặn vì làm tròn. Máy chính (`cap_amount` / `cap_total`) và máy khách (`capAmount` / `withinCap`) dùng cùng quy tắc.
+4. **Idempotent cho thu nợ khách và phiếu thu / chi tay.** `POST /customers/{id}/payments` và `POST /cash-entries` nhận `id` UUID v7 tuỳ chọn. Gửi lại `id` đã có thì trả 200 với `replayed: true` và không ghi gì. `id` đã dùng cho phiếu khác loại / khách khác thì lỗi field `id`. `CashEntryDto` có thêm `replayed`. Hộp thoại sinh `id` lúc mở; lỗi mạng / 5xx thì khoá ô và nút đổi thành "Thử lại", gửi lại đúng phiếu cũ.
+5. **Khách đã xoá.** Không xoá được khách còn hoá đơn hoặc phiếu trả hàng chưa huỷ (lỗi field `id`). `add_customer_debt` ghi được cả cho khách đã xoá mềm, để huỷ chứng từ cũ không còn lỗi 404.
+6. **Tổng sổ quỹ khi lọc "tất cả quỹ"** không còn tính phiếu `fund_transfer` (danh sách vẫn hiện các phiếu này). Lọc riêng `category=fund_transfer` thì vẫn tính.
+7. **Số dư quỹ cửa hàng** chỉ trả cho người có `cash.view_all_shifts`; người khác không nhận trường này và giao diện ẩn ô số dư.
+8. **Khoá tab bán hàng.** Tab đã từng "chưa rõ kết quả" (`wasUnknown`) vẫn khoá khi "Thử lại" gặp 401/403, kèm lời nhắc đăng nhập lại hoặc đổi sang thu ngân có quyền bán. Lỗi 4xx khác mở khoá như cũ, vì máy chính đã xét id. Người có `sale.cancel` thấy thêm nút "Bỏ hoá đơn này"; nút phải xác nhận, chỉ xoá tab trên quầy và nhắc kiểm tra ở mục Hoá đơn.
