@@ -1,4 +1,4 @@
-//! Nhập / xuất Excel: danh mục, nhà cung cấp, hàng hoá, tồn đầu kỳ và nợ đầu kỳ.
+//! Nhập / xuất Excel: danh mục, nhà cung cấp, khách hàng, hàng hoá, tồn đầu kỳ và nợ đầu kỳ.
 //!
 //! `read` đọc file thành các dòng có kiểu; `apply::validate` kiểm tra trên một `&Connection`
 //! (dùng chung cho `preview` và `commit`); `apply::apply` ghi tất cả trong một transaction;
@@ -40,10 +40,14 @@ pub struct ImportCounts {
     pub categories_created: u32,
     pub suppliers_created: u32,
     pub suppliers_updated: u32,
+    pub customers_created: u32,
+    pub customers_updated: u32,
     pub products_created: u32,
     pub products_updated: u32,
     pub opening_stock_rows: u32,
+    /// Dòng nợ đầu kỳ của nhà cung cấp.
     pub opening_debt_rows: u32,
+    pub opening_customer_debt_rows: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,6 +1,7 @@
-//! Danh mục hàng hoá: ngành hàng, danh mục, nhà cung cấp (và các phần của Task 6+).
+//! Danh mục: ngành hàng, danh mục, hàng hoá, nhà cung cấp, khách hàng.
 
 pub mod categories;
+pub mod customers;
 pub mod images;
 pub mod industries;
 pub mod products;

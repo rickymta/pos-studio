@@ -136,6 +136,86 @@ export interface paths {
     patch: operations['update'];
     trace?: never;
   };
+  '/api/v1/customers': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Danh sách khách hàng theo mã tăng dần, phân trang bằng cursor; cần quyền `partner.view`
+     *     (kể cả công nợ).
+     */
+    get: operations['list'];
+    put?: never;
+    /** Tạo khách hàng; `code` để trống thì tự sinh. Cần quyền `partner.edit`. */
+    post: operations['create'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/customers/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Chi tiết một khách hàng; cần quyền `partner.view`. */
+    get: operations['get'];
+    put?: never;
+    post?: never;
+    /**
+     * Xoá mềm khách hàng; cần quyền `partner.edit`. Khách còn công nợ thì lỗi field
+     *     `debt_balance`.
+     */
+    delete: operations['delete'];
+    options?: never;
+    head?: never;
+    /** Sửa khách hàng; cần quyền `partner.edit`. */
+    patch: operations['update'];
+    trace?: never;
+  };
+  '/api/v1/customers/{id}/debt': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Lịch sử công nợ khách, mới nhất trước, kèm số dư sau mỗi bút toán. Cần quyền `partner.view`. */
+    get: operations['history'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/customers/{id}/payments': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Thu nợ khách: ghi phiếu thu `customer_payment` (vào ca của két hoặc quỹ cửa hàng) và bút toán
+     *     công nợ. Cần quyền `partner.debt`. Được thu vượt nợ.
+     */
+    post: operations['collect'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/exports/products.xlsx': {
     parameters: {
       query?: never;
@@ -1316,6 +1396,14 @@ export interface components {
       /** Format: int64 */
       sort?: number | null;
     };
+    CreateCustomerRequest: {
+      address?: string | null;
+      /** @description Để trống thì tự sinh `KH000001`, ... */
+      code?: string | null;
+      name: string;
+      note?: string | null;
+      phone?: string | null;
+    };
     CreateIndustryRequest: {
       name: string;
       /** Format: int64 */
@@ -1357,6 +1445,37 @@ export interface components {
       pin?: string | null;
       role_id: string;
       username: string;
+    };
+    CustomerDto: {
+      address: string;
+      code: string;
+      /**
+       * Format: int64
+       * @description Công nợ hiện tại (VND); `> 0` là khách đang nợ cửa hàng. Chỉ đọc.
+       */
+      debt_balance: number;
+      id: string;
+      name: string;
+      note: string;
+      phone: string;
+      /** @description UTC ISO. */
+      updated_at: string;
+    };
+    CustomerPage: {
+      items: components['schemas']['CustomerDto'][];
+      /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
+      next_cursor?: string | null;
+    };
+    CustomerPaymentRequest: {
+      /**
+       * Format: int64
+       * @description VND, lớn hơn 0; được thu vượt nợ.
+       */
+      amount: number;
+      method: components['schemas']['PayMethodDto'];
+      note?: string | null;
+      /** @description Tiền vào ca của két (`shift`) hay quỹ cửa hàng (`store_fund`). */
+      source: components['schemas']['CashSourceDto'];
     };
     DebtEntryDto: {
       /** Format: int64 */
@@ -1427,8 +1546,20 @@ export interface components {
       /** Format: int32 */
       categories_created: number;
       /** Format: int32 */
-      industries_created: number;
+      customers_created: number;
       /** Format: int32 */
+      customers_updated: number;
+      /** Format: int32 */
+      industries_created: number;
+      /**
+       * Format: int32
+       * @description Dòng nợ đầu kỳ của khách hàng.
+       */
+      opening_customer_debt_rows: number;
+      /**
+       * Format: int32
+       * @description Dòng nợ đầu kỳ của nhà cung cấp.
+       */
       opening_debt_rows: number;
       /** Format: int32 */
       opening_stock_rows: number;
@@ -2142,6 +2273,13 @@ export interface components {
       /** Format: int64 */
       sort?: number | null;
     };
+    /** @description Vắng trường thì giữ nguyên. */
+    UpdateCustomerRequest: {
+      address?: string | null;
+      name?: string | null;
+      note?: string | null;
+      phone?: string | null;
+    };
     UpdateIndustryRequest: {
       name?: string | null;
       /** Format: int64 */
@@ -2665,6 +2803,366 @@ export interface operations {
         };
       };
       400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  list: {
+    parameters: {
+      query?: {
+        /**
+         * @description Toàn chữ số (từ 3 số) thì tìm theo đầu số điện thoại; còn lại tìm theo tên, mã, số điện
+         *     thoại (không dấu).
+         */
+        q?: string;
+        /** @description `true` thì chỉ lấy khách có công nợ khác 0. */
+        with_debt_only?: boolean;
+        /** @description `next_cursor` của trang trước. */
+        cursor?: string;
+        /** @description Số dòng mỗi trang, mặc định 50, tối đa 200. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CustomerPage'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  create: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateCustomerRequest'];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CustomerDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description ID khách hàng */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CustomerDto'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description ID khách hàng */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Đã xoá */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  update: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description ID khách hàng */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UpdateCustomerRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CustomerDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  history: {
+    parameters: {
+      query?: {
+        /** @description `next_cursor` của trang trước. */
+        cursor?: string;
+        /** @description Số dòng mỗi trang, mặc định 50, tối đa 200. */
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        /** @description ID khách hàng */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DebtPage'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  collect: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description ID khách hàng */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CustomerPaymentRequest'];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CashEntryDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
         headers: {
           [name: string]: unknown;
         };

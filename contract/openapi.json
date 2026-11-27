@@ -711,6 +711,562 @@
         ]
       }
     },
+    "/api/v1/customers": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Danh sách khách hàng theo mã tăng dần, phân trang bằng cursor; cần quyền `partner.view`\n(kể cả công nợ).",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Toàn chữ số (từ 3 số) thì tìm theo đầu số điện thoại; còn lại tìm theo tên, mã, số điện\nthoại (không dấu).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "with_debt_only",
+            "in": "query",
+            "description": "`true` thì chỉ lấy khách có công nợ khác 0.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Tạo khách hàng; `code` để trống thì tự sinh. Cần quyền `partner.edit`.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCustomerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/customers/{id}": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Chi tiết một khách hàng; cần quyền `partner.view`.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID khách hàng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Xoá mềm khách hàng; cần quyền `partner.edit`. Khách còn công nợ thì lỗi field\n`debt_balance`.",
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID khách hàng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Đã xoá"
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Sửa khách hàng; cần quyền `partner.edit`.",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID khách hàng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCustomerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/customers/{id}/debt": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Lịch sử công nợ khách, mới nhất trước, kèm số dư sau mỗi bút toán. Cần quyền `partner.view`.",
+        "operationId": "history",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID khách hàng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebtPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/customers/{id}/payments": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Thu nợ khách: ghi phiếu thu `customer_payment` (vào ca của két hoặc quỹ cửa hàng) và bút toán\ncông nợ. Cần quyền `partner.debt`. Được thu vượt nợ.",
+        "operationId": "collect",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID khách hàng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomerPaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashEntryDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/exports/products.xlsx": {
       "get": {
         "tags": [
@@ -6554,6 +7110,42 @@
           }
         }
       },
+      "CreateCustomerRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Để trống thì tự sinh `KH000001`, ..."
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CreateIndustryRequest": {
         "type": "object",
         "required": [
@@ -6728,6 +7320,97 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "CustomerDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "phone",
+          "address",
+          "note",
+          "debt_balance",
+          "updated_at"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "debt_balance": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Công nợ hiện tại (VND); `> 0` là khách đang nợ cửa hàng. Chỉ đọc."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "UTC ISO."
+          }
+        }
+      },
+      "CustomerPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomerDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
+      "CustomerPaymentRequest": {
+        "type": "object",
+        "required": [
+          "amount",
+          "method",
+          "source"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "VND, lớn hơn 0; được thu vượt nợ."
+          },
+          "method": {
+            "$ref": "#/components/schemas/PayMethodDto"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/CashSourceDto",
+            "description": "Tiền vào ca của két (`shift`) hay quỹ cửa hàng (`store_fund`)."
           }
         }
       },
@@ -6921,13 +7604,26 @@
           "categories_created",
           "suppliers_created",
           "suppliers_updated",
+          "customers_created",
+          "customers_updated",
           "products_created",
           "products_updated",
           "opening_stock_rows",
-          "opening_debt_rows"
+          "opening_debt_rows",
+          "opening_customer_debt_rows"
         ],
         "properties": {
           "categories_created": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "customers_created": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "customers_updated": {
             "type": "integer",
             "format": "int32",
             "minimum": 0
@@ -6937,9 +7633,16 @@
             "format": "int32",
             "minimum": 0
           },
+          "opening_customer_debt_rows": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Dòng nợ đầu kỳ của khách hàng.",
+            "minimum": 0
+          },
           "opening_debt_rows": {
             "type": "integer",
             "format": "int32",
+            "description": "Dòng nợ đầu kỳ của nhà cung cấp.",
             "minimum": 0
           },
           "opening_stock_rows": {
@@ -9175,6 +9878,36 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "UpdateCustomerRequest": {
+        "type": "object",
+        "description": "Vắng trường thì giữ nguyên.",
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

@@ -8,12 +8,14 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, params};
 
 use super::read::{
-    CategoryRow, OpeningRow, ParsedWorkbook, ProductRow, SupplierRow, UnitRow, norm_header,
+    CategoryRow, CustomerRow, OpeningRow, ParsedWorkbook, ProductRow, SupplierRow, UnitRow,
+    norm_header,
 };
-use super::template::{S_DANH_MUC, S_DON_VI, S_HANG_HOA, S_NCC, S_TON, h};
+use super::template::{S_DANH_MUC, S_DON_VI, S_HANG_HOA, S_KHACH, S_NCC, S_TON, h};
 use super::{ImportCounts, ImportIssue};
 use crate::auth::{Actor, Permission};
 use crate::catalog::categories::{self, NewCategory};
+use crate::catalog::customers::{self, CustomerPatch, NewCustomer};
 use crate::catalog::industries;
 use crate::catalog::products::{self, ProductInput, ProductUnitInput};
 use crate::catalog::suppliers::{self, NewSupplier, SupplierPatch};
@@ -22,6 +24,7 @@ use crate::error::CoreError;
 use crate::ids::new_id;
 use crate::inventory::ledger::{self, LotRef, Movement, MovementKind};
 use crate::purchasing::add_supplier_debt;
+use crate::sales::add_customer_debt;
 use crate::text::normalize_barcode;
 
 const MAX_MONEY: i64 = 1_000_000_000_000;
@@ -55,6 +58,15 @@ pub(crate) struct PlanSupplier {
 }
 
 #[derive(Debug)]
+pub(crate) struct PlanCustomer {
+    pub row: u32,
+    pub existing: Option<String>,
+    pub new: NewCustomer,
+    pub patch: CustomerPatch,
+    pub debt: Option<i64>,
+}
+
+#[derive(Debug)]
 pub(crate) struct PlanProduct {
     pub row: u32,
     pub existing: Option<String>,
@@ -83,6 +95,7 @@ pub(crate) struct Plan {
     pub industries: Vec<IndNode>,
     pub categories: Vec<CatNode>,
     pub suppliers: Vec<PlanSupplier>,
+    pub customers: Vec<PlanCustomer>,
     pub products: Vec<PlanProduct>,
     pub openings: Vec<PlanOpening>,
     pub counts: ImportCounts,
@@ -281,7 +294,12 @@ pub(crate) fn explain_error(e: &CoreError) -> (Option<&'static str>, String) {
 
 /// Báo lỗi ở sheet `NhaCungCap` và đánh dấu dòng là hỏng.
 fn fail(issues: &mut Issues, ok: &mut bool, row: u32, column: &str, message: &str) {
-    issues.add(S_NCC, row, Some(column), message);
+    fail_at(issues, S_NCC, ok, row, column, message);
+}
+
+/// Báo lỗi ở một ô của `sheet` và đánh dấu dòng là hỏng.
+fn fail_at(issues: &mut Issues, sheet: &str, ok: &mut bool, row: u32, column: &str, message: &str) {
+    issues.add(sheet, row, Some(column), message);
     *ok = false;
 }
 
@@ -310,6 +328,7 @@ pub(crate) fn validate(
 
     let cats = plan_categories(conn, &parsed.categories, &mut issues)?;
     let supplier_plans = plan_suppliers(conn, actor, &parsed.suppliers, &mut issues)?;
+    let customer_plans = plan_customers(conn, actor, &parsed.customers, &mut issues)?;
     let (products, bad_skus) = plan_products(conn, actor, parsed, &cats, &mut issues)?;
     let openings = plan_openings(
         conn,
@@ -332,12 +351,23 @@ pub(crate) fn validate(
         .count() as u32;
     plan.counts.opening_debt_rows =
         supplier_plans.iter().filter(|s| s.debt.is_some()).count() as u32;
+    plan.counts.customers_created = customer_plans
+        .iter()
+        .filter(|c| c.existing.is_none())
+        .count() as u32;
+    plan.counts.customers_updated = customer_plans
+        .iter()
+        .filter(|c| c.existing.is_some())
+        .count() as u32;
+    plan.counts.opening_customer_debt_rows =
+        customer_plans.iter().filter(|c| c.debt.is_some()).count() as u32;
     plan.counts.products_created = products.iter().filter(|p| p.existing.is_none()).count() as u32;
     plan.counts.products_updated = products.iter().filter(|p| p.existing.is_some()).count() as u32;
     plan.counts.opening_stock_rows = openings.len() as u32;
     plan.industries = cats.inds;
     plan.categories = cats.nodes;
     plan.suppliers = supplier_plans;
+    plan.customers = customer_plans;
     plan.products = products;
     plan.openings = openings;
     Ok((plan, issues.0))
@@ -557,6 +587,114 @@ fn plan_suppliers(
                 phone: Some(r.phone.clone()),
                 address: Some(r.address.clone()),
                 tax_code: Some(r.tax_code.clone()),
+                note: Some(r.note.clone()),
+            },
+            debt: r.opening_debt,
+        });
+    }
+    Ok(out)
+}
+
+/// Khách hàng: khớp theo `Mã KH` (không phân biệt hoa thường); trống mã thì luôn tạo mới.
+fn plan_customers(
+    conn: &Connection,
+    actor: &Actor,
+    rows: &[CustomerRow],
+    issues: &mut Issues,
+) -> Result<Vec<PlanCustomer>, CoreError> {
+    if let Some(first) = rows.first()
+        && let Err(e) = actor.require(Permission::PartnerEdit)
+    {
+        issues.add(S_KHACH, first.row, None, e.message());
+        return Ok(Vec::new());
+    }
+    // mã (chữ thường) → (id, đã có phát sinh công nợ)
+    let mut by_code: HashMap<String, (String, bool)> = HashMap::new();
+    {
+        let with_ledger: HashSet<String> = {
+            let mut stmt = conn.prepare("SELECT DISTINCT customer_id FROM customer_debt_ledger")?;
+            stmt.query_map([], |r| r.get(0))?
+                .collect::<Result<_, _>>()?
+        };
+        let mut stmt = conn.prepare("SELECT id, code FROM customers WHERE deleted_at IS NULL")?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (id, code) = row?;
+            let has_ledger = with_ledger.contains(&id);
+            by_code.insert(code.to_lowercase(), (id, has_ledger));
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut seen_codes: HashSet<String> = HashSet::new();
+    let mut debt_permission_reported = false;
+    for r in rows.iter().filter(|r| !r.bad) {
+        let mut ok = true;
+        for (column, value, max) in [
+            (h::CUS_NAME, r.name.as_str(), 120),
+            (h::CUS_PHONE, r.phone.as_str(), 30),
+            (h::CUS_ADDRESS, r.address.as_str(), 255),
+            (h::CUS_NOTE, r.note.as_str(), 1000),
+            (h::CUS_CODE, r.code.as_deref().unwrap_or(""), 30),
+        ] {
+            if too_long(value, max) {
+                let message = format!("tối đa {max} ký tự");
+                fail_at(issues, S_KHACH, &mut ok, r.row, column, &message);
+            }
+        }
+
+        let found = match &r.code {
+            Some(code) => {
+                let key = code.to_lowercase();
+                if !seen_codes.insert(key.clone()) {
+                    fail_at(
+                        issues,
+                        S_KHACH,
+                        &mut ok,
+                        r.row,
+                        h::CUS_CODE,
+                        "mã KH bị lặp trong file",
+                    );
+                }
+                by_code.get(&key).cloned()
+            }
+            None => None,
+        };
+
+        if r.opening_debt.is_some() {
+            if let Err(e) = actor.require(Permission::PartnerDebt) {
+                if !debt_permission_reported {
+                    debt_permission_reported = true;
+                    issues.add(S_KHACH, r.row, Some(h::CUS_DEBT), e.message());
+                }
+                ok = false;
+            } else if found.as_ref().is_some_and(|(_, has_ledger)| *has_ledger) {
+                fail_at(
+                    issues,
+                    S_KHACH,
+                    &mut ok,
+                    r.row,
+                    h::CUS_DEBT,
+                    "khách hàng đã có phát sinh công nợ, không nhập nợ đầu kỳ lần nữa",
+                );
+            }
+        }
+        if !ok {
+            continue;
+        }
+        out.push(PlanCustomer {
+            row: r.row,
+            existing: found.map(|(id, _)| id),
+            new: NewCustomer {
+                code: r.code.clone(),
+                name: r.name.clone(),
+                phone: Some(r.phone.clone()),
+                address: Some(r.address.clone()),
+                note: Some(r.note.clone()),
+            },
+            patch: CustomerPatch {
+                name: Some(r.name.clone()),
+                phone: Some(r.phone.clone()),
+                address: Some(r.address.clone()),
                 note: Some(r.note.clone()),
             },
             debt: r.opening_debt,
@@ -948,7 +1086,8 @@ impl ApplyFailure {
     }
 }
 
-/// Ghi toàn bộ kế hoạch theo thứ tự: ngành, danh mục, nhà cung cấp, hàng, tồn đầu kỳ, nợ đầu kỳ.
+/// Ghi toàn bộ kế hoạch theo thứ tự: ngành, danh mục, nhà cung cấp, khách hàng, hàng, tồn đầu
+/// kỳ, nợ đầu kỳ (NCC rồi khách).
 /// Lỗi trả kèm vị trí; caller phải rollback transaction.
 pub(crate) fn apply(ctx: &WriteCtx, plan: &Plan) -> Result<(), ApplyFailure> {
     let mut ind_ids: Vec<String> = Vec::with_capacity(plan.industries.len());
@@ -986,6 +1125,19 @@ pub(crate) fn apply(ctx: &WriteCtx, plan: &Plan) -> Result<(), ApplyFailure> {
             None => suppliers::create_tx(ctx, &s.new).map_err(ApplyFailure::at(S_NCC, s.row))?,
         };
         supplier_ids.push(id);
+    }
+
+    let mut customer_ids: Vec<String> = Vec::with_capacity(plan.customers.len());
+    for c in &plan.customers {
+        let id = match &c.existing {
+            Some(id) => {
+                customers::update_tx(ctx, id, &c.patch)
+                    .map_err(ApplyFailure::at(S_KHACH, c.row))?;
+                id.clone()
+            }
+            None => customers::create_tx(ctx, &c.new).map_err(ApplyFailure::at(S_KHACH, c.row))?,
+        };
+        customer_ids.push(id);
     }
 
     let mut product_ids: Vec<String> = Vec::with_capacity(plan.products.len());
@@ -1039,6 +1191,20 @@ pub(crate) fn apply(ctx: &WriteCtx, plan: &Plan) -> Result<(), ApplyFailure> {
                 "Nợ đầu kỳ (nhập từ Excel)",
             )
             .map_err(ApplyFailure::at(S_NCC, s.row))?;
+        }
+    }
+    for (c, id) in plan.customers.iter().zip(&customer_ids) {
+        if let Some(debt) = c.debt {
+            add_customer_debt(
+                ctx,
+                id,
+                debt,
+                "opening",
+                Some("import"),
+                Some(&batch),
+                "Nợ đầu kỳ (nhập từ Excel)",
+            )
+            .map_err(ApplyFailure::at(S_KHACH, c.row))?;
         }
     }
     Ok(())

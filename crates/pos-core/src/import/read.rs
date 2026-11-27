@@ -8,7 +8,9 @@ use chrono::{Datelike, Duration, NaiveDate};
 use unicode_normalization::UnicodeNormalization;
 
 use super::ImportIssue;
-use super::template::{S_DANH_MUC, S_DON_VI, S_HANG_HOA, S_NCC, S_TON, SHEETS, SheetDef, h};
+use super::template::{
+    S_DANH_MUC, S_DON_VI, S_HANG_HOA, S_KHACH, S_NCC, S_TON, SHEETS, SheetDef, h,
+};
 use crate::error::CoreError;
 
 /// Tối đa số dòng của sheet `HangHoa`.
@@ -35,6 +37,19 @@ pub(crate) struct SupplierRow {
     pub phone: String,
     pub address: String,
     pub tax_code: Option<String>,
+    pub note: String,
+    /// Nợ đầu kỳ (> 0); ô trống hoặc 0 là `None`.
+    pub opening_debt: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CustomerRow {
+    pub row: u32,
+    pub bad: bool,
+    pub code: Option<String>,
+    pub name: String,
+    pub phone: String,
+    pub address: String,
     pub note: String,
     /// Nợ đầu kỳ (> 0); ô trống hoặc 0 là `None`.
     pub opening_debt: Option<i64>,
@@ -93,6 +108,7 @@ pub(crate) struct OpeningRow {
 pub struct ParsedWorkbook {
     pub(crate) categories: Vec<CategoryRow>,
     pub(crate) suppliers: Vec<SupplierRow>,
+    pub(crate) customers: Vec<CustomerRow>,
     pub(crate) products: Vec<ProductRow>,
     pub(crate) units: Vec<UnitRow>,
     pub(crate) opening: Vec<OpeningRow>,
@@ -567,7 +583,8 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedWorkbook, CoreError> {
     }
     if tables.values().all(Option::is_none) && out.issues.is_empty() {
         return Err(read_error(
-            "không tìm thấy sheet dữ liệu nào (DanhMuc, NhaCungCap, HangHoa, DonVi, TonDauKy)",
+            "không tìm thấy sheet dữ liệu nào (DanhMuc, NhaCungCap, KhachHang, HangHoa, DonVi, \
+             TonDauKy)",
         ));
     }
     if let Some(t) = &tables[S_HANG_HOA]
@@ -617,6 +634,31 @@ pub fn parse(bytes: &[u8]) -> Result<ParsedWorkbook, CoreError> {
         .map(|(mut s, _, bad)| {
             s.bad = bad;
             s
+        })
+        .collect();
+    }
+
+    if let Some(t) = &tables[S_KHACH] {
+        out.customers = each_row(S_KHACH, t, &mut out.issues, |r| {
+            let debt = r.money(h::CUS_DEBT);
+            if debt.is_some_and(|d| d < 0) {
+                r.fail(h::CUS_DEBT, "nợ đầu kỳ không được âm");
+            }
+            CustomerRow {
+                row: r.row,
+                bad: false,
+                code: r.opt_text(h::CUS_CODE),
+                name: r.required(h::CUS_NAME),
+                phone: r.text(h::CUS_PHONE),
+                address: r.text(h::CUS_ADDRESS),
+                note: r.text(h::CUS_NOTE),
+                opening_debt: debt.filter(|d| *d > 0),
+            }
+        })
+        .into_iter()
+        .map(|(mut c, _, bad)| {
+            c.bad = bad;
+            c
         })
         .collect();
     }

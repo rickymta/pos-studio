@@ -10,6 +10,7 @@ use pos_core::cash::shifts::Shift;
 use pos_core::cash::{CashEntry, CashSource, PayMethod};
 use pos_core::catalog::Page;
 use pos_core::catalog::categories::Category;
+use pos_core::catalog::customers::Customer;
 use pos_core::catalog::industries::Industry;
 use pos_core::catalog::products::{Product, ProductInput, ProductUnitInput};
 use pos_core::catalog::search::{BarcodeHit, ProductListItem};
@@ -410,6 +411,82 @@ pub struct UpdateSupplierRequest {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<String>, nullable)]
     pub tax_code: Option<Option<String>>,
+    pub note: Option<String>,
+}
+
+// ===== Khách hàng =====
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CustomerDto {
+    pub id: String,
+    pub code: String,
+    pub name: String,
+    pub phone: String,
+    pub address: String,
+    pub note: String,
+    /// Công nợ hiện tại (VND); `> 0` là khách đang nợ cửa hàng. Chỉ đọc.
+    pub debt_balance: i64,
+    /// UTC ISO.
+    pub updated_at: String,
+}
+
+impl From<Customer> for CustomerDto {
+    fn from(c: Customer) -> Self {
+        CustomerDto {
+            id: c.id,
+            code: c.code,
+            name: c.name,
+            phone: c.phone,
+            address: c.address,
+            note: c.note,
+            debt_balance: c.debt_balance,
+            updated_at: c.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CustomerPage {
+    pub items: Vec<CustomerDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<Customer>> for CustomerPage {
+    fn from(p: Page<Customer>) -> Self {
+        CustomerPage {
+            items: p.items.into_iter().map(Into::into).collect(),
+            next_cursor: p.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateCustomerRequest {
+    /// Để trống thì tự sinh `KH000001`, ...
+    pub code: Option<String>,
+    pub name: String,
+    pub phone: Option<String>,
+    pub address: Option<String>,
+    pub note: Option<String>,
+}
+
+/// Vắng trường thì giữ nguyên.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateCustomerRequest {
+    pub name: Option<String>,
+    pub phone: Option<String>,
+    pub address: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CustomerPaymentRequest {
+    /// VND, lớn hơn 0; được thu vượt nợ.
+    pub amount: i64,
+    pub method: PayMethodDto,
+    /// Tiền vào ca của két (`shift`) hay quỹ cửa hàng (`store_fund`).
+    pub source: CashSourceDto,
     pub note: Option<String>,
 }
 
@@ -1911,10 +1988,15 @@ pub struct ImportCountsDto {
     pub categories_created: u32,
     pub suppliers_created: u32,
     pub suppliers_updated: u32,
+    pub customers_created: u32,
+    pub customers_updated: u32,
     pub products_created: u32,
     pub products_updated: u32,
     pub opening_stock_rows: u32,
+    /// Dòng nợ đầu kỳ của nhà cung cấp.
     pub opening_debt_rows: u32,
+    /// Dòng nợ đầu kỳ của khách hàng.
+    pub opening_customer_debt_rows: u32,
 }
 
 /// Kết quả kiểm tra (`preview`) hoặc nhập (`commit`).
@@ -1936,10 +2018,13 @@ impl From<ImportReport> for ImportReportDto {
                 categories_created: c.categories_created,
                 suppliers_created: c.suppliers_created,
                 suppliers_updated: c.suppliers_updated,
+                customers_created: c.customers_created,
+                customers_updated: c.customers_updated,
                 products_created: c.products_created,
                 products_updated: c.products_updated,
                 opening_stock_rows: c.opening_stock_rows,
                 opening_debt_rows: c.opening_debt_rows,
+                opening_customer_debt_rows: c.opening_customer_debt_rows,
             },
             errors: r
                 .errors

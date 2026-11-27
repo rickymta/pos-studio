@@ -15,8 +15,11 @@ export const COUNT_KEYS = [
   'categories_created',
   'suppliers_created',
   'suppliers_updated',
+  'customers_created',
+  'customers_updated',
   'opening_stock_rows',
   'opening_debt_rows',
+  'opening_customer_debt_rows',
 ] as const satisfies readonly (keyof ImportCounts)[];
 
 /** Tóm tắt một dòng cho toast: chỉ các mục khác 0. */

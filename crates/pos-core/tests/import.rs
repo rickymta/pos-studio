@@ -59,6 +59,14 @@ const H_DONVI: [&str; 10] = [
     "Mặc định nhập (C/K)",
     "Mã vạch",
 ];
+const H_KH: [&str; 6] = [
+    "Mã KH",
+    "Tên KH",
+    "Điện thoại",
+    "Địa chỉ",
+    "Ghi chú",
+    "Nợ đầu kỳ",
+];
 const H_TON: [&str; 5] = [
     "Mã hàng",
     "Số lô",
@@ -269,15 +277,17 @@ fn template_has_exact_sheets_and_headers() {
         vec![
             "DanhMuc",
             "NhaCungCap",
+            "KhachHang",
             "HangHoa",
             "DonVi",
             "TonDauKy",
             "HuongDan"
         ]
     );
-    let expect: [(&str, Vec<&str>); 5] = [
+    let expect: [(&str, Vec<&str>); 6] = [
         ("DanhMuc", H_DANHMUC.to_vec()),
         ("NhaCungCap", H_NCC.to_vec()),
+        ("KhachHang", H_KH.to_vec()),
         ("HangHoa", H_HANGHOA.to_vec()),
         ("DonVi", H_DONVI.to_vec()),
         ("TonDauKy", H_TON.to_vec()),
@@ -1250,5 +1260,195 @@ fn relative_dates_resolve_against_today() {
     assert!(
         dates.iter().all(|d| !d.contains('d')),
         "không còn ngày tương đối"
+    );
+}
+
+// ===== Khách hàng =====
+
+fn kh_sheet(rows: Vec<Vec<X>>) -> Vec<(&'static str, Vec<Vec<X>>)> {
+    let mut sheet = vec![hdr(&H_KH)];
+    sheet.extend(rows);
+    vec![("KhachHang", sheet)]
+}
+
+fn kh_rows(with_debt: bool) -> Vec<Vec<X>> {
+    vec![
+        vec![
+            T("KH-A"),
+            T("Nguyễn Thị Lan"),
+            T("0909 214 357"),
+            T("18 Nguyễn Trãi"),
+            T("Khách quen"),
+            if with_debt { N(150_000.0) } else { E },
+        ],
+        vec![T("KH-B"), T("Trần Văn Hùng"), T("0918 335 712")],
+        vec![T("KH-C"), T("Quán cơm Bà Sáu"), E, E, E, N(0.0)],
+    ]
+}
+
+#[test]
+fn import_customers_with_opening_debt() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let r = import::commit_bytes(&mut db, &owner, &build(kh_sheet(kh_rows(true)))).unwrap();
+    assert!(r.ok, "{}", issues(&r));
+    assert_eq!(r.counts.customers_created, 3);
+    assert_eq!(r.counts.customers_updated, 0);
+    assert_eq!(r.counts.opening_customer_debt_rows, 1);
+    assert_eq!(r.counts.opening_debt_rows, 0);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT debt_balance FROM customers WHERE code = 'KH-A'"
+        ),
+        150_000
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM customer_debt_ledger WHERE kind = 'opening' \
+             AND ref_type = 'import'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM customers WHERE phone_digits = '0909214357'"
+        ),
+        1
+    );
+
+    // Nhập lại cùng file: khách đã có phát sinh công nợ nên dòng nợ đầu kỳ bị từ chối.
+    let before = snapshot(&db);
+    let r = import::commit_bytes(&mut db, &owner, &build(kh_sheet(kh_rows(true)))).unwrap();
+    assert!(!r.ok);
+    assert!(
+        r.errors.iter().any(|e| e.sheet == "KhachHang"
+            && e.row == 2
+            && e.column.as_deref() == Some("Nợ đầu kỳ")),
+        "{}",
+        issues(&r)
+    );
+    assert_eq!(snapshot(&db), before);
+
+    // Bỏ nợ đầu kỳ: cập nhật cả 3 khách theo mã (không phân biệt hoa thường).
+    let mut rows = kh_rows(false);
+    rows[1][0] = T("kh-b");
+    rows[1][1] = T("Trần Văn Hùng (mới)");
+    let r = import::commit_bytes(&mut db, &owner, &build(kh_sheet(rows))).unwrap();
+    assert!(r.ok, "{}", issues(&r));
+    assert_eq!(r.counts.customers_updated, 3);
+    assert_eq!(r.counts.customers_created, 0);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM customers WHERE name = 'Trần Văn Hùng (mới)' AND code = 'KH-B'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT debt_balance FROM customers WHERE code = 'KH-A'"
+        ),
+        150_000
+    );
+
+    // Trống Mã KH: luôn tạo mới với mã tự sinh; mã lặp trong file bị báo lỗi.
+    let r = import::commit_bytes(
+        &mut db,
+        &owner,
+        &build(kh_sheet(vec![
+            vec![E, T("Khách lẻ")],
+            vec![E, T("Khách lẻ")],
+        ])),
+    )
+    .unwrap();
+    assert!(r.ok, "{}", issues(&r));
+    assert_eq!(r.counts.customers_created, 2);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM customers WHERE code LIKE 'KH0000%'"
+        ),
+        2
+    );
+    let r = import::preview_bytes(
+        &db,
+        &owner,
+        &build(kh_sheet(vec![vec![T("X1"), T("A")], vec![T("x1"), T("B")]])),
+    )
+    .unwrap();
+    assert!(!r.ok);
+    assert!(
+        r.errors
+            .iter()
+            .any(|e| e.row == 3 && e.message.contains("lặp")),
+        "{}",
+        issues(&r)
+    );
+}
+
+#[test]
+fn import_customer_debt_requires_partner_debt() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let mut limited: Actor = owner.clone();
+    limited.permissions.remove(&Permission::PartnerDebt);
+    assert!(limited.permissions.contains(&Permission::ProductImport));
+    assert!(limited.permissions.contains(&Permission::PartnerEdit));
+    let before = snapshot(&db);
+    let r = import::commit_bytes(&mut db, &limited, &build(kh_sheet(kh_rows(true)))).unwrap();
+    assert!(!r.ok);
+    assert!(
+        r.errors.iter().any(|e| e.sheet == "KhachHang"
+            && e.column.as_deref() == Some("Nợ đầu kỳ")
+            && e.message.contains("partner.debt")),
+        "{}",
+        issues(&r)
+    );
+    assert_eq!(snapshot(&db), before);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM customers"), 0);
+
+    // Không có nợ đầu kỳ thì nhập được.
+    let r = import::commit_bytes(&mut db, &limited, &build(kh_sheet(kh_rows(false)))).unwrap();
+    assert!(r.ok, "{}", issues(&r));
+
+    // Thiếu partner.edit thì cả sheet bị từ chối.
+    let mut no_edit = owner.clone();
+    no_edit.permissions.remove(&Permission::PartnerEdit);
+    let r = import::preview_bytes(&db, &no_edit, &build(kh_sheet(kh_rows(false)))).unwrap();
+    assert!(!r.ok);
+    assert!(
+        r.errors
+            .iter()
+            .any(|e| e.sheet == "KhachHang" && e.message.contains("partner.edit")),
+        "{}",
+        issues(&r)
+    );
+}
+
+#[test]
+fn sample_includes_customers() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let r = import::load_sample(&mut db, &owner, sample_day()).unwrap();
+    assert!(r.ok, "{}", issues(&r));
+    assert_eq!(r.counts.customers_created, 20);
+    assert_eq!(r.counts.opening_customer_debt_rows, 4);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT SUM(debt_balance) FROM customers WHERE deleted_at IS NULL"
+        ),
+        1_755_000
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(DISTINCT phone_digits) FROM customers WHERE length(phone_digits) >= 10"
+        ),
+        20
     );
 }

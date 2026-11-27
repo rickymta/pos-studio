@@ -146,6 +146,13 @@ impl Modify for SecuritySchemes {
         routes::suppliers::create,
         routes::suppliers::update,
         routes::suppliers::delete,
+        routes::customers::list,
+        routes::customers::get,
+        routes::customers::create,
+        routes::customers::update,
+        routes::customers::delete,
+        routes::customers::collect,
+        routes::customers::history,
         routes::products::list,
         routes::products::create,
         routes::products::get,
@@ -233,6 +240,11 @@ impl Modify for SecuritySchemes {
         dto::SupplierPage,
         dto::CreateSupplierRequest,
         dto::UpdateSupplierRequest,
+        dto::CustomerDto,
+        dto::CustomerPage,
+        dto::CreateCustomerRequest,
+        dto::UpdateCustomerRequest,
+        dto::CustomerPaymentRequest,
         dto::ProductUnitDto,
         dto::ProductImageDto,
         dto::ProductDto,
@@ -349,7 +361,7 @@ async fn not_found() -> ApiError {
 
 pub fn build_router(state: AppState) -> Router {
     use routes::{
-        auth, cash_entries, categories, health, images, imports, industries, products,
+        auth, cash_entries, categories, customers, health, images, imports, industries, products,
         purchase_returns, purchases, roles, sales, setup, shifts, stock, stocktakes, store,
         supplier_debt, suppliers, users,
     };
@@ -399,6 +411,18 @@ pub fn build_router(state: AppState) -> Router {
                 .patch(suppliers::update)
                 .delete(suppliers::delete),
         )
+        .route(
+            "/api/v1/customers",
+            get(customers::list).post(customers::create),
+        )
+        .route(
+            "/api/v1/customers/{id}",
+            get(customers::get)
+                .patch(customers::update)
+                .delete(customers::delete),
+        )
+        .route("/api/v1/customers/{id}/payments", post(customers::collect))
+        .route("/api/v1/customers/{id}/debt", get(customers::history))
         .route(
             "/api/v1/products",
             get(products::list).post(products::create),

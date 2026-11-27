@@ -25,8 +25,11 @@ const zero: ImportCounts = {
   categories_created: 0,
   suppliers_created: 0,
   suppliers_updated: 0,
+  customers_created: 0,
+  customers_updated: 0,
   opening_stock_rows: 0,
   opening_debt_rows: 0,
+  opening_customer_debt_rows: 0,
 };
 
 const bad: ImportReport = {

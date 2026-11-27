@@ -30,8 +30,11 @@ const sampleReport = {
     categories_created: 12,
     suppliers_created: 5,
     suppliers_updated: 0,
+    customers_created: 20,
+    customers_updated: 0,
     opening_stock_rows: 180,
     opening_debt_rows: 2,
+    opening_customer_debt_rows: 4,
   },
   errors: [],
 };

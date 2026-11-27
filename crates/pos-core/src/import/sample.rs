@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use chrono::{Duration, NaiveDate};
 
 use super::template::{
-    Cv, S_DANH_MUC, S_DON_VI, S_HANG_HOA, S_NCC, S_TON, SHEETS, SheetDef, h, write_workbook,
+    Cv, S_DANH_MUC, S_DON_VI, S_HANG_HOA, S_KHACH, S_NCC, S_TON, SHEETS, SheetDef, h,
+    write_workbook,
 };
 use super::{ImportReport, commit_bytes};
 use crate::auth::roles::actor_is_owner;
@@ -18,9 +19,10 @@ use crate::db::Db;
 use crate::error::CoreError;
 
 /// Nguồn CSV của từng sheet (UTF-8, dòng đầu là tiêu đề trùng tên cột của mẫu Excel).
-const SOURCES: [(&str, &str); 5] = [
+const SOURCES: [(&str, &str); 6] = [
     (S_DANH_MUC, include_str!("../../sample-data/danh_muc.csv")),
     (S_NCC, include_str!("../../sample-data/nha_cung_cap.csv")),
+    (S_KHACH, include_str!("../../sample-data/khach_hang.csv")),
     (S_HANG_HOA, include_str!("../../sample-data/hang_hoa.csv")),
     (S_DON_VI, include_str!("../../sample-data/don_vi.csv")),
     (S_TON, include_str!("../../sample-data/ton_dau_ky.csv")),

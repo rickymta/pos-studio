@@ -9,6 +9,7 @@ use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, Workbook, Worksh
 
 pub(crate) const S_DANH_MUC: &str = "DanhMuc";
 pub(crate) const S_NCC: &str = "NhaCungCap";
+pub(crate) const S_KHACH: &str = "KhachHang";
 pub(crate) const S_HANG_HOA: &str = "HangHoa";
 pub(crate) const S_DON_VI: &str = "DonVi";
 pub(crate) const S_TON: &str = "TonDauKy";
@@ -29,6 +30,13 @@ pub(crate) mod h {
     pub const SUP_TAX: &str = "Mã số thuế";
     pub const SUP_NOTE: &str = "Ghi chú";
     pub const SUP_DEBT: &str = "Nợ đầu kỳ";
+    // KhachHang (Điện thoại, Địa chỉ, Ghi chú, Nợ đầu kỳ trùng tên cột với NhaCungCap)
+    pub const CUS_CODE: &str = "Mã KH";
+    pub const CUS_NAME: &str = "Tên KH";
+    pub const CUS_PHONE: &str = SUP_PHONE;
+    pub const CUS_ADDRESS: &str = SUP_ADDRESS;
+    pub const CUS_NOTE: &str = SUP_NOTE;
+    pub const CUS_DEBT: &str = SUP_DEBT;
     // HangHoa
     pub const SKU: &str = "Mã hàng";
     pub const NAME: &str = "Tên hàng";
@@ -121,6 +129,33 @@ pub(crate) const SHEETS: &[SheetDef] = &[
                 14.0,
                 false,
                 "Số tiền (VND) mình còn nợ nhà cung cấp tại thời điểm bắt đầu dùng phần mềm. Chỉ nhập được khi nhà cung cấp chưa có phát sinh công nợ; cần quyền Quản lý công nợ.",
+            ),
+        ],
+    },
+    SheetDef {
+        name: S_KHACH,
+        help: "Khách hàng. Có Mã KH thì cập nhật khách cùng mã, chưa có thì tạo mới với mã đó; để trống Mã KH thì luôn tạo khách mới với mã tự sinh.",
+        columns: &[
+            col(
+                h::CUS_CODE,
+                14.0,
+                false,
+                "Mã khách hàng. Để trống để hệ thống tự sinh (KH000001, ...).",
+            ),
+            col(h::CUS_NAME, 28.0, true, "Tên khách hàng."),
+            col(
+                h::CUS_PHONE,
+                16.0,
+                false,
+                "Số điện thoại; màn bán hàng tìm khách theo đầu số.",
+            ),
+            col(h::CUS_ADDRESS, 32.0, false, "Địa chỉ."),
+            col(h::CUS_NOTE, 28.0, false, "Ghi chú."),
+            col(
+                h::CUS_DEBT,
+                14.0,
+                false,
+                "Số tiền (VND) khách còn nợ cửa hàng tại thời điểm bắt đầu dùng phần mềm. Chỉ nhập được khi khách chưa có phát sinh công nợ; cần quyền Quản lý công nợ.",
             ),
         ],
     },
@@ -393,12 +428,12 @@ fn write_guide(wb: &mut Workbook) {
     let _ = ws.write_string_with_format(r, 0, "Hướng dẫn nhập hàng hoá từ Excel", &title);
     r += 2;
     let notes = [
-        "Thứ tự áp dụng: DanhMuc, NhaCungCap, HangHoa + DonVi, TonDauKy, nợ đầu kỳ (cột Nợ đầu kỳ của NhaCungCap). Có lỗi ở bất kỳ dòng nào thì không ghi gì cả; sửa file rồi nhập lại.",
+        "Thứ tự áp dụng: DanhMuc, NhaCungCap, KhachHang, HangHoa + DonVi, TonDauKy, nợ đầu kỳ (cột Nợ đầu kỳ của NhaCungCap và KhachHang). Có lỗi ở bất kỳ dòng nào thì không ghi gì cả; sửa file rồi nhập lại.",
         "Sheet nào không cần có thể xoá hoặc để trống. Tiêu đề cột không phân biệt hoa thường và khoảng trắng thừa; sheet lạ và dòng trống được bỏ qua.",
         "Số tiền là số nguyên (VND). Số lượng được phép có phần lẻ, tối đa 3 chữ số thập phân. Nhận số Excel hoặc chữ dạng 24000, 24.000 (chấm ngăn hàng nghìn), 24,5 (phẩy là thập phân), 1.234,5.",
         "Ngày nhận ngày Excel, dd/mm/yyyy (31/01/2027) hoặc yyyy-mm-dd (2027-01-31).",
         "Cột có (C/K) nhận C, K, Có, Không, x hoặc để trống. Để trống nghĩa là K, riêng Đang kinh doanh để trống nghĩa là C.",
-        "Nhập lại file có hàng đã tồn tại thì cập nhật hàng đó (khớp theo Mã hàng). Tồn đầu kỳ và nợ đầu kỳ chỉ nhập được một lần; hàng hoặc nhà cung cấp đã có phát sinh thì phải xoá dòng tồn / nợ đầu kỳ trong file.",
+        "Nhập lại file có hàng đã tồn tại thì cập nhật hàng đó (khớp theo Mã hàng). Tồn đầu kỳ và nợ đầu kỳ chỉ nhập được một lần; hàng, nhà cung cấp hoặc khách hàng đã có phát sinh thì phải xoá dòng tồn / nợ đầu kỳ trong file.",
         "File tối đa 10 MB và 20.000 dòng hàng hoá.",
     ];
     for n in notes {

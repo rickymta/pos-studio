@@ -193,8 +193,11 @@ export const vi = {
       categories_created: 'Danh mục thêm mới',
       suppliers_created: 'NCC thêm mới',
       suppliers_updated: 'NCC cập nhật',
+      customers_created: 'Khách hàng thêm mới',
+      customers_updated: 'Khách hàng cập nhật',
       opening_stock_rows: 'Dòng tồn đầu kỳ',
-      opening_debt_rows: 'Dòng nợ đầu kỳ',
+      opening_debt_rows: 'Dòng nợ đầu kỳ NCC',
+      opening_customer_debt_rows: 'Dòng nợ đầu kỳ khách hàng',
     },
   },
   productPicker: {
