@@ -13,7 +13,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Đăng nhập bằng mật khẩu hoặc PIN (đúng một trong hai). */
+    /**
+     * Đăng nhập bằng mật khẩu hoặc PIN (đúng một trong hai). Argon2 chạy ngoài khoá DB:
+     *     đọc hash (giữ khoá) → kiểm tra (không giữ khoá) → ghi kết quả (giữ khoá).
+     */
     post: operations['login'];
     delete?: never;
     options?: never;
@@ -1010,7 +1013,7 @@ export interface paths {
     /** Danh sách người dùng; cần quyền `system.users`. */
     get: operations['list'];
     put?: never;
-    /** Tạo người dùng; cần quyền `system.users`. */
+    /** Tạo người dùng; cần quyền `system.users`. Mật khẩu / PIN được băm ngoài khoá DB. */
     post: operations['create'];
     delete?: never;
     options?: never;

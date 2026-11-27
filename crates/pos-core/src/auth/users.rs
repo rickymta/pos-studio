@@ -32,6 +32,33 @@ pub struct NewUser {
     pub pin: Option<String>,
 }
 
+/// Hash argon2 của mật khẩu hoặc PIN đã qua kiểm tra định dạng. Chỉ tạo được bằng
+/// [`hash_password`] / [`hash_pin`], nên bản `_hashed` không nhận nhầm chuỗi chưa băm.
+#[derive(Debug, Clone)]
+pub struct SecretHash(String);
+
+/// Kiểm tra mật khẩu (8–128 ký tự) rồi băm. Chạy được ngoài khoá DB.
+pub fn hash_password(plain: &str) -> Result<SecretHash, CoreError> {
+    validate_password(plain)?;
+    Ok(SecretHash(password::hash(plain)))
+}
+
+/// Kiểm tra PIN (4–6 chữ số) rồi băm. Chạy được ngoài khoá DB.
+pub fn hash_pin(plain: &str) -> Result<SecretHash, CoreError> {
+    validate_pin(plain)?;
+    Ok(SecretHash(password::hash(plain)))
+}
+
+/// Như [`NewUser`] nhưng mật khẩu / PIN đã băm sẵn.
+#[derive(Debug, Clone)]
+pub struct NewUserHashed {
+    pub username: String,
+    pub display_name: String,
+    pub password: SecretHash,
+    pub role_id: String,
+    pub pin: Option<SecretHash>,
+}
+
 /// Các trường `None` giữ nguyên giá trị cũ.
 #[derive(Debug, Clone, Default)]
 pub struct UserPatch {
@@ -148,13 +175,32 @@ pub fn list_users(db: &Db, actor: &Actor) -> Result<Vec<UserInfo>, CoreError> {
 pub fn create_user(db: &mut Db, actor: &Actor, new: NewUser) -> Result<UserInfo, CoreError> {
     actor.require(Permission::SystemUsers)?;
     validate_username(&new.username)?;
-    let display_name = validate_display_name(&new.display_name)?;
+    validate_display_name(&new.display_name)?;
     validate_password(&new.password)?;
     if let Some(pin) = &new.pin {
         validate_pin(pin)?;
     }
-    let password_hash = password::hash(&new.password);
-    let pin_hash = new.pin.as_deref().map(password::hash);
+    let hashed = NewUserHashed {
+        password: hash_password(&new.password)?,
+        pin: new.pin.as_deref().map(hash_pin).transpose()?,
+        username: new.username,
+        display_name: new.display_name,
+        role_id: new.role_id,
+    };
+    create_user_hashed(db, actor, hashed)
+}
+
+/// Tạo user với mật khẩu / PIN đã băm (băm bằng [`hash_password`] / [`hash_pin`] ngoài khoá DB).
+pub fn create_user_hashed(
+    db: &mut Db,
+    actor: &Actor,
+    new: NewUserHashed,
+) -> Result<UserInfo, CoreError> {
+    actor.require(Permission::SystemUsers)?;
+    validate_username(&new.username)?;
+    let display_name = validate_display_name(&new.display_name)?;
+    let password_hash = new.password.0;
+    let pin_hash = new.pin.map(|h| h.0);
     let id = new_id();
     db.write(actor, |ctx| {
         ensure_role(ctx.tx, &new.role_id)?;
@@ -290,8 +336,19 @@ pub fn set_password(
     new_password: &str,
 ) -> Result<(), CoreError> {
     actor.require(Permission::SystemUsers)?;
-    validate_password(new_password)?;
-    let hash = password::hash(new_password);
+    let hash = hash_password(new_password)?;
+    set_password_hashed(db, actor, id, hash)
+}
+
+/// Như [`set_password`] với mật khẩu đã băm bằng [`hash_password`].
+pub fn set_password_hashed(
+    db: &mut Db,
+    actor: &Actor,
+    id: &str,
+    hash: SecretHash,
+) -> Result<(), CoreError> {
+    actor.require(Permission::SystemUsers)?;
+    let hash = hash.0;
     db.write(actor, |ctx| {
         let target = get_user_info(ctx.tx, id)?;
         if is_owner_role(ctx.tx, &target.role_id)? {
@@ -317,10 +374,19 @@ pub fn set_pin(
     pin: Option<String>,
 ) -> Result<UserInfo, CoreError> {
     actor.require(Permission::SystemUsers)?;
-    if let Some(p) = &pin {
-        validate_pin(p)?;
-    }
-    let hash = pin.as_deref().map(password::hash);
+    let hash = pin.as_deref().map(hash_pin).transpose()?;
+    set_pin_hashed(db, actor, id, hash)
+}
+
+/// Như [`set_pin`] với PIN đã băm bằng [`hash_pin`] (`None` = xoá PIN).
+pub fn set_pin_hashed(
+    db: &mut Db,
+    actor: &Actor,
+    id: &str,
+    pin: Option<SecretHash>,
+) -> Result<UserInfo, CoreError> {
+    actor.require(Permission::SystemUsers)?;
+    let hash = pin.map(|h| h.0);
     db.write(actor, |ctx| {
         let before = get_user_info(ctx.tx, id)?;
         if is_owner_role(ctx.tx, &before.role_id)? {

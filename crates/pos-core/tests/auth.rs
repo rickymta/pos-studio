@@ -1272,3 +1272,120 @@ fn authenticate_throttles_writes_to_once_per_minute() {
     // Và hạn mới thực sự là now + 12h (phiên vẫn sống ở mốc 12h sau lần gọi này).
     auth_code(&mut db, &ids, &out.session_token, T0 + 61_000 + 11 * HOUR).unwrap();
 }
+
+// ===== Đăng nhập ba pha (argon2 ngoài khoá DB) =====
+
+fn failures(db: &Db, user: &str) -> i64 {
+    db.conn()
+        .query_row(
+            "SELECT COALESCE(MAX(failures), 0) FROM login_attempts WHERE username = ?1",
+            [user],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn login_finish_rejects_if_password_changed_between_phases() {
+    let (mut db, ids) = seeded_db();
+    let cred = pw();
+    let ch = session::login_begin(&db, &ids.device_token, "thu_ngan", &cred, T0).unwrap();
+    // Trong lúc argon2 đang chạy (ngoài khoá), chủ đổi mật khẩu của thu ngân.
+    let owner = actor_for(&db, &ids.owner_user_id);
+    users::set_password(&mut db, &owner, &ids.cashier_user_id, "matkhau456").unwrap();
+    assert!(session::login_verify(&ch, &cred));
+    let sessions_before = count(&db, "SELECT COUNT(*) FROM sessions");
+    let err = session::login_finish(&mut db, ch, true, T0).unwrap_err();
+    assert_eq!(err.code(), "INVALID_CREDENTIALS");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM sessions"), sessions_before);
+    assert_eq!(failures(&db, "thu_ngan"), 0);
+    // Mật khẩu mới đăng nhập được.
+    session::login(
+        &mut db,
+        &ids.device_token,
+        "thu_ngan",
+        Credential::Password("matkhau456".into()),
+        T0,
+    )
+    .unwrap();
+}
+
+#[test]
+fn login_finish_rejects_user_locked_between_phases() {
+    let (mut db, ids) = seeded_db();
+    let cred = pw();
+    let ch = session::login_begin(&db, &ids.device_token, "thu_ngan", &cred, T0).unwrap();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    users::update_user(
+        &mut db,
+        &owner,
+        &ids.cashier_user_id,
+        UserPatch {
+            active: Some(false),
+            ..UserPatch::default()
+        },
+    )
+    .unwrap();
+    let verified = session::login_verify(&ch, &cred);
+    let err = session::login_finish(&mut db, ch, verified, T0).unwrap_err();
+    assert_eq!(err.code(), "INVALID_CREDENTIALS");
+    assert_eq!(failures(&db, "thu_ngan"), 0);
+}
+
+#[test]
+fn login_finish_rechecks_lock() {
+    let (mut db, ids) = seeded_db();
+    let cred = pw();
+    let ch = session::login_begin(&db, &ids.device_token, "chu", &cred, T0).unwrap();
+    // Trong lúc đó, 5 lần sai khác cùng (thiết bị, tên đăng nhập).
+    for _ in 0..5 {
+        let _ = session::login(
+            &mut db,
+            &ids.device_token,
+            "chu",
+            Credential::Password("sai-mat-khau".into()),
+            T0,
+        );
+    }
+    let err = session::login_finish(&mut db, ch, true, T0 + 1000).unwrap_err();
+    assert_eq!(err.code(), "LOGIN_LOCKED");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM sessions"), 0);
+}
+
+#[test]
+fn failures_counted_via_finish() {
+    let (mut db, ids) = seeded_db();
+    let bad = Credential::Password("sai-mat-khau".into());
+    for i in 0..5 {
+        let ch = session::login_begin(&db, &ids.device_token, "thu_kho", &bad, T0).unwrap();
+        let verified = session::login_verify(&ch, &bad);
+        assert!(!verified);
+        let err = session::login_finish(&mut db, ch, verified, T0).unwrap_err();
+        assert_eq!(err.code(), "INVALID_CREDENTIALS");
+        assert_eq!(failures(&db, "thu_kho"), i + 1);
+    }
+    let err = session::login_begin(&db, &ids.device_token, "thu_kho", &pw(), T0).unwrap_err();
+    assert_eq!(err.code(), "LOGIN_LOCKED");
+}
+
+#[test]
+fn login_begin_writes_nothing_and_verify_handles_missing_hash() {
+    let (mut db, ids) = seeded_db();
+    // PIN chưa đặt, user không tồn tại, đầu vào quá dài: verify luôn false.
+    for (user, cred) in [
+        ("thu_ngan", Credential::Pin("1234".into())),
+        ("ghost", pw()),
+        ("chu", Credential::Password("a".repeat(129))),
+    ] {
+        let ch = session::login_begin(&db, &ids.device_token, user, &cred, T0).unwrap();
+        assert!(!session::login_verify(&ch, &cred), "{user}");
+    }
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM login_attempts"), 0);
+    let err = session::login_begin(&db, "token-sai", "chu", &pw(), T0).unwrap_err();
+    assert_eq!(err.code(), "UNAUTHENTICATED");
+    // Đúng mật khẩu: finish tạo phiên dùng được.
+    let ch = session::login_begin(&db, &ids.device_token, "chu", &pw(), T0).unwrap();
+    assert!(session::login_verify(&ch, &pw()));
+    let out = session::login_finish(&mut db, ch, true, T0).unwrap();
+    assert!(auth_code(&mut db, &ids, &out.session_token, T0).is_ok());
+}

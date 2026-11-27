@@ -18,7 +18,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Đăng nhập bằng mật khẩu hoặc PIN (đúng một trong hai).",
+        "summary": "Đăng nhập bằng mật khẩu hoặc PIN (đúng một trong hai). Argon2 chạy ngoài khoá DB:\nđọc hash (giữ khoá) → kiểm tra (không giữ khoá) → ghi kết quả (giữ khoá).",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -5227,7 +5227,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Tạo người dùng; cần quyền `system.users`.",
+        "summary": "Tạo người dùng; cần quyền `system.users`. Mật khẩu / PIN được băm ngoài khoá DB.",
         "operationId": "create",
         "requestBody": {
           "content": {

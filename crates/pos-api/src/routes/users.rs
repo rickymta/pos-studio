@@ -1,14 +1,15 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use pos_core::auth::users::{self, NewUser, UserPatch};
+use pos_core::auth::Permission;
+use pos_core::auth::users::{self, NewUserHashed, UserPatch};
 
-use crate::AppState;
 use crate::dto::{
     CreateUserRequest, SetPasswordRequest, SetPinRequest, UpdateUserRequest, UserDto,
 };
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, Auth};
+use crate::{AppState, blocking};
 
 /// Danh sách người dùng; cần quyền `system.users`.
 #[utoipa::path(
@@ -30,7 +31,7 @@ pub async fn list(
     Ok(Json(list.into_iter().map(Into::into).collect()))
 }
 
-/// Tạo người dùng; cần quyền `system.users`.
+/// Tạo người dùng; cần quyền `system.users`. Mật khẩu / PIN được băm ngoài khoá DB.
 #[utoipa::path(
     post,
     path = "/api/v1/users",
@@ -49,17 +50,27 @@ pub async fn create(
     Auth(actor): Auth,
     ApiJson(req): ApiJson<CreateUserRequest>,
 ) -> Result<(StatusCode, Json<UserDto>), ApiError> {
+    // Kiểm quyền trước (rẻ) để người không có quyền không bắt được máy chủ chạy argon2.
+    actor.require(Permission::SystemUsers)?;
+    let (password, pin) = (req.password, req.pin);
+    let (password, pin) = blocking(move || {
+        Ok::<_, pos_core::error::CoreError>((
+            users::hash_password(&password)?,
+            pin.as_deref().map(users::hash_pin).transpose()?,
+        ))
+    })
+    .await??;
     let user = state
         .db(move |db| {
-            users::create_user(
+            users::create_user_hashed(
                 db,
                 &actor,
-                NewUser {
+                NewUserHashed {
                     username: req.username,
                     display_name: req.display_name,
-                    password: req.password,
+                    password,
                     role_id: req.role_id,
-                    pin: req.pin,
+                    pin,
                 },
             )
         })
@@ -127,8 +138,10 @@ pub async fn set_password(
     Path(id): Path<String>,
     ApiJson(req): ApiJson<SetPasswordRequest>,
 ) -> Result<StatusCode, ApiError> {
+    actor.require(Permission::SystemUsers)?;
+    let hash = blocking(move || users::hash_password(&req.password)).await??;
     state
-        .db(move |db| users::set_password(db, &actor, &id, &req.password))
+        .db(move |db| users::set_password_hashed(db, &actor, &id, hash))
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -154,8 +167,10 @@ pub async fn set_pin(
     Path(id): Path<String>,
     ApiJson(req): ApiJson<SetPinRequest>,
 ) -> Result<Json<UserDto>, ApiError> {
+    actor.require(Permission::SystemUsers)?;
+    let hash = blocking(move || req.pin.as_deref().map(users::hash_pin).transpose()).await??;
     let user = state
-        .db(move |db| users::set_pin(db, &actor, &id, req.pin))
+        .db(move |db| users::set_pin_hashed(db, &actor, &id, hash))
         .await?;
     Ok(Json(user.into()))
 }

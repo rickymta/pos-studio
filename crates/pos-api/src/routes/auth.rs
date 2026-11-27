@@ -1,17 +1,17 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use pos_core::auth::session::{Credential, login as core_login, logout as core_logout};
+use pos_core::auth::session::{Credential, login_begin, login_finish, logout as core_logout};
 use pos_core::auth::users::get_user;
 use pos_core::error::CoreError;
 
-use crate::AppState;
 use crate::dto::{LoginRequest, LoginResponse, MeResponse, permission_keys};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, Auth, DeviceAuth, bearer_token};
-use crate::now_ms;
+use crate::{AppState, auth_flow, now_ms};
 
-/// Đăng nhập bằng mật khẩu hoặc PIN (đúng một trong hai).
+/// Đăng nhập bằng mật khẩu hoặc PIN (đúng một trong hai). Argon2 chạy ngoài khoá DB:
+/// đọc hash (giữ khoá) → kiểm tra (không giữ khoá) → ghi kết quả (giữ khoá).
 #[utoipa::path(
     post,
     path = "/api/v1/auth/login",
@@ -40,8 +40,13 @@ pub async fn login(
         }
     };
     let username = req.username;
+    let begin_cred = cred.clone();
+    let ch = state
+        .db(move |db| login_begin(db, &device_token, &username, &begin_cred, now_ms()))
+        .await?;
+    let verified = auth_flow::verify(ch.clone(), cred).await?;
     let out = state
-        .db(move |db| core_login(db, &device_token, &username, cred, now_ms()))
+        .db(move |db| login_finish(db, ch, verified, now_ms()))
         .await?;
     Ok(Json(out.into()))
 }

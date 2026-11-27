@@ -29,6 +29,7 @@ const LOCK_MS: i64 = 5 * 60 * 1000;
 pub(crate) const MAX_PASSWORD_LEN: usize = 128;
 const MAX_PIN_LEN: usize = 6;
 
+#[derive(Clone)]
 pub enum Credential {
     Password(String),
     Pin(String),
@@ -141,69 +142,145 @@ fn record_failure(
     Ok(())
 }
 
-/// `Some(user_id)` nếu thông tin đăng nhập đúng và user đang hoạt động.
-fn verify_credentials(
-    conn: &Connection,
-    username: &str,
-    cred: &Credential,
-) -> Result<Option<String>, CoreError> {
-    let row: Option<(String, String, Option<String>, bool)> = conn
-        .query_row(
-            "SELECT id, password_hash, pin_hash, active FROM users \
-             WHERE username = ?1 COLLATE NOCASE AND deleted_at IS NULL",
-            [username.trim()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .optional()?;
-    let secret = match cred {
-        Credential::Password(s) | Credential::Pin(s) => s.as_str(),
-    };
-    // User không tồn tại, bị khoá hoặc chưa đặt PIN: vẫn băm giả để cùng thời gian xử lý.
-    let stored = row.as_ref().filter(|u| u.3).and_then(|u| match cred {
-        Credential::Password(_) => Some(u.1.as_str()),
-        Credential::Pin(_) => u.2.as_deref(),
-    });
-    let verified = match stored {
-        Some(h) => password::verify(secret, h),
-        None => {
-            burn_verify(secret);
-            false
-        }
-    };
-    Ok(match row {
-        Some(u) if verified => Some(u.0),
-        _ => None,
-    })
+/// Kết quả pha 1 của đăng nhập ([`login_begin`]): đủ thông tin để kiểm tra mật khẩu / PIN mà
+/// không cần DB ([`login_verify`]), rồi ghi kết quả ([`login_finish`]). Nhờ vậy argon2 chạy
+/// ngoài khoá DB.
+#[derive(Debug, Clone)]
+pub struct LoginChallenge {
+    device_id: String,
+    /// Khoá đếm lần sai (tên đăng nhập đã chuẩn hoá).
+    key: String,
+    /// User có tên đăng nhập này, đang hoạt động và có hash tương ứng; `None` nếu không.
+    user_id: Option<String>,
+    /// Hash đang lưu lúc `login_begin` (mật khẩu hoặc PIN tuỳ `pin`).
+    stored_hash: Option<String>,
+    /// `true` khi đăng nhập bằng PIN.
+    pin: bool,
+    /// Đầu vào quá dài: từ chối luôn, không chạy argon2.
+    too_long: bool,
 }
 
-pub fn login(
-    db: &mut Db,
+/// Pha 1 (giữ khoá DB, rẻ): tìm thiết bị, kiểm tra khoá đăng nhập, đọc hash của user.
+/// Không băm gì.
+pub fn login_begin(
+    db: &Db,
     device_token: &str,
     username: &str,
-    cred: Credential,
+    cred: &Credential,
     now_ms: i64,
-) -> Result<LoginOutput, CoreError> {
+) -> Result<LoginChallenge, CoreError> {
     let conn = db.conn();
     let device_id = find_device(conn, device_token)?;
     let key = attempt_key(username);
     check_lock(conn, &device_id, &key, now_ms)?;
 
-    let too_long = match &cred {
-        Credential::Password(s) => s.chars().count() > MAX_PASSWORD_LEN,
-        Credential::Pin(s) => s.chars().count() > MAX_PIN_LEN,
+    let (too_long, pin) = match cred {
+        Credential::Password(s) => (s.chars().count() > MAX_PASSWORD_LEN, false),
+        Credential::Pin(s) => (s.chars().count() > MAX_PIN_LEN, true),
     };
-    let verified = if too_long {
+    let row: Option<(String, String, Option<String>, bool)> = if too_long {
         None
     } else {
-        verify_credentials(conn, username, &cred)?
+        conn.query_row(
+            "SELECT id, password_hash, pin_hash, active FROM users \
+             WHERE username = ?1 COLLATE NOCASE AND deleted_at IS NULL",
+            [username.trim()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?
     };
-    let Some(user_id) = verified else {
-        record_failure(conn, &device_id, &key, now_ms)?;
+    // User bị khoá hoặc chưa đặt PIN coi như không có hash (vẫn băm giả ở `login_verify`).
+    let (user_id, stored_hash) = match row {
+        Some((id, password_hash, pin_hash, true)) => {
+            let hash = if pin { pin_hash } else { Some(password_hash) };
+            match hash {
+                Some(h) => (Some(id), Some(h)),
+                None => (None, None),
+            }
+        }
+        _ => (None, None),
+    };
+    Ok(LoginChallenge {
+        device_id,
+        key,
+        user_id,
+        stored_hash,
+        pin,
+        too_long,
+    })
+}
+
+/// Pha 2 (thuần, không đụng DB, chạy ngoài khoá): kiểm tra mật khẩu / PIN bằng argon2.
+/// Không có hash (user không tồn tại, bị khoá, chưa đặt PIN) thì vẫn băm giả để cùng thời gian
+/// xử lý; đầu vào quá dài thì trả `false` ngay, không chạy argon2.
+pub fn login_verify(ch: &LoginChallenge, cred: &Credential) -> bool {
+    if ch.too_long {
+        return false;
+    }
+    let secret = match cred {
+        Credential::Password(s) | Credential::Pin(s) => s.as_str(),
+    };
+    match &ch.stored_hash {
+        Some(h) => password::verify(secret, h),
+        None => {
+            burn_verify(secret);
+            false
+        }
+    }
+}
+
+/// Pha 3 (giữ khoá DB): kiểm tra lại khoá đăng nhập; sai thì đếm lần sai; đúng thì chỉ tạo
+/// phiên nếu hash đang lưu vẫn là hash đã kiểm tra và user vẫn hoạt động (đổi mật khẩu / khoá
+/// user giữa hai pha → `INVALID_CREDENTIALS`, không đếm là sai).
+pub fn login_finish(
+    db: &mut Db,
+    ch: LoginChallenge,
+    verified: bool,
+    now_ms: i64,
+) -> Result<LoginOutput, CoreError> {
+    let conn = db.conn();
+    check_lock(conn, &ch.device_id, &ch.key, now_ms)?;
+    let user_id = match (&ch.user_id, verified) {
+        (Some(id), true) => id.clone(),
+        _ => {
+            record_failure(conn, &ch.device_id, &ch.key, now_ms)?;
+            return Err(CoreError::InvalidCredentials);
+        }
+    };
+    let revoked: Option<Option<String>> = conn
+        .query_row(
+            "SELECT revoked_at FROM devices WHERE id = ?1 AND deleted_at IS NULL",
+            [&ch.device_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match revoked {
+        None => return Err(CoreError::Unauthenticated),
+        Some(Some(_)) => return Err(CoreError::DeviceRevoked),
+        Some(None) => {}
+    }
+    let current: Option<(String, Option<String>, bool)> = conn
+        .query_row(
+            "SELECT password_hash, pin_hash, active FROM users \
+             WHERE id = ?1 AND deleted_at IS NULL",
+            [&user_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let still_valid = current.is_some_and(|(password_hash, pin_hash, active)| {
+        let now_hash = if ch.pin {
+            pin_hash
+        } else {
+            Some(password_hash)
+        };
+        active && now_hash.is_some() && now_hash == ch.stored_hash
+    });
+    if !still_valid {
         return Err(CoreError::InvalidCredentials);
-    };
+    }
     conn.execute(
         "DELETE FROM login_attempts WHERE device_id = ?1 AND username = ?2",
-        params![device_id, key],
+        params![ch.device_id, ch.key],
     )?;
 
     let token = new_token();
@@ -214,16 +291,16 @@ pub fn login(
         params![
             new_id(),
             user_id,
-            device_id,
+            ch.device_id,
             sha256_hex(&token),
             iso(now_ms),
             iso(now_ms + SESSION_IDLE_MS)
         ],
     )?;
-    touch_device(conn, &device_id, now_ms)?;
+    touch_device(conn, &ch.device_id, now_ms)?;
 
     let user = get_user_info(conn, &user_id)?;
-    let actor = roles::build_actor(conn, &user_id, &user.role_id, &device_id)?;
+    let actor = roles::build_actor(conn, &user_id, &user.role_id, &ch.device_id)?;
     let mut permissions: Vec<Permission> = actor.permissions.into_iter().collect();
     permissions.sort();
     Ok(LoginOutput {
@@ -231,6 +308,20 @@ pub fn login(
         user,
         permissions,
     })
+}
+
+/// Đăng nhập trọn gói (`login_begin` → `login_verify` → `login_finish`) trong một luồng, dùng
+/// khi không cần nhả khoá DB giữa các pha (test, công cụ).
+pub fn login(
+    db: &mut Db,
+    device_token: &str,
+    username: &str,
+    cred: Credential,
+    now_ms: i64,
+) -> Result<LoginOutput, CoreError> {
+    let ch = login_begin(db, device_token, username, &cred, now_ms)?;
+    let verified = login_verify(&ch, &cred);
+    login_finish(db, ch, verified, now_ms)
 }
 
 /// Xác thực phiên và dựng `Actor`. Phiên hết hạn, bị huỷ hoặc user bị khoá → `UNAUTHENTICATED`.

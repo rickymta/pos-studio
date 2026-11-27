@@ -54,6 +54,29 @@ impl AppState {
     }
 }
 
+/// Chạy việc nặng CPU (argon2) trên luồng chặn **không** lấy khoá DB, để các request khác
+/// vẫn dùng được DB trong lúc đó.
+pub async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| ApiError::internal(&e.to_string()))
+}
+
+/// Pha kiểm tra mật khẩu / PIN của đăng nhập, tách riêng để test gọi được.
+#[doc(hidden)]
+pub mod auth_flow {
+    use pos_core::auth::session::{Credential, LoginChallenge, login_verify};
+
+    use crate::error::ApiError;
+
+    /// Chạy argon2 (`login_verify`) trên luồng chặn, không giữ khoá DB.
+    pub async fn verify(ch: LoginChallenge, cred: Credential) -> Result<bool, ApiError> {
+        crate::blocking(move || login_verify(&ch, &cred)).await
+    }
+}
+
 /// Mili-giây Unix hiện tại.
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()

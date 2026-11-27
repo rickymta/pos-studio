@@ -458,3 +458,105 @@ async fn setup_rejected_from_non_loopback_peer() {
     let (status, _) = send(&router, Method::POST, "/api/v1/setup", Some(setup), &[v1()]).await;
     assert_eq!(status, StatusCode::OK);
 }
+
+// Cố ý giữ khoá DB qua `await`: chính là điều test cần chứng minh verify không cần khoá.
+#[allow(clippy::await_holding_lock)]
+#[tokio::test]
+async fn login_verifies_without_holding_db_mutex() {
+    use pos_core::auth::session::{Credential, login_begin};
+    use pos_core::testing::SEED_PASSWORD;
+
+    let app = TestApp::new();
+    let state = pos_api::AppState {
+        db: std::sync::Arc::clone(&app.db),
+        data_dir: app.data_dir.path().to_path_buf(),
+    };
+    let cred = Credential::Password(SEED_PASSWORD.into());
+    let (token, begin_cred) = (app.ids.device_token.clone(), cred.clone());
+    let ch = state
+        .db(move |db| login_begin(db, &token, "chu", &begin_cred, pos_api::now_ms()))
+        .await
+        .unwrap();
+    // Giữ khoá DB trong suốt lúc kiểm tra mật khẩu: nếu verify cần khoá thì sẽ treo.
+    let guard = app.db.lock().unwrap();
+    let verified = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        pos_api::auth_flow::verify(ch.clone(), cred),
+    )
+    .await
+    .expect("verify không được chờ khoá DB")
+    .unwrap();
+    assert!(verified);
+    let wrong = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        pos_api::auth_flow::verify(ch, Credential::Password("sai-mat-khau".into())),
+    )
+    .await
+    .expect("verify không được chờ khoá DB")
+    .unwrap();
+    assert!(!wrong);
+    drop(guard);
+}
+
+#[tokio::test]
+async fn login_password_and_pin_still_work_over_http() {
+    let app = TestApp::new();
+    let chu = app.login("chu").await;
+    let (status, me) = app
+        .call(Method::GET, "/api/v1/auth/me", None, Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["user"]["username"], "chu");
+
+    let (status, _) = app
+        .call(
+            Method::PUT,
+            &format!("/api/v1/users/{}/pin", app.ids.cashier_user_id),
+            Some(json!({"pin": "1234"})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let headers = [v1(), ("x-device-token", app.ids.device_token.clone())];
+    let (status, body) = send(
+        &app.router,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({"username": "thu_ngan", "pin": "1234"})),
+        &headers,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["session_token"].as_str().is_some());
+    assert_eq!(body["user"]["username"], "thu_ngan");
+
+    // PIN sai, mật khẩu sai: 401 như cũ; đổi mật khẩu qua API thì mật khẩu mới đăng nhập được.
+    let (status, body) = send(
+        &app.router,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({"username": "thu_ngan", "pin": "9999"})),
+        &headers,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["code"], "INVALID_CREDENTIALS");
+    let (status, _) = app
+        .call(
+            Method::PUT,
+            &format!("/api/v1/users/{}/password", app.ids.cashier_user_id),
+            Some(json!({"password": "matkhau456"})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(
+        &app.router,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({"username": "thu_ngan", "password": "matkhau456"})),
+        &headers,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
