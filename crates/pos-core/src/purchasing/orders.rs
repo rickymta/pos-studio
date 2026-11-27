@@ -1046,6 +1046,7 @@ pub fn complete(db: &mut Db, actor: &Actor, id: &str) -> Result<PurchaseOrder, C
                     ref_id: Some(&before.id),
                     partner_type: supplier.map(|_| "supplier"),
                     partner_id: supplier,
+                    shift_id: None,
                     note: format!("Thanh toán phiếu nhập {}", before.code),
                 },
             )?;
@@ -1195,6 +1196,7 @@ fn cancel_completed(ctx: &WriteCtx, o: &PurchaseOrder) -> Result<(), CoreError> 
                 ref_id: Some(&o.id),
                 partner_type: o.supplier_id.as_ref().map(|_| "supplier"),
                 partner_id: o.supplier_id.as_deref(),
+                shift_id: None,
                 note: format!("Hoàn tiền huỷ phiếu nhập {}", o.code),
             },
         )?;

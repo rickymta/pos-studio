@@ -189,6 +189,13 @@ impl Modify for SecuritySchemes {
         routes::stocktakes::cancel,
         routes::supplier_debt::pay,
         routes::supplier_debt::history,
+        routes::shifts::current,
+        routes::shifts::list,
+        routes::shifts::open,
+        routes::shifts::get,
+        routes::shifts::close,
+        routes::cash_entries::list,
+        routes::cash_entries::create,
         routes::imports::template,
         routes::imports::preview,
         routes::imports::commit,
@@ -284,6 +291,16 @@ impl Modify for SecuritySchemes {
         dto::CashEntryDto,
         dto::DebtEntryDto,
         dto::DebtPage,
+        dto::ShiftTotalsDto,
+        dto::ShiftDto,
+        dto::ShiftPage,
+        dto::OpenShiftRequest,
+        dto::CloseShiftRequest,
+        dto::CashSourceDto,
+        dto::ManualCashEntryRequest,
+        dto::CashBookEntryDto,
+        dto::CashTotalsDto,
+        dto::CashBookDto,
         dto::ImportFileRequest,
         dto::XlsxBytes,
         dto::ImportIssueDto,
@@ -332,8 +349,9 @@ async fn not_found() -> ApiError {
 
 pub fn build_router(state: AppState) -> Router {
     use routes::{
-        auth, categories, health, images, imports, industries, products, purchase_returns,
-        purchases, roles, sales, setup, stock, stocktakes, store, supplier_debt, suppliers, users,
+        auth, cash_entries, categories, health, images, imports, industries, products,
+        purchase_returns, purchases, roles, sales, setup, shifts, stock, stocktakes, store,
+        supplier_debt, suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -454,6 +472,14 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/suppliers/{id}/payments", post(supplier_debt::pay))
         .route("/api/v1/suppliers/{id}/debt", get(supplier_debt::history))
+        .route("/api/v1/shifts", get(shifts::list).post(shifts::open))
+        .route("/api/v1/shifts/current", get(shifts::current))
+        .route("/api/v1/shifts/{id}", get(shifts::get))
+        .route("/api/v1/shifts/{id}/close", post(shifts::close))
+        .route(
+            "/api/v1/cash-entries",
+            get(cash_entries::list).post(cash_entries::create),
+        )
         .route("/api/v1/imports/template.xlsx", get(imports::template))
         .route(
             "/api/v1/imports/preview",

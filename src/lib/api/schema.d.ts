@@ -75,6 +75,31 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/cash-entries': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Sổ quỹ: phiếu thu / chi theo bộ lọc (mới nhất trước), tổng thu chi trên cả bộ lọc và số dư
+     *     tiền mặt của quỹ cửa hàng. Cần `cash.view_all_shifts`; sổ của một ca thuộc két này chỉ cần
+     *     `cash.shift`.
+     */
+    get: operations['list'];
+    put?: never;
+    /**
+     * Lập phiếu thu / chi tay (`other_receipt` / `other_payment`); cần quyền `cash.entry`.
+     *     `source: shift` mà két chưa mở ca thì lỗi field `source`. Phiếu tay không huỷ được.
+     */
+    post: operations['create'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/categories': {
     parameters: {
       query?: never;
@@ -719,6 +744,84 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/shifts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Danh sách ca, mới mở trước. Cần `cash.shift`; thiếu `cash.view_all_shifts` thì chỉ thấy ca
+     *     của két này hoặc ca mình mở.
+     */
+    get: operations['list'];
+    put?: never;
+    /** Mở ca cho két này; cần quyền `cash.shift`. Két đã có ca mở thì lỗi field `shift`. */
+    post: operations['open'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/shifts/current': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Ca đang mở của két này (`null` nếu chưa mở ca); cần quyền `cash.shift`. */
+    get: operations['current'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/shifts/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Chi tiết một ca. Cần `cash.shift`; ca của két khác (không do mình mở) cần
+     *     `cash.view_all_shifts`.
+     */
+    get: operations['get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/shifts/{id}/close': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Chốt ca: tính tiền phải có, chênh lệch và nộp tiền về quỹ cửa hàng. Cần `cash.shift` trên
+     *     cùng két; ca của két khác cần thêm `cash.view_all_shifts`. Ca đã chốt thì lỗi field `status`.
+     */
+    post: operations['close'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/stock': {
     parameters: {
       query?: never;
@@ -1119,17 +1222,70 @@ export interface components {
       unit_id: string;
       unit_name: string;
     };
+    CashBookDto: {
+      items: components['schemas']['CashBookEntryDto'][];
+      /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
+      next_cursor?: string | null;
+      /**
+       * Format: int64
+       * @description Số dư tiền mặt của quỹ cửa hàng (mọi thời điểm, không theo bộ lọc).
+       */
+      store_fund_cash_balance: number;
+      /** @description Tổng trên toàn bộ bộ lọc (không theo trang). */
+      totals: components['schemas']['CashTotalsDto'];
+    };
+    CashBookEntryDto: {
+      /** Format: int64 */
+      amount: number;
+      category: string;
+      code: string;
+      /** @description UTC ISO. */
+      created_at: string;
+      /** @description `null` với phiếu lập trước M3. */
+      created_by_name?: string | null;
+      /** @description `YYYY-MM-DD` theo giờ máy. */
+      entry_date: string;
+      id: string;
+      /** @description `receipt` hoặc `payment`. */
+      kind: string;
+      method: components['schemas']['PayMethodDto'];
+      note: string;
+      partner_name?: string | null;
+      /** @description Mã chứng từ gốc; với `ref_type` `shift` là tên két và giờ mở ca. */
+      ref_code?: string | null;
+      ref_id?: string | null;
+      ref_type?: string | null;
+      /** @description `null` = quỹ cửa hàng. */
+      shift_id?: string | null;
+    };
     CashEntryDto: {
       /** Format: int64 */
       amount: number;
       category: string;
       code: string;
+      /** @description UTC ISO. */
+      created_at: string;
       /** @description `YYYY-MM-DD` theo giờ máy. */
       entry_date: string;
       id: string;
       /** @description `receipt` (phiếu thu) hoặc `payment` (phiếu chi). */
       kind: string;
       method: components['schemas']['PayMethodDto'];
+      note: string;
+      /** @description Ca của két; `null` = quỹ cửa hàng. */
+      shift_id?: string | null;
+    };
+    /** @enum {string} */
+    CashSourceDto: 'shift' | 'store_fund';
+    CashTotalsDto: {
+      /** Format: int64 */
+      payments_cash: number;
+      /** Format: int64 */
+      payments_transfer: number;
+      /** Format: int64 */
+      receipts_cash: number;
+      /** Format: int64 */
+      receipts_transfer: number;
     };
     CategoryDto: {
       id: string;
@@ -1138,6 +1294,20 @@ export interface components {
       parent_id?: string | null;
       /** Format: int64 */
       sort: number;
+    };
+    CloseShiftRequest: {
+      /**
+       * Format: int64
+       * @description Tiền đếm được trong két.
+       */
+      counted_cash: number;
+      /**
+       * Format: int64
+       * @description Số tiền nộp về quỹ cửa hàng, từ 0 đến `counted_cash`; mặc định 0.
+       */
+      handed_to_store_fund?: number;
+      /** @description Trống thì giữ ghi chú lúc mở ca. */
+      note?: string | null;
     };
     CreateCategoryRequest: {
       industry_id: string;
@@ -1369,6 +1539,24 @@ export interface components {
       qty_milli: number;
       status: components['schemas']['LotStatusDto'];
     };
+    /** @description Phiếu thu / chi lập tay. Không huỷ được: ghi sai thì lập phiếu ngược kèm ghi chú. */
+    ManualCashEntryRequest: {
+      /**
+       * Format: int64
+       * @description VND, lớn hơn 0.
+       */
+      amount: number;
+      /** @description `receipt` (phiếu thu) hoặc `payment` (phiếu chi). */
+      kind: string;
+      method: components['schemas']['PayMethodDto'];
+      /** @description Bắt buộc, tối đa 500 ký tự. */
+      note: string;
+      /** @description Bắt buộc khi `partner_type` là `customer` hoặc `supplier`. */
+      partner_id?: string | null;
+      /** @description `customer`, `supplier` hoặc `other`. */
+      partner_type?: string | null;
+      source: components['schemas']['CashSourceDto'];
+    };
     MeResponse: {
       /**
        * Format: int32
@@ -1377,6 +1565,14 @@ export interface components {
       discount_max_pct?: number | null;
       permissions: string[];
       user: components['schemas']['UserDto'];
+    };
+    OpenShiftRequest: {
+      note?: string | null;
+      /**
+       * Format: int64
+       * @description Tiền đầu ca trong két (VND, >= 0).
+       */
+      opening_cash: number;
     };
     /** @enum {string} */
     PayMethodDto: 'cash' | 'transfer';
@@ -1750,6 +1946,62 @@ export interface components {
       device_token: string;
       owner_user_id: string;
       store_id: string;
+    };
+    ShiftDto: {
+      /** @description `null` khi ca còn mở. */
+      closed_at?: string | null;
+      closed_by?: string | null;
+      closed_by_name?: string | null;
+      /** Format: int64 */
+      counted_cash?: number | null;
+      device_id: string;
+      device_name: string;
+      /**
+       * Format: int64
+       * @description `counted_cash − expected_cash`, có thể âm.
+       */
+      diff?: number | null;
+      /**
+       * Format: int64
+       * @description Tiền phải có lúc chốt ca; `null` khi ca còn mở.
+       */
+      expected_cash?: number | null;
+      /** Format: int64 */
+      handed_to_store_fund: number;
+      id: string;
+      note: string;
+      /** @description UTC ISO. */
+      opened_at: string;
+      opened_by?: string | null;
+      opened_by_name?: string | null;
+      /** Format: int64 */
+      opening_cash: number;
+      totals: components['schemas']['ShiftTotalsDto'];
+    };
+    ShiftPage: {
+      items: components['schemas']['ShiftDto'][];
+      /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
+      next_cursor?: string | null;
+    };
+    ShiftTotalsDto: {
+      /** Format: int64 */
+      cash_payments: number;
+      /** Format: int64 */
+      cash_receipts: number;
+      /**
+       * Format: int64
+       * @description Tiền mặt phải có: `opening_cash + cash_receipts − cash_payments`.
+       */
+      expected_cash: number;
+      /**
+       * Format: int64
+       * @description Số hoá đơn đã hoàn thành của ca.
+       */
+      invoice_count: number;
+      /** Format: int64 */
+      transfer_payments: number;
+      /** Format: int64 */
+      transfer_receipts: number;
     };
     /** @enum {string} */
     SizeParam: 'full' | 'thumb';
@@ -2125,6 +2377,121 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  list: {
+    parameters: {
+      query?: {
+        /** @description Ngày phiếu từ (giờ máy), `YYYY-MM-DD`. */
+        from?: string;
+        /** @description Ngày phiếu đến (giờ máy), `YYYY-MM-DD`. */
+        to?: string;
+        /** @description `all` (mặc định), `store` (quỹ cửa hàng) hoặc `shift` (một ca, cần `shift_id`). */
+        fund?: string;
+        /** @description ID ca khi `fund=shift`. */
+        shift_id?: string;
+        /** @description `receipt` hoặc `payment`. */
+        kind?: string;
+        method?: components['schemas']['PayMethodDto'];
+        category?: string;
+        /** @description `next_cursor` của trang trước. */
+        cursor?: string;
+        /** @description Số dòng mỗi trang, mặc định 50, tối đa 200. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CashBookDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  create: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ManualCashEntryRequest'];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CashEntryDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -4401,6 +4768,245 @@ export interface operations {
       };
       /** @description SETUP_ALREADY_DONE hoặc API_VERSION_MISMATCH */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  list: {
+    parameters: {
+      query?: {
+        device_id?: string;
+        /** @description Ngày mở ca từ (giờ máy), `YYYY-MM-DD`. */
+        from?: string;
+        /** @description Ngày mở ca đến (giờ máy), `YYYY-MM-DD`. */
+        to?: string;
+        /** @description `next_cursor` của trang trước. */
+        cursor?: string;
+        /** @description Số dòng mỗi trang, mặc định 50, tối đa 200. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShiftPage'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  open: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['OpenShiftRequest'];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShiftDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  current: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': null | components['schemas']['ShiftDto'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description ID ca */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShiftDto'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  close: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description ID ca */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CloseShiftRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShiftDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
         headers: {
           [name: string]: unknown;
         };

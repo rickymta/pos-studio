@@ -5,7 +5,9 @@ use pos_core::auth::session::LoginOutput;
 use pos_core::auth::setup::SetupOutput;
 use pos_core::auth::users::UserInfo;
 use pos_core::auth::{Actor, Permission};
-use pos_core::cash::{CashEntry, PayMethod};
+use pos_core::cash::book::{CashBook, CashBookEntry};
+use pos_core::cash::shifts::Shift;
+use pos_core::cash::{CashEntry, CashSource, PayMethod};
 use pos_core::catalog::Page;
 use pos_core::catalog::categories::Category;
 use pos_core::catalog::industries::Industry;
@@ -1409,6 +1411,11 @@ pub struct CashEntryDto {
     pub category: String,
     /// `YYYY-MM-DD` theo giờ máy.
     pub entry_date: String,
+    /// Ca của két; `null` = quỹ cửa hàng.
+    pub shift_id: Option<String>,
+    pub note: String,
+    /// UTC ISO.
+    pub created_at: String,
 }
 
 impl From<CashEntry> for CashEntryDto {
@@ -1421,6 +1428,230 @@ impl From<CashEntry> for CashEntryDto {
             amount: e.amount,
             category: e.category,
             entry_date: e.entry_date,
+            shift_id: e.shift_id,
+            note: e.note,
+            created_at: e.created_at,
+        }
+    }
+}
+
+// ===== Ca và sổ quỹ =====
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShiftTotalsDto {
+    pub cash_receipts: i64,
+    pub cash_payments: i64,
+    pub transfer_receipts: i64,
+    pub transfer_payments: i64,
+    /// Số hoá đơn đã hoàn thành của ca.
+    pub invoice_count: i64,
+    /// Tiền mặt phải có: `opening_cash + cash_receipts − cash_payments`.
+    pub expected_cash: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShiftDto {
+    pub id: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub opened_by: Option<String>,
+    pub opened_by_name: Option<String>,
+    /// UTC ISO.
+    pub opened_at: String,
+    pub opening_cash: i64,
+    pub closed_by: Option<String>,
+    pub closed_by_name: Option<String>,
+    /// `null` khi ca còn mở.
+    pub closed_at: Option<String>,
+    /// Tiền phải có lúc chốt ca; `null` khi ca còn mở.
+    pub expected_cash: Option<i64>,
+    pub counted_cash: Option<i64>,
+    /// `counted_cash − expected_cash`, có thể âm.
+    pub diff: Option<i64>,
+    pub handed_to_store_fund: i64,
+    pub note: String,
+    pub totals: ShiftTotalsDto,
+}
+
+impl From<Shift> for ShiftDto {
+    fn from(s: Shift) -> Self {
+        let t = s.totals;
+        ShiftDto {
+            id: s.id,
+            device_id: s.device_id,
+            device_name: s.device_name,
+            opened_by: s.opened_by,
+            opened_by_name: s.opened_by_name,
+            opened_at: s.opened_at,
+            opening_cash: s.opening_cash,
+            closed_by: s.closed_by,
+            closed_by_name: s.closed_by_name,
+            closed_at: s.closed_at,
+            expected_cash: s.expected_cash,
+            counted_cash: s.counted_cash,
+            diff: s.diff,
+            handed_to_store_fund: s.handed_to_store_fund,
+            note: s.note,
+            totals: ShiftTotalsDto {
+                cash_receipts: t.cash_receipts,
+                cash_payments: t.cash_payments,
+                transfer_receipts: t.transfer_receipts,
+                transfer_payments: t.transfer_payments,
+                invoice_count: t.invoice_count,
+                expected_cash: t.expected_cash,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShiftPage {
+    pub items: Vec<ShiftDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<Shift>> for ShiftPage {
+    fn from(p: Page<Shift>) -> Self {
+        ShiftPage {
+            items: p.items.into_iter().map(Into::into).collect(),
+            next_cursor: p.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct OpenShiftRequest {
+    /// Tiền đầu ca trong két (VND, >= 0).
+    pub opening_cash: i64,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CloseShiftRequest {
+    /// Tiền đếm được trong két.
+    pub counted_cash: i64,
+    /// Số tiền nộp về quỹ cửa hàng, từ 0 đến `counted_cash`; mặc định 0.
+    #[serde(default)]
+    pub handed_to_store_fund: i64,
+    /// Trống thì giữ ghi chú lúc mở ca.
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CashSourceDto {
+    /// Ca đang mở của két (thiết bị đang gọi).
+    Shift,
+    /// Quỹ cửa hàng.
+    StoreFund,
+}
+
+impl From<CashSourceDto> for CashSource {
+    fn from(s: CashSourceDto) -> Self {
+        match s {
+            CashSourceDto::Shift => CashSource::Shift,
+            CashSourceDto::StoreFund => CashSource::StoreFund,
+        }
+    }
+}
+
+/// Phiếu thu / chi lập tay. Không huỷ được: ghi sai thì lập phiếu ngược kèm ghi chú.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ManualCashEntryRequest {
+    /// `receipt` (phiếu thu) hoặc `payment` (phiếu chi).
+    pub kind: String,
+    pub method: PayMethodDto,
+    /// VND, lớn hơn 0.
+    pub amount: i64,
+    pub source: CashSourceDto,
+    /// `customer`, `supplier` hoặc `other`.
+    pub partner_type: Option<String>,
+    /// Bắt buộc khi `partner_type` là `customer` hoặc `supplier`.
+    pub partner_id: Option<String>,
+    /// Bắt buộc, tối đa 500 ký tự.
+    pub note: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CashBookEntryDto {
+    pub id: String,
+    pub code: String,
+    /// `receipt` hoặc `payment`.
+    pub kind: String,
+    pub method: PayMethodDto,
+    pub amount: i64,
+    pub category: String,
+    /// `YYYY-MM-DD` theo giờ máy.
+    pub entry_date: String,
+    /// UTC ISO.
+    pub created_at: String,
+    /// `null` = quỹ cửa hàng.
+    pub shift_id: Option<String>,
+    pub ref_type: Option<String>,
+    pub ref_id: Option<String>,
+    /// Mã chứng từ gốc; với `ref_type` `shift` là tên két và giờ mở ca.
+    pub ref_code: Option<String>,
+    pub partner_name: Option<String>,
+    pub note: String,
+    /// `null` với phiếu lập trước M3.
+    pub created_by_name: Option<String>,
+}
+
+impl From<CashBookEntry> for CashBookEntryDto {
+    fn from(e: CashBookEntry) -> Self {
+        CashBookEntryDto {
+            id: e.id,
+            code: e.code,
+            kind: e.kind.as_str().to_string(),
+            method: e.method.into(),
+            amount: e.amount,
+            category: e.category,
+            entry_date: e.entry_date,
+            created_at: e.created_at,
+            shift_id: e.shift_id,
+            ref_type: e.ref_type,
+            ref_id: e.ref_id,
+            ref_code: e.ref_code,
+            partner_name: e.partner_name,
+            note: e.note,
+            created_by_name: e.created_by_name,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CashTotalsDto {
+    pub receipts_cash: i64,
+    pub payments_cash: i64,
+    pub receipts_transfer: i64,
+    pub payments_transfer: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CashBookDto {
+    pub items: Vec<CashBookEntryDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+    /// Tổng trên toàn bộ bộ lọc (không theo trang).
+    pub totals: CashTotalsDto,
+    /// Số dư tiền mặt của quỹ cửa hàng (mọi thời điểm, không theo bộ lọc).
+    pub store_fund_cash_balance: i64,
+}
+
+impl From<CashBook> for CashBookDto {
+    fn from(b: CashBook) -> Self {
+        let t = b.totals;
+        CashBookDto {
+            items: b.page.items.into_iter().map(Into::into).collect(),
+            next_cursor: b.page.next_cursor,
+            totals: CashTotalsDto {
+                receipts_cash: t.receipts_cash,
+                payments_cash: t.payments_cash,
+                receipts_transfer: t.receipts_transfer,
+                payments_transfer: t.payments_transfer,
+            },
+            store_fund_cash_balance: b.store_fund_cash_balance,
         }
     }
 }

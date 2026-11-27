@@ -1,0 +1,406 @@
+//! Ca bán hàng theo két (thiết bị). Mỗi thiết bị có tối đa một ca mở; nhiều thu ngân dùng
+//! chung ca của két (S20).
+//!
+//! Quyền: mở / chốt / xem ca cần `cash.shift`. Thiếu `cash.view_all_shifts` thì chỉ thấy ca của
+//! thiết bị mình hoặc ca mình mở, và chỉ chốt được ca của thiết bị mình.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::json;
+
+use super::{CashKind, MAX_MONEY, NewCashEntry, PayMethod, open_shift_id, record};
+use crate::audit;
+use crate::auth::{Actor, Permission};
+use crate::catalog::{DEFAULT_PAGE_LIMIT, Page, clamp_limit, decode_cursor, encode_cursor};
+use crate::db::{Db, WriteCtx};
+use crate::error::CoreError;
+use crate::ids::new_id;
+use crate::inventory::ledger::valid_date;
+
+/// Tổng tiền của ca (không tính phiếu nộp quỹ lúc chốt ca).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ShiftTotals {
+    pub cash_receipts: i64,
+    pub cash_payments: i64,
+    pub transfer_receipts: i64,
+    pub transfer_payments: i64,
+    /// Số hoá đơn `completed` của ca.
+    pub invoice_count: i64,
+    /// `opening_cash + cash_receipts − cash_payments`.
+    pub expected_cash: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shift {
+    pub id: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub opened_by: Option<String>,
+    pub opened_by_name: Option<String>,
+    pub opened_at: String,
+    pub opening_cash: i64,
+    pub closed_by: Option<String>,
+    pub closed_by_name: Option<String>,
+    pub closed_at: Option<String>,
+    /// Chốt lúc đóng ca; `None` khi ca còn mở.
+    pub expected_cash: Option<i64>,
+    pub counted_cash: Option<i64>,
+    /// `counted − expected`, có thể âm.
+    pub diff: Option<i64>,
+    pub handed_to_store_fund: i64,
+    pub note: String,
+    pub totals: ShiftTotals,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OpenShift {
+    /// Tiền đầu ca trong két, VND `0..=MAX`.
+    pub opening_cash: i64,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CloseShift {
+    /// Tiền đếm được trong két.
+    pub counted_cash: i64,
+    /// Số tiền nộp về quỹ cửa hàng, `0..=counted_cash`.
+    pub handed_to_store_fund: i64,
+    /// Trống thì giữ ghi chú lúc mở ca.
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ShiftQuery {
+    pub device_id: Option<String>,
+    /// Ngày mở ca (giờ máy) từ, `YYYY-MM-DD`.
+    pub from: Option<String>,
+    /// Ngày mở ca (giờ máy) đến, `YYYY-MM-DD`.
+    pub to: Option<String>,
+    pub cursor: Option<String>,
+    pub limit: i64,
+}
+
+const COLS: &str = "s.id, s.device_id, d.name, s.opened_by, ou.display_name, s.opened_at, \
+     s.opening_cash, s.closed_by, cu.display_name, s.closed_at, s.expected_cash, \
+     s.counted_cash, s.diff, s.handed_to_store_fund, s.note";
+
+const FROM: &str = "FROM shifts s JOIN devices d ON d.id = s.device_id \
+     LEFT JOIN users ou ON ou.id = s.opened_by \
+     LEFT JOIN users cu ON cu.id = s.closed_by";
+
+fn row(r: &rusqlite::Row) -> rusqlite::Result<Shift> {
+    Ok(Shift {
+        id: r.get(0)?,
+        device_id: r.get(1)?,
+        device_name: r.get(2)?,
+        opened_by: r.get(3)?,
+        opened_by_name: r.get(4)?,
+        opened_at: r.get(5)?,
+        opening_cash: r.get(6)?,
+        closed_by: r.get(7)?,
+        closed_by_name: r.get(8)?,
+        closed_at: r.get(9)?,
+        expected_cash: r.get(10)?,
+        counted_cash: r.get(11)?,
+        diff: r.get(12)?,
+        handed_to_store_fund: r.get(13)?,
+        note: r.get(14)?,
+        totals: ShiftTotals::default(),
+    })
+}
+
+/// Tổng tiền theo phiếu của ca. Phiếu nộp quỹ lúc chốt ca (`fund_transfer`, `ref_type`
+/// `shift`) không tính, để `expected_cash` của ca đã chốt vẫn đúng như lúc chốt.
+pub(crate) fn totals(
+    conn: &Connection,
+    shift_id: &str,
+    opening_cash: i64,
+) -> Result<ShiftTotals, CoreError> {
+    let (cash_receipts, cash_payments, transfer_receipts, transfer_payments): (i64, i64, i64, i64) =
+        conn.query_row(
+            "SELECT \
+           COALESCE(SUM(CASE WHEN kind = 'receipt' AND method = 'cash' THEN amount END), 0), \
+           COALESCE(SUM(CASE WHEN kind = 'payment' AND method = 'cash' THEN amount END), 0), \
+           COALESCE(SUM(CASE WHEN kind = 'receipt' AND method = 'transfer' THEN amount END), 0), \
+           COALESCE(SUM(CASE WHEN kind = 'payment' AND method = 'transfer' THEN amount END), 0) \
+         FROM cash_entries WHERE shift_id = ?1 AND deleted_at IS NULL \
+         AND NOT (category = 'fund_transfer' AND ref_type = 'shift' AND ref_id = ?1)",
+            [shift_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+    let invoice_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM invoices WHERE shift_id = ?1 AND status = 'completed' \
+         AND deleted_at IS NULL",
+        [shift_id],
+        |r| r.get(0),
+    )?;
+    Ok(ShiftTotals {
+        cash_receipts,
+        cash_payments,
+        transfer_receipts,
+        transfer_payments,
+        invoice_count,
+        expected_cash: opening_cash + cash_receipts - cash_payments,
+    })
+}
+
+fn load(conn: &Connection, id: &str) -> Result<Shift, CoreError> {
+    let mut s = conn
+        .query_row(
+            &format!("SELECT {COLS} {FROM} WHERE s.id = ?1 AND s.deleted_at IS NULL"),
+            [id],
+            row,
+        )
+        .optional()?
+        .ok_or(CoreError::NotFound)?;
+    s.totals = totals(conn, &s.id, s.opening_cash)?;
+    Ok(s)
+}
+
+fn can_see(actor: &Actor, s: &Shift) -> bool {
+    actor.permissions.contains(&Permission::CashViewAllShifts)
+        || s.device_id == actor.device_id
+        || (s.opened_by.is_some() && s.opened_by == actor.user_id)
+}
+
+fn audit_json(s: &Shift) -> serde_json::Value {
+    json!({
+        "device_id": s.device_id,
+        "opened_at": s.opened_at,
+        "opening_cash": s.opening_cash,
+        "closed_at": s.closed_at,
+        "expected_cash": s.expected_cash,
+        "counted_cash": s.counted_cash,
+        "diff": s.diff,
+        "handed_to_store_fund": s.handed_to_store_fund,
+        "note": s.note,
+    })
+}
+
+fn clean_note(note: &str) -> Result<String, CoreError> {
+    let note = note.trim();
+    if note.chars().count() > 500 {
+        return Err(CoreError::validation("note", "tối đa 500 ký tự"));
+    }
+    Ok(note.to_string())
+}
+
+/// Ca đang mở của thiết bị actor; cần `cash.shift`.
+pub fn current(db: &Db, actor: &Actor) -> Result<Option<Shift>, CoreError> {
+    actor.require(Permission::CashShift)?;
+    match open_shift_id(db.conn(), &actor.device_id)? {
+        Some(id) => Ok(Some(load(db.conn(), &id)?)),
+        None => Ok(None),
+    }
+}
+
+/// Mở ca cho két (thiết bị) của actor; két đã có ca mở thì lỗi field `shift`.
+pub fn open(db: &mut Db, actor: &Actor, input: OpenShift) -> Result<Shift, CoreError> {
+    actor.require(Permission::CashShift)?;
+    if !(0..=MAX_MONEY).contains(&input.opening_cash) {
+        return Err(CoreError::validation(
+            "opening_cash",
+            "số tiền phải trong khoảng 0 đến 1.000.000.000.000",
+        ));
+    }
+    let note = clean_note(&input.note)?;
+    let id = db.write(actor, |ctx| open_tx(ctx, input.opening_cash, &note))?;
+    load(db.conn(), &id)
+}
+
+fn open_tx(ctx: &WriteCtx, opening_cash: i64, note: &str) -> Result<String, CoreError> {
+    if open_shift_id(ctx.tx, &ctx.actor.device_id)?.is_some() {
+        return Err(CoreError::validation("shift", "quầy đã có ca đang mở"));
+    }
+    let id = new_id();
+    let s = ctx.stamp();
+    ctx.tx.execute(
+        "INSERT INTO shifts(id, store_id, created_at, updated_at, row_version, \
+         updated_by_device, device_id, opened_by, opened_at, opening_cash, note) \
+         VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?3, ?8, ?9)",
+        params![
+            id,
+            ctx.store_id,
+            s.now,
+            s.row_version,
+            s.device_id,
+            ctx.actor.device_id,
+            ctx.actor.user_id,
+            opening_cash,
+            note
+        ],
+    )?;
+    let after = load(ctx.tx, &id)?;
+    audit::record(
+        ctx,
+        "shift.open",
+        "shift",
+        &id,
+        None,
+        Some(audit_json(&after)),
+    )?;
+    Ok(id)
+}
+
+/// Chốt ca: tính tiền phải có, chênh lệch, và nộp `handed_to_store_fund` về quỹ cửa hàng
+/// (PC `fund_transfer` của ca + PT `fund_transfer` của quỹ). Người có `cash.shift` trên cùng
+/// thiết bị chốt được; khác thiết bị cần `cash.view_all_shifts`.
+pub fn close(db: &mut Db, actor: &Actor, id: &str, input: CloseShift) -> Result<Shift, CoreError> {
+    actor.require(Permission::CashShift)?;
+    if !(0..=MAX_MONEY).contains(&input.counted_cash) {
+        return Err(CoreError::validation(
+            "counted_cash",
+            "số tiền phải trong khoảng 0 đến 1.000.000.000.000",
+        ));
+    }
+    if !(0..=input.counted_cash).contains(&input.handed_to_store_fund) {
+        return Err(CoreError::validation(
+            "handed_to_store_fund",
+            "số tiền nộp quỹ phải từ 0 đến số tiền đếm được",
+        ));
+    }
+    let note = clean_note(&input.note)?;
+    db.write(actor, |ctx| {
+        let before = load(ctx.tx, id)?;
+        if before.device_id != actor.device_id {
+            actor.require(Permission::CashViewAllShifts)?;
+        }
+        if before.closed_at.is_some() {
+            return Err(CoreError::validation("status", "ca đã chốt"));
+        }
+        let expected = before.totals.expected_cash;
+        let diff = input.counted_cash - expected;
+        let handed = input.handed_to_store_fund;
+        let note = if note.is_empty() {
+            before.note.clone()
+        } else {
+            note.clone()
+        };
+        let s = ctx.stamp();
+        ctx.tx.execute(
+            "UPDATE shifts SET closed_by = ?1, closed_at = ?2, expected_cash = ?3, \
+             counted_cash = ?4, diff = ?5, handed_to_store_fund = ?6, note = ?7, \
+             updated_at = ?2, row_version = ?8, updated_by_device = ?9 WHERE id = ?10",
+            params![
+                actor.user_id,
+                s.now,
+                expected,
+                input.counted_cash,
+                diff,
+                handed,
+                note,
+                s.row_version,
+                s.device_id,
+                id
+            ],
+        )?;
+        if handed > 0 {
+            let label = format!("Nộp tiền ca {} về quỹ cửa hàng", before.device_name);
+            for (kind, shift_id) in [(CashKind::Payment, Some(id)), (CashKind::Receipt, None)] {
+                record(
+                    ctx,
+                    NewCashEntry {
+                        kind,
+                        method: PayMethod::Cash,
+                        amount: handed,
+                        category: "fund_transfer",
+                        ref_type: Some("shift"),
+                        ref_id: Some(id),
+                        partner_type: None,
+                        partner_id: None,
+                        shift_id,
+                        note: label.clone(),
+                    },
+                )?;
+            }
+        }
+        let after = load(ctx.tx, id)?;
+        audit::record(
+            ctx,
+            "shift.close",
+            "shift",
+            id,
+            Some(audit_json(&before)),
+            Some(audit_json(&after)),
+        )
+    })?;
+    load(db.conn(), id)
+}
+
+/// Chi tiết một ca (xem quyền đọc ở đầu module).
+pub fn get(db: &Db, actor: &Actor, id: &str) -> Result<Shift, CoreError> {
+    if !actor.permissions.contains(&Permission::CashViewAllShifts) {
+        actor.require(Permission::CashShift)?;
+    }
+    let s = load(db.conn(), id)?;
+    if !can_see(actor, &s) {
+        return Err(CoreError::PermissionDenied {
+            permission: Permission::CashViewAllShifts.as_str().to_string(),
+        });
+    }
+    Ok(s)
+}
+
+/// Danh sách ca mới mở trước, phân trang bằng cursor `(opened_at, id)`.
+pub fn list(db: &Db, actor: &Actor, q: ShiftQuery) -> Result<Page<Shift>, CoreError> {
+    let all = actor.permissions.contains(&Permission::CashViewAllShifts);
+    if !all {
+        actor.require(Permission::CashShift)?;
+    }
+    for (field, v) in [("from", &q.from), ("to", &q.to)] {
+        if let Some(d) = v
+            && !valid_date(d)
+        {
+            return Err(CoreError::validation(field, "ngày phải dạng YYYY-MM-DD"));
+        }
+    }
+    let limit = if q.limit <= 0 {
+        DEFAULT_PAGE_LIMIT
+    } else {
+        clamp_limit(q.limit)
+    };
+    let after = q.cursor.as_deref().map(decode_cursor).transpose()?;
+    let (after_at, after_id) = match &after {
+        Some((t, i)) => (Some(t.as_str()), Some(i.as_str())),
+        None => (None, None),
+    };
+    let (mine_device, mine_user) = if all {
+        (None, None)
+    } else {
+        (Some(actor.device_id.as_str()), actor.user_id.as_deref())
+    };
+    let conn = db.conn();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLS} {FROM} WHERE s.deleted_at IS NULL \
+         AND (?1 IS NULL OR s.device_id = ?1) \
+         AND (?2 IS NULL OR date(s.opened_at, 'localtime') >= ?2) \
+         AND (?3 IS NULL OR date(s.opened_at, 'localtime') <= ?3) \
+         AND (?4 IS NULL OR s.device_id = ?4 OR s.opened_by = ?5) \
+         AND (?6 IS NULL OR (s.opened_at, s.id) < (?6, ?7)) \
+         ORDER BY s.opened_at DESC, s.id DESC LIMIT ?8"
+    ))?;
+    let mut items: Vec<Shift> = stmt
+        .query_map(
+            params![
+                q.device_id,
+                q.from,
+                q.to,
+                mine_device,
+                mine_user,
+                after_at,
+                after_id,
+                limit + 1
+            ],
+            row,
+        )?
+        .collect::<Result<_, _>>()?;
+    let next_cursor = if items.len() as i64 > limit {
+        items.truncate(limit as usize);
+        items.last().map(|s| encode_cursor(&s.opened_at, &s.id))
+    } else {
+        None
+    };
+    for s in &mut items {
+        s.totals = totals(conn, &s.id, s.opening_cash)?;
+    }
+    Ok(Page { items, next_cursor })
+}

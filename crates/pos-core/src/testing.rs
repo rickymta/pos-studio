@@ -121,3 +121,45 @@ pub fn post_for_test(
     db.write(actor, |ctx| crate::inventory::ledger::post(ctx, &m))
         .expect("post kho")
 }
+
+/// Thêm một thiết bị quầy (`counter`) và trả `id`. Token không dùng được để đăng nhập.
+pub fn add_device(db: &mut Db, name: &str) -> String {
+    let main: String = db
+        .conn()
+        .query_row("SELECT id FROM devices WHERE kind = 'main'", [], |r| {
+            r.get(0)
+        })
+        .expect("thiết bị chính");
+    let id = new_id();
+    db.write(&Actor::system(main), |ctx| {
+        let s = ctx.stamp();
+        ctx.tx.execute(
+            "INSERT INTO devices(id, store_id, created_at, updated_at, row_version, \
+             updated_by_device, name, kind, token_hash) \
+             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, 'counter', ?7)",
+            params![
+                id,
+                ctx.store_id,
+                s.now,
+                s.row_version,
+                s.device_id,
+                name,
+                format!("test-{id}")
+            ],
+        )?;
+        Ok(())
+    })
+    .expect("thêm thiết bị");
+    id
+}
+
+/// Như [`actor_for`] nhưng trên thiết bị `device_id`.
+pub fn actor_on(db: &Db, user_id: &str, device_id: &str) -> Actor {
+    let role_id: String = db
+        .conn()
+        .query_row("SELECT role_id FROM users WHERE id = ?1", [user_id], |r| {
+            r.get(0)
+        })
+        .expect("user");
+    build_actor(db.conn(), user_id, &role_id, device_id).expect("dựng actor")
+}

@@ -218,6 +218,222 @@
         ]
       }
     },
+    "/api/v1/cash-entries": {
+      "get": {
+        "tags": [
+          "cash"
+        ],
+        "summary": "Sổ quỹ: phiếu thu / chi theo bộ lọc (mới nhất trước), tổng thu chi trên cả bộ lọc và số dư\ntiền mặt của quỹ cửa hàng. Cần `cash.view_all_shifts`; sổ của một ca thuộc két này chỉ cần\n`cash.shift`.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày phiếu từ (giờ máy), `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày phiếu đến (giờ máy), `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fund",
+            "in": "query",
+            "description": "`all` (mặc định), `store` (quỹ cửa hàng) hoặc `shift` (một ca, cần `shift_id`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shift_id",
+            "in": "query",
+            "description": "ID ca khi `fund=shift`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`receipt` hoặc `payment`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "method",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PayMethodDto"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashBookDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "cash"
+        ],
+        "summary": "Lập phiếu thu / chi tay (`other_receipt` / `other_payment`); cần quyền `cash.entry`.\n`source: shift` mà két chưa mở ca thì lỗi field `source`. Phiếu tay không huỷ được.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualCashEntryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashEntryDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/categories": {
       "get": {
         "tags": [
@@ -3624,6 +3840,390 @@
         ]
       }
     },
+    "/api/v1/shifts": {
+      "get": {
+        "tags": [
+          "cash"
+        ],
+        "summary": "Danh sách ca, mới mở trước. Cần `cash.shift`; thiếu `cash.view_all_shifts` thì chỉ thấy ca\ncủa két này hoặc ca mình mở.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày mở ca từ (giờ máy), `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày mở ca đến (giờ máy), `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "cash"
+        ],
+        "summary": "Mở ca cho két này; cần quyền `cash.shift`. Két đã có ca mở thì lỗi field `shift`.",
+        "operationId": "open",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenShiftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/shifts/current": {
+      "get": {
+        "tags": [
+          "cash"
+        ],
+        "summary": "Ca đang mở của két này (`null` nếu chưa mở ca); cần quyền `cash.shift`.",
+        "operationId": "current",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ShiftDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/shifts/{id}": {
+      "get": {
+        "tags": [
+          "cash"
+        ],
+        "summary": "Chi tiết một ca. Cần `cash.shift`; ca của két khác (không do mình mở) cần\n`cash.view_all_shifts`.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID ca",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/shifts/{id}/close": {
+      "post": {
+        "tags": [
+          "cash"
+        ],
+        "summary": "Chốt ca: tính tiền phải có, chênh lệch và nộp tiền về quỹ cửa hàng. Cần `cash.shift` trên\ncùng két; ca của két khác cần thêm `cash.view_all_shifts`. Ca đã chốt thì lỗi field `status`.",
+        "operationId": "close",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID ca",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseShiftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/stock": {
       "get": {
         "tags": [
@@ -5665,7 +6265,39 @@
           }
         }
       },
-      "CashEntryDto": {
+      "CashBookDto": {
+        "type": "object",
+        "required": [
+          "items",
+          "totals",
+          "store_fund_cash_balance"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CashBookEntryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          },
+          "store_fund_cash_balance": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số dư tiền mặt của quỹ cửa hàng (mọi thời điểm, không theo bộ lọc)."
+          },
+          "totals": {
+            "$ref": "#/components/schemas/CashTotalsDto",
+            "description": "Tổng trên toàn bộ bộ lọc (không theo trang)."
+          }
+        }
+      },
+      "CashBookEntryDto": {
         "type": "object",
         "required": [
           "id",
@@ -5674,7 +6306,9 @@
           "method",
           "amount",
           "category",
-          "entry_date"
+          "entry_date",
+          "created_at",
+          "note"
         ],
         "properties": {
           "amount": {
@@ -5686,6 +6320,96 @@
           },
           "code": {
             "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "UTC ISO."
+          },
+          "created_by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` với phiếu lập trước M3."
+          },
+          "entry_date": {
+            "type": "string",
+            "description": "`YYYY-MM-DD` theo giờ máy."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`receipt` hoặc `payment`."
+          },
+          "method": {
+            "$ref": "#/components/schemas/PayMethodDto"
+          },
+          "note": {
+            "type": "string"
+          },
+          "partner_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Mã chứng từ gốc; với `ref_type` `shift` là tên két và giờ mở ca."
+          },
+          "ref_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shift_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` = quỹ cửa hàng."
+          }
+        }
+      },
+      "CashEntryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "kind",
+          "method",
+          "amount",
+          "category",
+          "entry_date",
+          "note",
+          "created_at"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "category": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "UTC ISO."
           },
           "entry_date": {
             "type": "string",
@@ -5700,6 +6424,50 @@
           },
           "method": {
             "$ref": "#/components/schemas/PayMethodDto"
+          },
+          "note": {
+            "type": "string"
+          },
+          "shift_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ca của két; `null` = quỹ cửa hàng."
+          }
+        }
+      },
+      "CashSourceDto": {
+        "type": "string",
+        "enum": [
+          "shift",
+          "store_fund"
+        ]
+      },
+      "CashTotalsDto": {
+        "type": "object",
+        "required": [
+          "receipts_cash",
+          "payments_cash",
+          "receipts_transfer",
+          "payments_transfer"
+        ],
+        "properties": {
+          "payments_cash": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "payments_transfer": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "receipts_cash": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "receipts_transfer": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -5730,6 +6498,31 @@
           "sort": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "CloseShiftRequest": {
+        "type": "object",
+        "required": [
+          "counted_cash"
+        ],
+        "properties": {
+          "counted_cash": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tiền đếm được trong két."
+          },
+          "handed_to_store_fund": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số tiền nộp về quỹ cửa hàng, từ 0 đến `counted_cash`; mặc định 0."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trống thì giữ ghi chú lúc mở ca."
           }
         }
       },
@@ -6470,6 +7263,52 @@
           }
         }
       },
+      "ManualCashEntryRequest": {
+        "type": "object",
+        "description": "Phiếu thu / chi lập tay. Không huỷ được: ghi sai thì lập phiếu ngược kèm ghi chú.",
+        "required": [
+          "kind",
+          "method",
+          "amount",
+          "source",
+          "note"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "VND, lớn hơn 0."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`receipt` (phiếu thu) hoặc `payment` (phiếu chi)."
+          },
+          "method": {
+            "$ref": "#/components/schemas/PayMethodDto"
+          },
+          "note": {
+            "type": "string",
+            "description": "Bắt buộc, tối đa 500 ký tự."
+          },
+          "partner_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bắt buộc khi `partner_type` là `customer` hoặc `supplier`."
+          },
+          "partner_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`customer`, `supplier` hoặc `other`."
+          },
+          "source": {
+            "$ref": "#/components/schemas/CashSourceDto"
+          }
+        }
+      },
       "MeResponse": {
         "type": "object",
         "required": [
@@ -6494,6 +7333,25 @@
           },
           "user": {
             "$ref": "#/components/schemas/UserDto"
+          }
+        }
+      },
+      "OpenShiftRequest": {
+        "type": "object",
+        "required": [
+          "opening_cash"
+        ],
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "opening_cash": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tiền đầu ca trong két (VND, >= 0)."
           }
         }
       },
@@ -7714,6 +8572,162 @@
           },
           "store_id": {
             "type": "string"
+          }
+        }
+      },
+      "ShiftDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "device_id",
+          "device_name",
+          "opened_at",
+          "opening_cash",
+          "handed_to_store_fund",
+          "note",
+          "totals"
+        ],
+        "properties": {
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` khi ca còn mở."
+          },
+          "closed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closed_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "counted_cash": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "diff": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`counted_cash − expected_cash`, có thể âm."
+          },
+          "expected_cash": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Tiền phải có lúc chốt ca; `null` khi ca còn mở."
+          },
+          "handed_to_store_fund": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "opened_at": {
+            "type": "string",
+            "description": "UTC ISO."
+          },
+          "opened_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "opened_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "opening_cash": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/ShiftTotalsDto"
+          }
+        }
+      },
+      "ShiftPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShiftDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
+      "ShiftTotalsDto": {
+        "type": "object",
+        "required": [
+          "cash_receipts",
+          "cash_payments",
+          "transfer_receipts",
+          "transfer_payments",
+          "invoice_count",
+          "expected_cash"
+        ],
+        "properties": {
+          "cash_payments": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cash_receipts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expected_cash": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tiền mặt phải có: `opening_cash + cash_receipts − cash_payments`."
+          },
+          "invoice_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số hoá đơn đã hoàn thành của ca."
+          },
+          "transfer_payments": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "transfer_receipts": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

@@ -1,0 +1,718 @@
+use pos_core::auth::Actor;
+use pos_core::cash::book::{self, CashQuery, Fund};
+use pos_core::cash::shifts::{self, CloseShift, OpenShift, ShiftQuery};
+use pos_core::cash::{self, CashKind, CashSource, ManualCashEntry, PayMethod};
+use pos_core::catalog::products::{self, ProductInput, ProductUnitInput};
+use pos_core::db::Db;
+use pos_core::error::CoreError;
+use pos_core::purchasing::orders::{self, NewPurchase, NewPurchaseLine, PurchaseHeaderPatch};
+use pos_core::testing::{SeedIds, actor_for, actor_on, add_device, seeded_db};
+
+fn field_of(e: &CoreError) -> Option<&str> {
+    match e {
+        CoreError::ValidationFailed { field, .. } => Some(field),
+        _ => None,
+    }
+}
+
+fn denied(e: &CoreError) -> Option<&str> {
+    match e {
+        CoreError::PermissionDenied { permission } => Some(permission),
+        _ => None,
+    }
+}
+
+struct Env {
+    db: Db,
+    ids: SeedIds,
+    owner: Actor,
+    cashier: Actor,
+    keeper: Actor,
+}
+
+fn env() -> Env {
+    let (db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let cashier = actor_for(&db, &ids.cashier_user_id);
+    let keeper = actor_for(&db, &ids.warehouse_user_id);
+    Env {
+        db,
+        ids,
+        owner,
+        cashier,
+        keeper,
+    }
+}
+
+fn open(db: &mut Db, actor: &Actor, cash: i64) -> shifts::Shift {
+    shifts::open(
+        db,
+        actor,
+        OpenShift {
+            opening_cash: cash,
+            note: String::new(),
+        },
+    )
+    .unwrap()
+}
+
+fn manual(
+    kind: CashKind,
+    method: PayMethod,
+    amount: i64,
+    source: CashSource,
+    note: &str,
+) -> ManualCashEntry {
+    ManualCashEntry {
+        kind,
+        method,
+        amount,
+        source,
+        partner_type: None,
+        partner_id: None,
+        note: note.into(),
+    }
+}
+
+fn close(counted: i64, handed: i64) -> CloseShift {
+    CloseShift {
+        counted_cash: counted,
+        handed_to_store_fund: handed,
+        note: String::new(),
+    }
+}
+
+fn store_balance(e: &Env) -> i64 {
+    book::book(
+        &e.db,
+        &e.owner,
+        CashQuery {
+            limit: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .store_fund_cash_balance
+}
+
+#[test]
+fn one_open_shift_per_device() {
+    let mut e = env();
+    let s = open(&mut e.db, &e.cashier, 500_000);
+    assert_eq!(s.opening_cash, 500_000);
+    assert_eq!(s.device_id, e.ids.device_id);
+    assert_eq!(s.opened_by.as_deref(), Some(e.ids.cashier_user_id.as_str()));
+    assert_eq!(s.opened_by_name.as_deref(), Some("Thu ngân"));
+    assert_eq!(s.device_name, "Máy chính");
+    assert!(s.closed_at.is_none());
+
+    // Cùng két, người khác cũng không mở thêm ca được.
+    let err = shifts::open(&mut e.db, &e.owner, OpenShift::default()).unwrap_err();
+    assert_eq!(field_of(&err), Some("shift"));
+
+    let dev2 = add_device(&mut e.db, "Quầy 2");
+    let cashier2 = actor_on(&e.db, &e.ids.cashier_user_id, &dev2);
+    let s2 = open(&mut e.db, &cashier2, 0);
+    assert_eq!(s2.device_name, "Quầy 2");
+    assert_eq!(
+        shifts::current(&e.db, &cashier2).unwrap().map(|s| s.id),
+        Some(s2.id)
+    );
+    assert_eq!(
+        shifts::current(&e.db, &e.cashier).unwrap().map(|s| s.id),
+        Some(s.id)
+    );
+
+    let err = shifts::open(
+        &mut e.db,
+        &e.owner,
+        OpenShift {
+            opening_cash: -1,
+            note: String::new(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&err), Some("opening_cash"));
+}
+
+#[test]
+fn expected_cash_diff_and_handover() {
+    let mut e = env();
+    let s = open(&mut e.db, &e.cashier, 500_000);
+    let owner = e.owner.clone();
+    for (kind, method, amount) in [
+        (CashKind::Receipt, PayMethod::Cash, 200_000),
+        (CashKind::Payment, PayMethod::Cash, 50_000),
+        (CashKind::Receipt, PayMethod::Transfer, 300_000),
+    ] {
+        let entry = cash::create_manual(
+            &mut e.db,
+            &owner,
+            manual(kind, method, amount, CashSource::Shift, "thu chi tay"),
+        )
+        .unwrap();
+        assert_eq!(entry.shift_id.as_deref(), Some(s.id.as_str()));
+        assert_eq!(
+            entry.category,
+            if kind == CashKind::Receipt {
+                "other_receipt"
+            } else {
+                "other_payment"
+            }
+        );
+    }
+    let cur = shifts::current(&e.db, &e.cashier).unwrap().unwrap();
+    assert_eq!(cur.totals.cash_receipts, 200_000);
+    assert_eq!(cur.totals.cash_payments, 50_000);
+    assert_eq!(cur.totals.transfer_receipts, 300_000);
+    assert_eq!(cur.totals.transfer_payments, 0);
+    assert_eq!(cur.totals.invoice_count, 0);
+    assert_eq!(cur.totals.expected_cash, 650_000);
+    assert_eq!(cur.expected_cash, None);
+
+    let before = store_balance(&e);
+    let err = shifts::close(&mut e.db, &e.cashier, &s.id, close(640_000, 640_001)).unwrap_err();
+    assert_eq!(field_of(&err), Some("handed_to_store_fund"));
+
+    let closed = shifts::close(&mut e.db, &e.cashier, &s.id, close(640_000, 600_000)).unwrap();
+    assert_eq!(closed.expected_cash, Some(650_000));
+    assert_eq!(closed.counted_cash, Some(640_000));
+    assert_eq!(closed.diff, Some(-10_000));
+    assert_eq!(closed.handed_to_store_fund, 600_000);
+    assert_eq!(
+        closed.closed_by.as_deref(),
+        Some(e.ids.cashier_user_id.as_str())
+    );
+    assert!(closed.closed_at.is_some());
+    // Phiếu nộp quỹ không làm đổi tổng của ca.
+    assert_eq!(closed.totals.expected_cash, 650_000);
+    assert_eq!(store_balance(&e), before + 600_000);
+    assert!(shifts::current(&e.db, &e.cashier).unwrap().is_none());
+
+    let rows: Vec<(String, Option<String>, i64)> = {
+        let mut stmt =
+            e.db.conn()
+                .prepare(
+                    "SELECT kind, shift_id, amount FROM cash_entries \
+                 WHERE category = 'fund_transfer' AND ref_type = 'shift' AND ref_id = ?1 \
+                 ORDER BY kind",
+                )
+                .unwrap();
+        stmt.query_map([&s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert_eq!(
+        rows,
+        vec![
+            ("payment".to_string(), Some(s.id.clone()), 600_000),
+            ("receipt".to_string(), None, 600_000),
+        ]
+    );
+
+    // Sổ quỹ cửa hàng có phiếu thu nộp quỹ, ref_code là tên két + giờ mở ca.
+    let store = book::book(
+        &e.db,
+        &e.owner,
+        CashQuery {
+            fund: Fund::Store,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let pt = &store.page.items[0];
+    assert_eq!(pt.category, "fund_transfer");
+    assert!(pt.ref_code.as_deref().unwrap().starts_with("Máy chính "));
+    assert_eq!(pt.created_by_name.as_deref(), Some("Thu ngân"));
+
+    let err = shifts::close(&mut e.db, &e.owner, &s.id, close(1, 0)).unwrap_err();
+    assert_eq!(field_of(&err), Some("status"));
+
+    let audits: i64 =
+        e.db.conn()
+            .query_row(
+                "SELECT COUNT(*) FROM audit_log WHERE action IN ('shift.open', 'shift.close') \
+             AND entity_id = ?1",
+                [&s.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(audits, 2);
+
+    // Ca mới sau khi chốt.
+    let s2 = open(&mut e.db, &e.cashier, 40_000);
+    assert_ne!(s2.id, s.id);
+}
+
+#[test]
+fn cashiers_share_shift_on_same_device() {
+    let mut e = env();
+    let s = open(&mut e.db, &e.cashier, 100_000);
+    let closed = shifts::close(&mut e.db, &e.owner, &s.id, close(100_000, 0)).unwrap();
+    assert_eq!(closed.closed_by_name.as_deref(), Some("Chủ cửa hàng"));
+    assert_eq!(closed.diff, Some(0));
+
+    let dev2 = add_device(&mut e.db, "Quầy 2");
+    let cashier2 = actor_on(&e.db, &e.ids.cashier_user_id, &dev2);
+    let s2 = open(&mut e.db, &cashier2, 0);
+    let err = shifts::close(&mut e.db, &e.cashier, &s2.id, close(0, 0)).unwrap_err();
+    assert_eq!(denied(&err), Some("cash.view_all_shifts"));
+    // Chủ có cash.view_all_shifts: chốt được ca của két khác.
+    shifts::close(&mut e.db, &e.owner, &s2.id, close(0, 0)).unwrap();
+}
+
+#[test]
+fn source_shift_requires_open_shift() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    let err = cash::create_manual(
+        &mut e.db,
+        &owner,
+        manual(
+            CashKind::Receipt,
+            PayMethod::Cash,
+            10_000,
+            CashSource::Shift,
+            "x",
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&err), Some("source"));
+    let entry = cash::create_manual(
+        &mut e.db,
+        &owner,
+        manual(
+            CashKind::Payment,
+            PayMethod::Cash,
+            10_000,
+            CashSource::StoreFund,
+            "Mua văn phòng phẩm",
+        ),
+    )
+    .unwrap();
+    assert_eq!(entry.shift_id, None);
+    assert!(entry.code.starts_with("PC"));
+    assert_eq!(entry.note, "Mua văn phòng phẩm");
+
+    // Kiểm tra đầu vào.
+    for (input, field) in [
+        (
+            manual(
+                CashKind::Receipt,
+                PayMethod::Cash,
+                0,
+                CashSource::StoreFund,
+                "x",
+            ),
+            "amount",
+        ),
+        (
+            manual(
+                CashKind::Receipt,
+                PayMethod::Cash,
+                1,
+                CashSource::StoreFund,
+                "  ",
+            ),
+            "note",
+        ),
+        (
+            ManualCashEntry {
+                partner_type: Some("bank".into()),
+                ..manual(
+                    CashKind::Receipt,
+                    PayMethod::Cash,
+                    1,
+                    CashSource::StoreFund,
+                    "x",
+                )
+            },
+            "partner_type",
+        ),
+        (
+            ManualCashEntry {
+                partner_type: Some("supplier".into()),
+                partner_id: Some("khong-co".into()),
+                ..manual(
+                    CashKind::Receipt,
+                    PayMethod::Cash,
+                    1,
+                    CashSource::StoreFund,
+                    "x",
+                )
+            },
+            "partner_id",
+        ),
+    ] {
+        let err = cash::create_manual(&mut e.db, &owner, input).unwrap_err();
+        assert_eq!(field_of(&err), Some(field), "{err:?}");
+    }
+    let audits: i64 =
+        e.db.conn()
+            .query_row(
+                "SELECT COUNT(*) FROM audit_log WHERE action = 'cash.manual'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(audits, 1);
+}
+
+fn product(e: &mut Env) -> String {
+    let unit = ProductUnitInput {
+        id: None,
+        name: "chai".into(),
+        factor_milli: 1000,
+        sale_price: 10_000,
+        last_purchase_price: Some(5_000),
+        for_purchase: true,
+        for_sale: true,
+        is_default_purchase: true,
+        is_default_sale: true,
+        barcodes: vec![],
+    };
+    products::create(
+        &mut e.db,
+        &e.owner.clone(),
+        ProductInput {
+            sku: None,
+            name: "Nước suối".into(),
+            category_id: None,
+            brand: None,
+            base_unit: "chai".into(),
+            track_lot: false,
+            is_weighed: false,
+            scale_plu: None,
+            min_stock_milli: 0,
+            description: None,
+            active: true,
+            units: vec![unit],
+        },
+    )
+    .unwrap()
+    .id
+}
+
+#[test]
+fn legacy_m2_entries_stay_in_store_fund() {
+    let mut e = env();
+    let s = open(&mut e.db, &e.owner, 0);
+    let p = product(&mut e);
+    let owner = e.owner.clone();
+    let o = orders::create_draft(
+        &mut e.db,
+        &owner,
+        NewPurchase {
+            supplier_id: None,
+            note: String::new(),
+        },
+    )
+    .unwrap();
+    orders::add_line(
+        &mut e.db,
+        &owner,
+        &o.id,
+        NewPurchaseLine {
+            product_id: p,
+            unit_id: None,
+            qty_milli: 2000,
+            unit_price: Some(5_000),
+            discount: 0,
+            lot_no: None,
+            expiry_date: None,
+        },
+    )
+    .unwrap();
+    orders::update_header(
+        &mut e.db,
+        &owner,
+        &o.id,
+        PurchaseHeaderPatch {
+            paid: Some(10_000),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let o = orders::complete(&mut e.db, &owner, &o.id).unwrap();
+
+    let shift_id: Option<String> = e
+        .db
+        .conn()
+        .query_row(
+            "SELECT shift_id FROM cash_entries WHERE ref_type = 'purchase_order' AND ref_id = ?1",
+            [&o.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(shift_id, None);
+
+    let store = book::book(
+        &e.db,
+        &e.owner,
+        CashQuery {
+            fund: Fund::Store,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(store.page.items.len(), 1);
+    let pc = &store.page.items[0];
+    assert_eq!(pc.ref_code.as_deref(), Some(o.code.as_str()));
+    assert_eq!(pc.kind, CashKind::Payment);
+    assert_eq!(pc.amount, 10_000);
+    assert_eq!(store.store_fund_cash_balance, -10_000);
+
+    let in_shift = book::book(
+        &e.db,
+        &e.owner,
+        CashQuery {
+            fund: Fund::Shift(s.id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(in_shift.page.items.is_empty());
+    assert_eq!(in_shift.totals, Default::default());
+    assert_eq!(
+        shifts::current(&e.db, &e.owner)
+            .unwrap()
+            .unwrap()
+            .totals
+            .cash_payments,
+        0
+    );
+}
+
+#[test]
+fn cash_book_filters_paging_and_totals() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    // 7 phiếu: ngày 1 có 4, ngày 2 có 3.
+    let specs = [
+        (CashKind::Receipt, PayMethod::Cash, 100, "2026-01-01"),
+        (CashKind::Receipt, PayMethod::Transfer, 200, "2026-01-01"),
+        (CashKind::Payment, PayMethod::Cash, 30, "2026-01-01"),
+        (CashKind::Payment, PayMethod::Transfer, 40, "2026-01-01"),
+        (CashKind::Receipt, PayMethod::Cash, 1_000, "2026-01-02"),
+        (CashKind::Payment, PayMethod::Cash, 500, "2026-01-02"),
+        (CashKind::Receipt, PayMethod::Transfer, 2_000, "2026-01-02"),
+    ];
+    for (kind, method, amount, date) in specs {
+        let entry = cash::create_manual(
+            &mut e.db,
+            &owner,
+            manual(kind, method, amount, CashSource::StoreFund, "phiếu tay"),
+        )
+        .unwrap();
+        e.db.conn()
+            .execute(
+                "UPDATE cash_entries SET entry_date = ?1 WHERE id = ?2",
+                [date, &entry.id],
+            )
+            .unwrap();
+    }
+
+    let q = |from: Option<&str>, to: Option<&str>| CashQuery {
+        from: from.map(Into::into),
+        to: to.map(Into::into),
+        ..Default::default()
+    };
+    let all = book::book(&e.db, &e.owner, q(None, None)).unwrap();
+    assert_eq!(all.page.items.len(), 7);
+    assert_eq!(
+        all.totals,
+        book::CashTotals {
+            receipts_cash: 1_100,
+            payments_cash: 530,
+            receipts_transfer: 2_200,
+            payments_transfer: 40,
+        }
+    );
+    assert_eq!(all.store_fund_cash_balance, 570);
+    // Mới nhất trước.
+    assert_eq!(all.page.items[0].amount, 2_000);
+    assert_eq!(
+        all.page.items[0].created_by_name.as_deref(),
+        Some("Chủ cửa hàng")
+    );
+
+    let day1 = book::book(&e.db, &e.owner, q(Some("2026-01-01"), Some("2026-01-01"))).unwrap();
+    assert_eq!(day1.page.items.len(), 4);
+    assert_eq!(day1.totals.receipts_cash, 100);
+    let day2 = book::book(&e.db, &e.owner, q(Some("2026-01-02"), None)).unwrap();
+    assert_eq!(day2.page.items.len(), 3);
+    assert_eq!(day2.totals.payments_cash, 500);
+    // Bộ lọc không làm đổi số dư quỹ.
+    assert_eq!(day2.store_fund_cash_balance, 570);
+
+    let receipts = book::book(
+        &e.db,
+        &e.owner,
+        CashQuery {
+            kind: Some(CashKind::Receipt),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(receipts.page.items.len(), 4);
+    assert_eq!(receipts.totals.payments_cash, 0);
+    let transfers = book::book(
+        &e.db,
+        &e.owner,
+        CashQuery {
+            method: Some(PayMethod::Transfer),
+            category: Some("other_receipt".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(transfers.page.items.len(), 2);
+    assert_eq!(transfers.totals.receipts_transfer, 2_200);
+
+    let mut cursor = None;
+    let mut pages = Vec::new();
+    let mut seen = Vec::new();
+    loop {
+        let b = book::book(
+            &e.db,
+            &e.owner,
+            CashQuery {
+                cursor: cursor.clone(),
+                limit: 3,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(b.totals, all.totals);
+        pages.push(b.page.items.len());
+        seen.extend(b.page.items.iter().map(|i| i.id.clone()));
+        cursor = b.page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(pages, vec![3, 3, 1]);
+    assert_eq!(
+        seen,
+        all.page
+            .items
+            .iter()
+            .map(|i| i.id.clone())
+            .collect::<Vec<_>>()
+    );
+
+    let err = book::book(&e.db, &e.owner, q(Some("01/01/2026"), None)).unwrap_err();
+    assert_eq!(field_of(&err), Some("from"));
+}
+
+#[test]
+fn shift_and_cash_permissions() {
+    let mut e = env();
+    let err = shifts::open(&mut e.db, &e.keeper, OpenShift::default()).unwrap_err();
+    assert_eq!(denied(&err), Some("cash.shift"));
+    let err = shifts::current(&e.db, &e.keeper).unwrap_err();
+    assert_eq!(denied(&err), Some("cash.shift"));
+
+    let s = open(&mut e.db, &e.cashier, 0);
+    let err = book::book(&e.db, &e.cashier, CashQuery::default()).unwrap_err();
+    assert_eq!(denied(&err), Some("cash.view_all_shifts"));
+    let err = book::book(
+        &e.db,
+        &e.cashier,
+        CashQuery {
+            fund: Fund::Store,
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(denied(&err), Some("cash.view_all_shifts"));
+    let own = book::book(
+        &e.db,
+        &e.cashier,
+        CashQuery {
+            fund: Fund::Shift(s.id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(own.page.items.is_empty());
+
+    let cashier = e.cashier.clone();
+    let err = cash::create_manual(
+        &mut e.db,
+        &cashier,
+        manual(
+            CashKind::Receipt,
+            PayMethod::Cash,
+            1,
+            CashSource::Shift,
+            "x",
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(denied(&err), Some("cash.entry"));
+
+    // Ca của két khác: thu ngân không xem được, không xem được sổ của ca đó.
+    let dev2 = add_device(&mut e.db, "Quầy 2");
+    let owner2 = actor_on(&e.db, &e.ids.owner_user_id, &dev2);
+    let s2 = open(&mut e.db, &owner2, 0);
+    let err = shifts::get(&e.db, &e.cashier, &s2.id).unwrap_err();
+    assert_eq!(denied(&err), Some("cash.view_all_shifts"));
+    let err = book::book(
+        &e.db,
+        &e.cashier,
+        CashQuery {
+            fund: Fund::Shift(s2.id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(denied(&err), Some("cash.view_all_shifts"));
+    assert_eq!(shifts::get(&e.db, &e.cashier, &s.id).unwrap().id, s.id);
+    assert_eq!(shifts::get(&e.db, &e.owner, &s2.id).unwrap().id, s2.id);
+
+    // Danh sách: thu ngân chỉ thấy ca của két mình (hoặc ca mình mở); chủ thấy hết.
+    let mine = shifts::list(&e.db, &e.cashier, ShiftQuery::default()).unwrap();
+    assert_eq!(
+        mine.items.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+        vec![s.id.clone()]
+    );
+    let everything = shifts::list(&e.db, &e.owner, ShiftQuery::default()).unwrap();
+    assert_eq!(everything.items.len(), 2);
+    assert_eq!(everything.items[0].id, s2.id);
+    let by_device = shifts::list(
+        &e.db,
+        &e.owner,
+        ShiftQuery {
+            device_id: Some(dev2.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(by_device.items.len(), 1);
+    let paged = shifts::list(
+        &e.db,
+        &e.owner,
+        ShiftQuery {
+            limit: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(paged.items.len(), 1);
+    let rest = shifts::list(
+        &e.db,
+        &e.owner,
+        ShiftQuery {
+            limit: 1,
+            cursor: paged.next_cursor,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(rest.items[0].id, s.id);
+    assert!(rest.next_cursor.is_none());
+    let err = shifts::list(&e.db, &e.keeper, ShiftQuery::default()).unwrap_err();
+    assert_eq!(denied(&err), Some("cash.shift"));
+}

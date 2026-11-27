@@ -83,6 +83,7 @@ pub fn pay(
                 ref_id: None,
                 partner_type: Some("supplier"),
                 partner_id: Some(supplier_id),
+                shift_id: None,
                 note: note.clone(),
             },
         )?;

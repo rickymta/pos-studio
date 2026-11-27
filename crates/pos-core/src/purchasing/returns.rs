@@ -671,6 +671,7 @@ pub fn create(
                             ref_id: Some(&id),
                             partner_type: Some("supplier"),
                             partner_id: Some(&input.supplier_id),
+                            shift_id: None,
                             note: format!("NCC hoàn tiền trả hàng {code}"),
                         },
                     )?;
@@ -724,6 +725,7 @@ pub fn cancel(db: &mut Db, actor: &Actor, id: &str) -> Result<PurchaseReturn, Co
                             ref_id: Some(&before.id),
                             partner_type: Some("supplier"),
                             partner_id: Some(&before.supplier_id),
+                            shift_id: None,
                             note: format!("Hoàn lại tiền huỷ phiếu trả hàng {}", before.code),
                         },
                     )?;

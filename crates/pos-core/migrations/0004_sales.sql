@@ -273,6 +273,8 @@ CREATE TABLE doc_code_reservations (
 
 -- ===== Sổ quỹ theo ca =====
 -- cash_entries.shift_id (từ 0003) không có FK; thêm FK phải dựng lại bảng nên chỉ thêm index,
--- việc kiểm tra ca nằm ở tầng Rust.
+-- việc kiểm tra ca nằm ở tầng Rust. `created_by` (người lập phiếu) cho sổ quỹ; phiếu của M2
+-- để NULL.
+ALTER TABLE cash_entries ADD COLUMN created_by TEXT REFERENCES users(id);
 CREATE INDEX cash_entries_shift_idx ON cash_entries(shift_id, entry_date);
 CREATE INDEX cash_entries_date_idx ON cash_entries(entry_date);
