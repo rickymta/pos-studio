@@ -1,10 +1,11 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { ApiProvider } from '@/lib/api/hooks';
 import * as native from '@/lib/native';
 import { useToasts } from '@/lib/toast';
 import { vi as t } from '@/locales/vi';
+import { useConnection } from '@/stores/connection';
 import { useSession } from '@/stores/session';
 import { PosPage } from './PosPage';
 import { hitOf } from './pos.fixtures';
@@ -268,6 +269,7 @@ beforeEach(() => {
   useSession.setState(useSession.getInitialState(), true);
   usePosStore.setState(freshPosState());
   useToasts.setState({ items: [] });
+  useConnection.getState().reset();
   vi.mocked(native.printReceipt).mockClear();
   vi.mocked(native.openCashDrawer).mockClear();
 });
@@ -409,6 +411,82 @@ describe('PosPage', () => {
     expect((b!.body as { id: string }).id).toBe(tabId);
     expect(await screen.findByText(p.paid('HD000001'))).toBeTruthy();
     expect(usePosStore.getState().tabs.some((x) => x.id === tabId)).toBe(false);
+  });
+
+  it('offline thì F9 không mở thanh toán và nút Thanh toán bị khoá; tab đang soạn vẫn còn', async () => {
+    const { calls } = fakeApi();
+    login(OWNER, 100);
+    renderPos();
+    const user = userEvent.setup();
+    await ready();
+    scan(COCA);
+    await screen.findByText('Coca lon');
+    const tabId = activeTab(usePosStore.getState()).id;
+
+    // Hộp thanh toán mở trước khi mất kết nối: Enter không gửi gì, tab không thành "chưa rõ".
+    await user.keyboard('{F9}');
+    const dialog = await screen.findByRole('dialog', { name: p.pay.title });
+    act(() => useConnection.getState().setStatus('offline', { reason: 'shutdown', attempt: 1 }));
+    expect(within(dialog).getByText(t.connection.writeLocked)).toBeTruthy();
+    expect(
+      (within(dialog).getByRole('button', { name: p.pay.confirm }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await user.keyboard('{Enter}');
+    expect(invoicePosts(calls)).toHaveLength(0);
+    expect(activeTab(usePosStore.getState()).submit).toBe('idle');
+    await user.click(within(dialog).getByRole('button', { name: t.common.cancel }));
+
+    act(() => useConnection.getState().setStatus('offline', { reason: 'lost', attempt: 1 }));
+    expect(screen.getByRole('status').textContent).toContain('Mất kết nối máy chính');
+    await user.keyboard('{F9}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(useToasts.getState().items.map((i) => i.message)).toContain(t.connection.writeLocked);
+    expect((screen.getByRole('button', { name: p.payButton }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(invoicePosts(calls)).toHaveLength(0);
+    expect(activeTab(usePosStore.getState())).toMatchObject({ id: tabId, submit: 'idle' });
+    expect(screen.getByText('Coca lon')).toBeTruthy();
+
+    // Nối lại: thanh toán được, đúng một hoá đơn.
+    act(() => useConnection.getState().setStatus('online'));
+    await user.keyboard('{F9}');
+    await screen.findByRole('dialog', { name: p.pay.title });
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText(p.paid('HD000001'))).toBeTruthy();
+    expect(invoicePosts(calls)).toHaveLength(1);
+  });
+
+  it('tab unknown, Thử lại khi offline → vẫn khoá, banner chưa rõ kết quả còn', async () => {
+    const { calls, state } = fakeApi({ invoice: 'network' });
+    login(OWNER, 100);
+    renderPos();
+    const user = userEvent.setup();
+    await ready();
+    scan(COCA);
+    await screen.findByText('Coca lon');
+    const tabId = activeTab(usePosStore.getState()).id;
+    await user.keyboard('{F9}');
+    await screen.findByRole('dialog', { name: p.pay.title });
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText(p.unknown.banner)).toBeTruthy();
+    expect(invoicePosts(calls)).toHaveLength(1);
+
+    state.invoice = 'ok';
+    act(() => useConnection.getState().setStatus('offline', { reason: 'lost', attempt: 1 }));
+    await user.click(screen.getByRole('button', { name: t.common.retry }));
+    await waitFor(() =>
+      expect(useToasts.getState().items.map((i) => i.message)).toContain(p.unknown.offline),
+    );
+    // Client không gửi gì (OFFLINE), nhưng lần trước chưa rõ nên tab vẫn khoá.
+    expect(invoicePosts(calls)).toHaveLength(1);
+    expect(activeTab(usePosStore.getState())).toMatchObject({ id: tabId, submit: 'unknown' });
+    expect(screen.getByText(p.unknown.banner)).toBeTruthy();
+
+    act(() => useConnection.getState().setStatus('online'));
+    await user.click(screen.getByRole('button', { name: t.common.retry }));
+    expect(await screen.findByText(p.paid('HD000001'))).toBeTruthy();
+    expect(invoicePosts(calls)).toHaveLength(2);
   });
 
   it('PRICE_CHANGED: tra lại giá, cập nhật dòng và mở khoá; thanh toán lại cùng id với tổng mới', async () => {

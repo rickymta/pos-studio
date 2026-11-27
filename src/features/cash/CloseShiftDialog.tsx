@@ -1,9 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { WriteLockNote } from '@/components/ConnectionBanner';
 import { Field } from '@/components/Field';
 import { Modal } from '@/components/Modal';
 import { MoneyInput } from '@/components/NumberInputs';
 import { btnPrimary, btnSecondary, inputCls } from '@/components/styles';
+import { useWriteLock } from '@/hooks/useWriteLock';
 import { ApiError, reasonMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { invalidateSales } from '@/lib/api/invalidate';
@@ -40,10 +42,11 @@ export function CloseShiftDialog({
   const [note, setNote] = useState('');
   const [errors, setErrors] = useState<Partial<Record<string, string>>>({});
   const [busy, setBusy] = useState(false);
+  const writeLocked = useWriteLock();
   const diff = diffView(counted - expected);
 
   async function submit() {
-    if (busy) return;
+    if (busy || writeLocked) return;
     if (handed > counted) {
       setErrors({ handed_to_store_fund: t.handedTooMuch });
       return;
@@ -88,7 +91,7 @@ export function CloseShiftDialog({
           <button
             type="button"
             className={btnPrimary}
-            disabled={busy}
+            disabled={busy || writeLocked}
             onClick={() => void submit()}
           >
             {t.submit}
@@ -103,6 +106,7 @@ export function CloseShiftDialog({
           void submit();
         }}
       >
+        <WriteLockNote />
         <p className="flex justify-between">
           <span className="text-slate-600">{t.expected}</span>
           <span data-testid="expected-cash" className="font-semibold">

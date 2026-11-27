@@ -4,6 +4,7 @@ import { Field } from '@/components/Field';
 import { Modal } from '@/components/Modal';
 import { MoneyInput } from '@/components/NumberInputs';
 import { btnPrimary, btnSecondary, inputCls, inputErrCls } from '@/components/styles';
+import { useWriteLock } from '@/hooks/useWriteLock';
 import { ApiError, definitelyNotSaved, reasonMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { invalidateSales } from '@/lib/api/invalidate';
@@ -47,6 +48,7 @@ export function CashEntryDialog({
   const [pending, setPending] = useState<ManualCashEntry | null>(null);
   const source: CashSource = picked ?? (hasShift ? 'shift' : 'store_fund');
   const locked = pending !== null;
+  const writeLocked = useWriteLock();
 
   async function send(body: ManualCashEntry) {
     setSaving(true);
@@ -95,7 +97,12 @@ export function CashEntryDialog({
           <button type="button" onClick={onClose} className={btnSecondary}>
             {vi.common.cancel}
           </button>
-          <button type="button" onClick={save} disabled={saving} className={btnPrimary}>
+          <button
+            type="button"
+            onClick={save}
+            disabled={saving || writeLocked}
+            className={btnPrimary}
+          >
             {locked ? vi.common.retry : t.submit}
           </button>
         </>

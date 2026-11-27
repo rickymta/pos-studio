@@ -8,6 +8,7 @@ import { Modal } from '@/components/Modal';
 import { btnPrimary, btnSecondary, inputCls, inputErrCls } from '@/components/styles';
 import { printErrorMessage, printInvoice } from '@/features/pos/printing';
 import { formatDay } from '@/features/purchasing/purchaseModel';
+import { useWriteLock } from '@/hooks/useWriteLock';
 import { errorMessage, reasonMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { invalidateSales } from '@/lib/api/invalidate';
@@ -47,6 +48,7 @@ function CancelDialog({
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const writeLocked = useWriteLock();
   const blocked = invoice.active_return_count > 0;
 
   async function submit() {
@@ -82,7 +84,7 @@ function CancelDialog({
             <button
               type="button"
               onClick={() => void submit()}
-              disabled={saving}
+              disabled={saving || writeLocked}
               className="rounded bg-red-600 px-4 py-1.5 font-medium text-white hover:bg-red-700 disabled:opacity-50"
             >
               {t.cancel}

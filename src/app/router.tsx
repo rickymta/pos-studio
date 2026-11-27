@@ -5,6 +5,7 @@ import { GroupsPage } from '@/features/catalog/GroupsPage';
 import { ProductListPage } from '@/features/catalog/ProductListPage';
 import { SuppliersPage } from '@/features/catalog/SuppliersPage';
 import { CustomersPage } from '@/features/customers/CustomersPage';
+import { DevicesPage } from '@/features/devices/DevicesPage';
 import { ImportPage } from '@/features/import/ImportPage';
 import { PosPage } from '@/features/pos/PosPage';
 import { PurchaseFormPage } from '@/features/purchasing/PurchaseFormPage';
@@ -64,6 +65,7 @@ export function createAppRouter() {
         { path: 'import', element: <ImportPage /> },
         { path: 'users', element: <UsersPage /> },
         { path: 'roles', element: <RolesPage /> },
+        { path: 'devices', element: <DevicesPage /> },
         { path: 'settings', element: <StoreSettingsPage /> },
       ],
     },

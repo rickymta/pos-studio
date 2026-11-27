@@ -6,6 +6,7 @@ import {
   Contact,
   FileSpreadsheet,
   LogOut,
+  MonitorSmartphone,
   Package,
   PackagePlus,
   ReceiptText,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useEffect } from 'react';
 import { NavLink, Outlet } from 'react-router';
+import { ConnectionBanner } from '@/components/ConnectionBanner';
 import { Toaster } from '@/components/Toaster';
 import { useApi } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
@@ -63,6 +65,7 @@ const items: { to: string; label: string; icon: typeof Package; perm: string | s
   { to: '/import', label: vi.nav.import, icon: FileSpreadsheet, perm: 'product.import' },
   { to: '/users', label: vi.nav.users, icon: Users, perm: 'system.users' },
   { to: '/roles', label: vi.nav.roles, icon: ShieldCheck, perm: 'system.users' },
+  { to: '/devices', label: vi.nav.devices, icon: MonitorSmartphone, perm: 'system.devices' },
   { to: '/settings', label: vi.nav.settings, icon: Settings, perm: 'system.settings' },
 ];
 
@@ -137,6 +140,7 @@ export function Layout() {
             </button>
           </div>
         </header>
+        <ConnectionBanner />
         <main className="min-h-0 flex-1 overflow-auto">
           <Outlet />
         </main>

@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Modal } from '@/components/Modal';
+import { WriteLockNote } from '@/components/ConnectionBanner';
 import { MoneyInput } from '@/components/NumberInputs';
 import { btnPrimary, btnSecondary, inputCls } from '@/components/styles';
+import { useWriteLock } from '@/hooks/useWriteLock';
 import { errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
@@ -25,9 +27,10 @@ export function OpenShiftDialog({ onOpened, onLeave }: OpenShiftDialogProps) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const writeLocked = useWriteLock();
 
   async function open() {
-    if (busy) return;
+    if (busy || writeLocked) return;
     setBusy(true);
     setError(null);
     try {
@@ -57,13 +60,19 @@ export function OpenShiftDialog({ onOpened, onLeave }: OpenShiftDialogProps) {
           <button type="button" className={btnSecondary} onClick={onLeave}>
             {t.leave}
           </button>
-          <button type="button" className={btnPrimary} disabled={busy} onClick={() => void open()}>
+          <button
+            type="button"
+            className={btnPrimary}
+            disabled={busy || writeLocked}
+            onClick={() => void open()}
+          >
             {t.submit}
           </button>
         </>
       }
     >
       <p className="mb-3 text-slate-600">{t.body}</p>
+      <WriteLockNote />
       <label className="block space-y-1">
         <span>{t.openingCash}</span>
         <MoneyInput autoFocus aria-label={t.openingCash} value={cash} onChange={setCash} />

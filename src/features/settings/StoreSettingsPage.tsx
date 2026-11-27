@@ -20,6 +20,7 @@ import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
 import { PrinterSettingsSection } from './PrinterSettingsSection';
 import { SalesSettingsSection } from './SalesSettingsSection';
+import { ThisDeviceSection } from './ThisDeviceSection';
 import type { SalesSettings } from './salesSettingsModel';
 
 type StoreInfo = components['schemas']['StoreInfoDto'];
@@ -285,6 +286,10 @@ function StoreSettingsContent() {
             receipt={sales.data?.receipt}
           />
         )}
+      </Section>
+
+      <Section title={vi.thisDevice.title}>
+        <ThisDeviceSection />
       </Section>
 
       {isOwner && (

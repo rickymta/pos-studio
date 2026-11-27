@@ -4,6 +4,7 @@ import { Field } from '@/components/Field';
 import { Modal } from '@/components/Modal';
 import { MoneyInput } from '@/components/NumberInputs';
 import { btnPrimary, btnSecondary, inputCls } from '@/components/styles';
+import { useWriteLock } from '@/hooks/useWriteLock';
 import { ApiError, definitelyNotSaved, reasonMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { invalidateSales } from '@/lib/api/invalidate';
@@ -56,6 +57,7 @@ export function CollectDebtDialog({
   /** Phiếu đã gửi mà chưa rõ kết quả: khoá ô, "Thử lại" gửi lại đúng phiếu này. */
   const [pending, setPending] = useState<CustomerPayment | null>(null);
   const locked = pending !== null;
+  const writeLocked = useWriteLock();
   // Mặc định vào két ca nếu quầy đang mở ca.
   const source: CashSource = picked ?? (hasShift ? 'shift' : 'store_fund');
 
@@ -100,7 +102,12 @@ export function CollectDebtDialog({
           <button type="button" onClick={onClose} className={btnSecondary}>
             {vi.common.cancel}
           </button>
-          <button type="button" onClick={collect} disabled={saving} className={btnPrimary}>
+          <button
+            type="button"
+            onClick={collect}
+            disabled={saving || writeLocked}
+            className={btnPrimary}
+          >
             {locked ? vi.common.retry : t.collect}
           </button>
         </>

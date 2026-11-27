@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Modal } from '@/components/Modal';
+import { WriteLockNote } from '@/components/ConnectionBanner';
 import { MoneyInput } from '@/components/NumberInputs';
 import { btnPrimary, btnSecondary } from '@/components/styles';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useWriteLock } from '@/hooks/useWriteLock';
 import { errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
@@ -86,7 +88,9 @@ export function PaymentDialog({
           : qrWanted && !received
             ? t.confirmTransfer
             : null;
-  const canConfirm = reason === null && !busy;
+  // Mất kết nối: không gửi (Enter cũng không), để tab không rơi vào "chưa rõ kết quả".
+  const writeLocked = useWriteLock();
+  const canConfirm = reason === null && !busy && !writeLocked;
 
   function confirm() {
     if (!canConfirm) return;
@@ -122,6 +126,7 @@ export function PaymentDialog({
       }
     >
       <div className="space-y-4">
+        <WriteLockNote />
         <div className="flex items-baseline justify-between">
           <span className="text-slate-600">{t.total}</span>
           <span className="text-2xl font-semibold text-blue-700 tabular-nums">

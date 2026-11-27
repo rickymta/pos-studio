@@ -7,7 +7,8 @@ import { Field } from '@/components/Field';
 import { MilliInput } from '@/components/NumberInputs';
 import { btnPrimary, btnSecondary, inputCls } from '@/components/styles';
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
-import { ApiError, errorMessage, reasonMessage } from '@/lib/api/errors';
+import { useWriteLock } from '@/hooks/useWriteLock';
+import { definitelyNotSaved, errorMessage, reasonMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { invalidateSales } from '@/lib/api/invalidate';
 import { formatDateTime, formatQty, formatVnd } from '@/lib/format';
@@ -50,6 +51,7 @@ function ReturnForm({
   const [pending, setPending] = useState<CreateSaleReturn | null>(null);
   const [error, setError] = useState<string | null>(null);
   const locked = submit !== 'idle';
+  const writeLocked = useWriteLock();
 
   const rows = invoice.lines.map((l) => {
     const q = qty[l.id] ?? 0;
@@ -73,7 +75,8 @@ function ReturnForm({
     try {
       r = await api.post<SaleReturn>('/api/v1/sale-returns', body);
     } catch (e) {
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+      // 4xx: máy chính đã xét id và không ghi; `OFFLINE`: chưa gửi (trừ khi lần trước chưa rõ).
+      if (definitelyNotSaved(e, pending !== null)) {
         setPending(null);
         setLocked('idle');
         setError(reasonMessage(e));
@@ -238,7 +241,7 @@ function ReturnForm({
         <button
           type="button"
           onClick={complete}
-          disabled={locked || hasErrors || nothingLeft}
+          disabled={locked || writeLocked || hasErrors || nothingLeft}
           className={`${btnPrimary} py-2`}
         >
           {t.submit}

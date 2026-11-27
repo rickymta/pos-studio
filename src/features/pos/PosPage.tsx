@@ -3,11 +3,13 @@ import { ArrowLeftRight, Lock, Plus, Settings2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ConnectionBanner } from '@/components/ConnectionBanner';
 import { ProductPicker } from '@/components/ProductPicker';
 import type { PickHit } from '@/components/ProductPicker';
 import { Toaster } from '@/components/Toaster';
 import { btnPrimary, btnSecondary, inputCls } from '@/components/styles';
-import { ApiError, errorMessage } from '@/lib/api/errors';
+import { useWriteLock } from '@/hooks/useWriteLock';
+import { ApiError, definitelyNotSaved, errorMessage, isOffline } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { invalidateSales } from '@/lib/api/invalidate';
 import type { components } from '@/lib/api/schema';
@@ -55,6 +57,8 @@ export function PosPage() {
   const tab = usePosStore(activeTab);
   const summary = useMemo(() => tabSummary(tab, cap), [tab, cap]);
   const locked = tab.submit !== 'idle';
+  // Mất kết nối máy chính: không mở / xác nhận thanh toán (N10); tab đang soạn vẫn giữ.
+  const writeLocked = useWriteLock();
 
   const [dialog, setDialog] = useState<DialogKind | null>(null);
   const [closing, setClosing] = useState<string | null>(null);
@@ -185,7 +189,11 @@ export function PosPage() {
     toast.error(t.priceChanged);
   }
 
-  /** Gửi hoá đơn; lỗi mạng / 5xx: kết quả chưa rõ → khoá tab, "Thử lại" gửi lại đúng `body`. */
+  /**
+   * Gửi hoá đơn; lỗi mạng / 5xx: kết quả chưa rõ → khoá tab, "Thử lại" gửi lại đúng `body`.
+   * `OFFLINE` (client chưa gửi) là chắc chắn chưa ghi, trừ khi lần gửi trước còn chưa rõ: khi đó
+   * tab vẫn khoá (RF4).
+   */
   async function send(tabId: string, body: CheckoutRequest) {
     const st = usePosStore.getState();
     const wasUnknown = st.tabs.find((x) => x.id === tabId)?.wasUnknown === true;
@@ -201,13 +209,14 @@ export function PosPage() {
       } else if (e instanceof ApiError && e.code === 'PRICE_CHANGED') {
         setDialog(null);
         await refreshPrices(tabId);
-      } else if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
-        // Máy chính đã xét id: lỗi 4xx nghĩa là chưa ghi gì, mở khoá để sửa.
+      } else if (e instanceof ApiError && definitelyNotSaved(e, wasUnknown)) {
+        // Máy chính đã xét id (4xx) hoặc chưa gửi gì (`OFFLINE`, máy chính đang tắt): chưa ghi
+        // gì, mở khoá để sửa / thanh toán lại khi có kết nối.
         st.markIdle(tabId);
         applyCheckoutError(tabId, e);
       } else {
         st.markUnknown(tabId);
-        toast.error(t.unknown.toast);
+        toast.error(isOffline(e) ? t.unknown.offline : t.unknown.toast);
       }
       setDialog(null);
       focusSearch();
@@ -244,6 +253,7 @@ export function PosPage() {
   function openPay() {
     if (tab.submit === 'unknown') return toast.error(t.unknown.useRetry);
     if (locked) return;
+    if (writeLocked) return toast.error(vi.connection.writeLocked);
     if (tab.lines.length === 0) return toast.error(t.emptyCart);
     if (summary.hasErrors || !summary.capOk) return toast.error(t.fixErrors);
     setDialog('pay');
@@ -400,6 +410,7 @@ export function PosPage() {
           </button>
         </div>
       </header>
+      <ConnectionBanner />
 
       {tab.submit === 'unknown' && (
         <div
@@ -511,7 +522,7 @@ export function PosPage() {
             <button
               type="button"
               onClick={openPay}
-              disabled={locked || tab.lines.length === 0}
+              disabled={locked || writeLocked || tab.lines.length === 0}
               className="w-full rounded bg-blue-600 py-4 text-lg font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
             >
               {t.payButton}

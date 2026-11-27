@@ -11,6 +11,7 @@ import type { PickHit } from '@/components/ProductPicker';
 import { btnPrimary, btnSecondary, inputCls, inputErrCls } from '@/components/styles';
 import type { BarcodeHit, Product } from '@/features/catalog/productModel';
 import { formatDay } from '@/features/purchasing/purchaseModel';
+import { useWriteLock } from '@/hooks/useWriteLock';
 import { ApiError, errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { invalidateInventory } from '@/lib/api/invalidate';
@@ -40,9 +41,11 @@ interface LotPrompt {
 /** Ô số đếm theo đơn vị cơ bản: gửi khi Enter hoặc rời ô; để trống = chưa đếm. */
 function CountInput({
   value,
+  disabled,
   onCommit,
 }: {
   value: number | null;
+  disabled?: boolean;
   onCommit: (v: number | null) => void;
 }) {
   const [text, setText] = useState<string | null>(null);
@@ -78,6 +81,7 @@ function CountInput({
       onChange={(e) => {
         if (/^\d*([.,]\d{0,3})?$/.test(e.target.value)) setText(e.target.value);
       }}
+      disabled={disabled}
       onKeyDown={onKeyDown}
       onBlur={commit}
       title={invalid ? t.errors.count : undefined}
@@ -112,6 +116,7 @@ function StocktakeContent({ id }: { id: string }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [prompt, setPrompt] = useState<LotPrompt | null>(null);
   const [confirm, setConfirm] = useState<'balance' | 'cancel' | null>(null);
+  const writeLocked = useWriteLock();
   const [error, setError] = useState<string | null>(null);
   /** Số đếm vừa gửi, chờ phản hồi: hiện đè lên dữ liệu cũ để ô không nháy. */
   const [sent, setSent] = useState<Record<string, number | null>>({});
@@ -299,6 +304,7 @@ function StocktakeContent({ id }: { id: string }) {
             </button>
             <button
               type="button"
+              disabled={writeLocked}
               onClick={() => {
                 setError(null);
                 setConfirm('balance');
@@ -317,7 +323,7 @@ function StocktakeContent({ id }: { id: string }) {
             mode="stocktake"
             onPick={(hit) => void handlePick(hit)}
             onScan={(c) => void handleCode(c)}
-            disabled={busy}
+            disabled={busy || writeLocked}
             inputRef={pickerRef}
             className="w-[26rem]"
           />
@@ -325,7 +331,7 @@ function StocktakeContent({ id }: { id: string }) {
             aria-label={t.codeInput}
             placeholder={t.codePlaceholder}
             value={code}
-            disabled={busy}
+            disabled={busy || writeLocked}
             onChange={(e) => setCode(e.target.value)}
             onKeyDown={(e) => {
               // Máy quét đã xử lý Enter này.
@@ -403,7 +409,11 @@ function StocktakeContent({ id }: { id: string }) {
                   <td className="px-2 py-1.5 text-right">
                     {counting ? (
                       <div className="flex items-center gap-2">
-                        <CountInput value={counted} onCommit={(v) => setCount(l, v)} />
+                        <CountInput
+                          value={counted}
+                          disabled={writeLocked}
+                          onCommit={(v) => setCount(l, v)}
+                        />
                         <span className="w-10 shrink-0 text-left text-slate-500">
                           {l.base_unit}
                         </span>

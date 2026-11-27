@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { RequirePermission } from '@/app/RequirePermission';
 import { btnPrimary, btnSecondary, inputCls } from '@/components/styles';
+import { useWriteLock } from '@/hooks/useWriteLock';
 import { saveBlob } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
@@ -83,6 +84,7 @@ function ImportContent() {
   /** Báo cáo hiện tại là kết quả `commit` thành công: không cho nhập lại cùng file. */
   const [committed, setCommitted] = useState(false);
   const [busy, setBusy] = useState<'preview' | 'commit' | 'download' | null>(null);
+  const writeLocked = useWriteLock();
 
   async function download(path: string, filename: string) {
     setBusy('download');
@@ -129,7 +131,8 @@ function ImportContent() {
     }
   }
 
-  const canCommit = file !== null && report?.ok === true && !committed && busy === null;
+  const canCommit =
+    file !== null && report?.ok === true && !committed && busy === null && !writeLocked;
   return (
     <div className="max-w-5xl space-y-4 p-4">
       <h1 className="text-lg font-semibold">{t.title}</h1>

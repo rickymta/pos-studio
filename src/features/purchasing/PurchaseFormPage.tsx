@@ -9,6 +9,7 @@ import { ProductPicker } from '@/components/ProductPicker';
 import type { PickHit } from '@/components/ProductPicker';
 import { btnPrimary, btnSecondary, inputCls, inputErrCls } from '@/components/styles';
 import type { Product, SupplierPage } from '@/features/catalog/productModel';
+import { useWriteLock } from '@/hooks/useWriteLock';
 import { ApiError, errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { invalidateInventory } from '@/lib/api/invalidate';
@@ -141,6 +142,7 @@ function PurchaseFormContent({ id }: { id: string }) {
   const [inflight, setInflight] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<'complete' | 'cancel' | null>(null);
+  const writeLocked = useWriteLock();
   const pickerRef = useRef<HTMLInputElement>(null);
 
   function setPending(next: Pending) {
@@ -319,6 +321,7 @@ function PurchaseFormContent({ id }: { id: string }) {
   }
 
   function requestComplete() {
+    if (writeLocked) return;
     const err = validateForComplete();
     setError(err);
     if (!err) setConfirm('complete');
@@ -454,7 +457,7 @@ function PurchaseFormContent({ id }: { id: string }) {
             mode="purchase"
             onPick={addPicked}
             onScan={addScanned}
-            disabled={confirm !== null}
+            disabled={confirm !== null || writeLocked}
             inputRef={pickerRef}
             className="w-[28rem]"
           />
@@ -685,7 +688,12 @@ function PurchaseFormContent({ id }: { id: string }) {
           </>
         )}
         {showComplete && (
-          <button type="button" onClick={requestComplete} className={`${btnPrimary} py-2`}>
+          <button
+            type="button"
+            onClick={requestComplete}
+            disabled={writeLocked}
+            className={`${btnPrimary} py-2`}
+          >
             {t.complete}
           </button>
         )}
