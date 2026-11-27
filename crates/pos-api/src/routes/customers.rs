@@ -169,7 +169,7 @@ pub async fn update(
 }
 
 /// Xoá mềm khách hàng; cần quyền `partner.edit`. Khách còn công nợ thì lỗi field
-/// `debt_balance`.
+/// `debt_balance`; đã có hoá đơn hoặc phiếu trả hàng chưa huỷ thì lỗi field `id`.
 #[utoipa::path(
     delete,
     path = "/api/v1/customers/{id}",
@@ -196,6 +196,9 @@ pub async fn delete(
 
 /// Thu nợ khách: ghi phiếu thu `customer_payment` (vào ca của két hoặc quỹ cửa hàng) và bút toán
 /// công nợ. Cần quyền `partner.debt`. Được thu vượt nợ.
+///
+/// Idempotent theo `id` client: gặp `id` đã có thì trả 200 với phiếu cũ (`replayed: true`) mà
+/// không kiểm tra hay ghi gì.
 #[utoipa::path(
     post,
     path = "/api/v1/customers/{id}/payments",
@@ -205,6 +208,7 @@ pub async fn delete(
     request_body = CustomerPaymentRequest,
     responses(
         (status = 201, body = CashEntryDto),
+        (status = 200, description = "Gửi lại `id` đã có: phiếu cũ, `replayed: true`", body = CashEntryDto),
         (status = 400, body = ErrorBody),
         (status = 401, body = ErrorBody),
         (status = 403, body = ErrorBody),
@@ -224,6 +228,7 @@ pub async fn collect(
                 &actor,
                 &id,
                 CustomerPayment {
+                    id: req.id,
                     amount: req.amount,
                     method: req.method.into(),
                     source: req.source.into(),
@@ -232,7 +237,12 @@ pub async fn collect(
             )
         })
         .await?;
-    Ok((StatusCode::CREATED, Json(entry.into())))
+    let status = if entry.replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(entry.into())))
 }
 
 /// Lịch sử công nợ khách, mới nhất trước, kèm số dư sau mỗi bút toán. Cần quyền `partner.view`.

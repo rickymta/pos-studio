@@ -113,13 +113,15 @@ interface Call {
 interface FakeOpts {
   shift?: typeof SHIFT | null;
   /** Hành vi của `POST /invoices`. */
-  invoice?: 'ok' | 'network' | 'stock';
+  invoice?: 'ok' | 'network' | 'stock' | 'price' | 'forbidden';
 }
 
 function fakeApi(opts: FakeOpts = {}) {
   const state = {
     shift: opts.shift === undefined ? SHIFT : opts.shift,
     invoice: opts.invoice ?? 'ok',
+    /** Giá bán hiện tại trên máy chính theo `product_id` (khác giá lúc quét). */
+    prices: {} as Record<string, number>,
   };
   const calls: Call[] = [];
   const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -143,6 +145,13 @@ function fakeApi(opts: FakeOpts = {}) {
         json(200, { allow_sell_beyond_stock: false, receipt: {}, scale: {}, vietqr: null }),
       );
     if (url.pathname === '/api/v1/settings/printer') return Promise.resolve(json(200, PRINTER));
+    if (url.pathname === '/api/v1/sales/lookup' && url.searchParams.has('product_id')) {
+      const pid = url.searchParams.get('product_id');
+      const hit = Object.values(HITS).find((h) => h.product_id === pid)!;
+      const price = state.prices[pid!] ?? hit.unit.sale_price;
+      const unit = { ...hit.unit, sale_price: price };
+      return Promise.resolve(json(200, { ...hit, unit, units: [unit] }));
+    }
     if (url.pathname === '/api/v1/sales/lookup') {
       const hit = HITS[url.searchParams.get('code') ?? ''];
       return Promise.resolve(
@@ -159,6 +168,27 @@ function fakeApi(opts: FakeOpts = {}) {
       return Promise.resolve(json(200, { items: [CUSTOMER], next_cursor: null }));
     if (url.pathname === '/api/v1/invoices' && method === 'POST') {
       if (state.invoice === 'network') return Promise.reject(new TypeError('Failed to fetch'));
+      if (state.invoice === 'forbidden')
+        return Promise.resolve(
+          json(403, {
+            code: 'PERMISSION_DENIED',
+            message: 'Bạn không có quyền thực hiện thao tác này (sale.sell).',
+            details: { permission: 'sale.sell' },
+          }),
+        );
+      if (state.invoice === 'price') {
+        state.invoice = 'ok';
+        return Promise.resolve(
+          json(409, {
+            code: 'PRICE_CHANGED',
+            message: 'Giá hàng đã thay đổi',
+            details: {
+              expected_total: (body as { expected_total: number }).expected_total,
+              actual_total: 12000,
+            },
+          }),
+        );
+      }
       if (state.invoice === 'stock')
         return Promise.resolve(
           json(409, {
@@ -323,6 +353,7 @@ describe('PosPage', () => {
       lines: [{ product_id: 'p1', unit_id: 'u1', qty_milli: 1000 }],
       paid_cash: 10000,
       paid_transfer: 0,
+      expected_total: 10000,
     });
     expect(await screen.findByText(p.paid('HD000001'))).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -378,6 +409,86 @@ describe('PosPage', () => {
     expect((b!.body as { id: string }).id).toBe(tabId);
     expect(await screen.findByText(p.paid('HD000001'))).toBeTruthy();
     expect(usePosStore.getState().tabs.some((x) => x.id === tabId)).toBe(false);
+  });
+
+  it('PRICE_CHANGED: tra lại giá, cập nhật dòng và mở khoá; thanh toán lại cùng id với tổng mới', async () => {
+    const { calls, state } = fakeApi({ invoice: 'price' });
+    login(OWNER, 100);
+    renderPos();
+    const user = userEvent.setup();
+    await ready();
+    scan(COCA);
+    await screen.findByText('Coca lon');
+    const tabId = activeTab(usePosStore.getState()).id;
+    // Giá trên máy chính đổi trong lúc hoá đơn chờ.
+    state.prices.p1 = 12000;
+
+    await user.keyboard('{F9}');
+    await screen.findByRole('dialog', { name: p.pay.title });
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByText(p.priceChangedLine('10.000đ', '12.000đ'))).toBeTruthy();
+    expect(useToasts.getState().items.map((i) => i.message)).toContain(p.priceChanged);
+    expect(lookups(calls).at(-1)!.path).toBe('/api/v1/sales/lookup?product_id=p1&unit_id=u1');
+    const tab = activeTab(usePosStore.getState());
+    expect(tab).toMatchObject({ id: tabId, submit: 'idle' });
+    expect(tab.lines[0]).toMatchObject({ list_price: 12000, unit_price: 12000 });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await user.keyboard('{F9}');
+    const dialog = await screen.findByRole('dialog', { name: p.pay.title });
+    expect((within(dialog).getByLabelText(p.pay.cash) as HTMLInputElement).value).toBe('12000');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(invoicePosts(calls)).toHaveLength(2));
+    const [first, second] = invoicePosts(calls);
+    expect(first!.body).toMatchObject({ id: tabId, expected_total: 10000 });
+    expect(second!.body).toMatchObject({ id: tabId, expected_total: 12000, paid_cash: 12000 });
+    expect(await screen.findByText(p.paid('HD000001'))).toBeTruthy();
+  });
+
+  it('tab chưa rõ kết quả: Thử lại bị 403 vẫn khoá; "Bỏ hoá đơn này" chỉ khi có sale.cancel và phải xác nhận', async () => {
+    const { calls, state } = fakeApi({ invoice: 'network' });
+    login(OWNER, 100);
+    renderPos();
+    const user = userEvent.setup();
+    await ready();
+    scan(COCA);
+    await screen.findByText('Coca lon');
+    const tabId = activeTab(usePosStore.getState()).id;
+    await user.keyboard('{F9}');
+    await screen.findByRole('dialog', { name: p.pay.title });
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText(p.unknown.banner)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: p.unknown.discard })).toBeNull();
+
+    // Đổi sang người không được bán: máy chính từ chối trước khi xét id → vẫn khoá.
+    state.invoice = 'forbidden';
+    await user.click(screen.getByRole('button', { name: t.common.retry }));
+    await waitFor(() => expect(invoicePosts(calls)).toHaveLength(2));
+    await waitFor(() =>
+      expect(useToasts.getState().items.map((i) => i.message)).toContain(p.unknown.noPermission),
+    );
+    expect(activeTab(usePosStore.getState())).toMatchObject({ id: tabId, submit: 'unknown' });
+    expect(screen.getByText(p.unknown.banner)).toBeTruthy();
+    expect(usePosStore.getState().addLookup(hitOf())).toBeNull();
+
+    // Người có sale.cancel mới thấy nút bỏ; huỷ xác nhận thì tab còn nguyên.
+    useSession.setState({ permissions: [...OWNER, 'sale.cancel'] });
+    await user.click(await screen.findByRole('button', { name: p.unknown.discard }));
+    let confirm = await screen.findByRole('alertdialog', { name: p.unknown.discardTitle });
+    expect(within(confirm).getByText(p.unknown.discardBody)).toBeTruthy();
+    await user.click(within(confirm).getByRole('button', { name: t.common.cancel }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(usePosStore.getState().tabs.some((x) => x.id === tabId)).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: p.unknown.discard }));
+    confirm = await screen.findByRole('alertdialog', { name: p.unknown.discardTitle });
+    await user.click(within(confirm).getByRole('button', { name: p.unknown.discardConfirm }));
+    await waitFor(() =>
+      expect(usePosStore.getState().tabs.some((x) => x.id === tabId)).toBe(false),
+    );
+    expect(useToasts.getState().items.map((i) => i.message)).toContain(p.unknown.discarded);
+    expect(invoicePosts(calls)).toHaveLength(2);
   });
 
   it('STOCK_INSUFFICIENT tô đỏ đúng dòng và hiện tồn còn lại', async () => {

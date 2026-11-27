@@ -48,7 +48,8 @@ async fn shift_and_cash_book_over_http() {
     assert_eq!(body["id"], id.as_str());
 
     // Thu ngân không lập phiếu tay được.
-    let manual = json!({"kind": "receipt", "method": "cash", "amount": 200000,
+    let entry_id = pos_core::ids::new_id();
+    let manual = json!({"id": entry_id, "kind": "receipt", "method": "cash", "amount": 200000,
                         "source": "shift", "note": "Thu tiền thối"});
     let (status, body) = app
         .call(
@@ -65,14 +66,28 @@ async fn shift_and_cash_book_over_http() {
         .call(
             Method::POST,
             "/api/v1/cash-entries",
-            Some(manual),
+            Some(manual.clone()),
             Some(&chu),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "{entry}");
+    assert_eq!(entry["id"], entry_id.as_str());
+    assert_eq!(entry["replayed"], false);
     assert_eq!(entry["shift_id"], id.as_str());
     assert_eq!(entry["category"], "other_receipt");
     assert!(entry["code"].as_str().unwrap().starts_with("PT"));
+    // Gửi lại cùng id (vd. sau lỗi mạng): 200, phiếu cũ, không ghi thêm.
+    let (status, again) = app
+        .call(
+            Method::POST,
+            "/api/v1/cash-entries",
+            Some(manual),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["code"], entry["code"]);
 
     let (status, body) = app
         .call(
@@ -98,6 +113,8 @@ async fn shift_and_cash_book_over_http() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["items"].as_array().unwrap().len(), 1);
     assert_eq!(body["totals"]["receipts_cash"], 200000);
+    // Thiếu `cash.view_all_shifts`: không có số dư quỹ cửa hàng.
+    assert!(body.get("store_fund_cash_balance").is_none(), "{body}");
     let (status, body) = app
         .call(Method::GET, "/api/v1/cash-entries", None, Some(&ngan))
         .await;
@@ -152,6 +169,14 @@ async fn shift_and_cash_book_over_http() {
     assert_eq!(items[0]["kind"], "receipt");
     assert_eq!(items[0]["shift_id"], serde_json::Value::Null);
     assert_eq!(book["store_fund_cash_balance"], 600000);
+    // Tất cả quỹ: tiền nộp quỹ lúc chốt ca (PC của ca + PT của quỹ) không tính vào tổng.
+    let (status, all) = app
+        .call(Method::GET, "/api/v1/cash-entries", None, Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert_eq!(all["items"].as_array().unwrap().len(), 3);
+    assert_eq!(all["totals"]["receipts_cash"], 200000);
+    assert_eq!(all["totals"]["payments_cash"], 0);
 
     let (status, page) = app
         .call(Method::GET, "/api/v1/shifts", None, Some(&ngan))

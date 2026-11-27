@@ -493,6 +493,9 @@ pub struct UpdateCustomerRequest {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CustomerPaymentRequest {
+    /// UUID v7 (chữ thường) do client sinh, nên gửi: gửi lại cùng `id` thì nhận lại phiếu cũ
+    /// (200, `replayed: true`) mà không ghi thêm.
+    pub id: Option<String>,
     /// VND, lớn hơn 0; được thu vượt nợ.
     pub amount: i64,
     pub method: PayMethodDto,
@@ -1504,6 +1507,8 @@ pub struct CashEntryDto {
     pub note: String,
     /// UTC ISO.
     pub created_at: String,
+    /// `true` khi gửi lại `id` client đã có: phiếu cũ, không ghi thêm (thu nợ khách, phiếu tay).
+    pub replayed: bool,
 }
 
 impl From<CashEntry> for CashEntryDto {
@@ -1519,6 +1524,7 @@ impl From<CashEntry> for CashEntryDto {
             shift_id: e.shift_id,
             note: e.note,
             created_at: e.created_at,
+            replayed: e.replayed,
         }
     }
 }
@@ -1647,6 +1653,9 @@ impl From<CashSourceDto> for CashSource {
 /// Phiếu thu / chi lập tay. Không huỷ được: ghi sai thì lập phiếu ngược kèm ghi chú.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ManualCashEntryRequest {
+    /// UUID v7 (chữ thường) do client sinh, nên gửi: gửi lại cùng `id` thì nhận lại phiếu cũ
+    /// (200, `replayed: true`) mà không ghi thêm.
+    pub id: Option<String>,
     /// `receipt` (phiếu thu) hoặc `payment` (phiếu chi).
     pub kind: String,
     pub method: PayMethodDto,
@@ -1721,10 +1730,13 @@ pub struct CashBookDto {
     pub items: Vec<CashBookEntryDto>,
     /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
     pub next_cursor: Option<String>,
-    /// Tổng trên toàn bộ bộ lọc (không theo trang).
+    /// Tổng trên toàn bộ bộ lọc (không theo trang). Với `fund=all` (không lọc `category`) không
+    /// tính phiếu `fund_transfer` (nộp quỹ lúc chốt ca, nếu không sẽ đếm trùng hai lần).
     pub totals: CashTotalsDto,
-    /// Số dư tiền mặt của quỹ cửa hàng (mọi thời điểm, không theo bộ lọc).
-    pub store_fund_cash_balance: i64,
+    /// Số dư tiền mặt của quỹ cửa hàng (mọi thời điểm, không theo bộ lọc). Bị bỏ khỏi JSON khi
+    /// người xem thiếu `cash.view_all_shifts`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store_fund_cash_balance: Option<i64>,
 }
 
 impl From<CashBook> for CashBookDto {
@@ -2420,6 +2432,10 @@ pub struct CheckoutRequest {
     pub paid_cash: i64,
     pub paid_transfer: i64,
     pub note: Option<String>,
+    /// Tổng (VND) quầy đã hiện cho khách. Màn bán hàng luôn gửi; khác tổng máy chính tính lại
+    /// (giá bán đổi trong lúc hoá đơn chờ) thì 409 `PRICE_CHANGED` (`details`: `expected_total`,
+    /// `actual_total`) và không ghi gì. Gửi lại `id` đã có thì không so.
+    pub expected_total: Option<i64>,
 }
 
 impl CheckoutRequest {
@@ -2446,6 +2462,7 @@ impl CheckoutRequest {
             paid_cash: self.paid_cash,
             paid_transfer: self.paid_transfer,
             note: self.note.unwrap_or_default(),
+            expected_total: self.expected_total,
         })
     }
 }

@@ -1,3 +1,4 @@
+import { vi as locale } from '@/locales/vi';
 import { hitOf } from './pos.fixtures';
 import { MAX_TABS, POS_STORAGE_KEY, activeTab, freshPosState, usePosStore } from './posStore';
 
@@ -132,6 +133,53 @@ describe('posStore', () => {
     usePosStore.setState(freshPosState());
     localStorage.setItem(POS_STORAGE_KEY, raw);
     await usePosStore.persist.rehydrate();
-    expect(activeTab(s())).toMatchObject({ id: t.id, submit: 'unknown', pendingBody: body });
+    expect(activeTab(s())).toMatchObject({
+      id: t.id,
+      submit: 'unknown',
+      pendingBody: body,
+      wasUnknown: true,
+    });
+  });
+
+  it('quét lại hàng đang có trong hoá đơn chờ lấy giá bán mới; đơn giá đã sửa tay thì giữ', () => {
+    const lon = (price: number) => ({ ...hitOf().unit, sale_price: price });
+    const key = s().addLookup(hitOf())!;
+    s().addLookup(hitOf({ unit: lon(12000), units: [lon(12000)] }));
+    expect(activeTab(s()).lines[0]).toMatchObject({
+      key,
+      qty_milli: 2000,
+      list_price: 12000,
+      unit_price: 12000,
+    });
+    // Đơn giá đã sửa tay (khác giá bán cũ): chỉ cập nhật giá bán.
+    s().updateLine(key, { unit_price: 9000 });
+    s().addLookup(hitOf({ unit: lon(13000), units: [lon(13000)] }));
+    expect(activeTab(s()).lines[0]).toMatchObject({
+      qty_milli: 3000,
+      list_price: 13000,
+      unit_price: 9000,
+    });
+  });
+
+  it('refreshPrices cập nhật giá dòng (kể cả khi tab đang khoá) và ghi chú giá cũ', () => {
+    const lon = { ...hitOf().unit, sale_price: 15000 };
+    const a = s().addLookup(hitOf())!;
+    const b = s().addLookup(hitOf({ product_id: 'p2', name: 'Pepsi' }))!;
+    const t = activeTab(s());
+    s().markSending(t.id, { id: t.id, lines: [], paid_cash: 0, paid_transfer: 0 });
+    const changed = s().refreshPrices(t.id, {
+      [a]: hitOf({ unit: lon, units: [lon], sellable_qty_milli: 7000 }),
+      [b]: 'Hàng ngừng bán',
+    });
+    expect(changed).toBe(1);
+    const [la, lb] = activeTab(s()).lines;
+    expect(la).toMatchObject({ list_price: 15000, unit_price: 15000, sellable_milli: 7000 });
+    expect(la!.error).toBe(locale.pos.priceChangedLine('10.000đ', '15.000đ'));
+    expect(lb).toMatchObject({ list_price: 10000, error: 'Hàng ngừng bán' });
+    // markIdle sau khi thanh toán lại được phép bỏ cờ "đã từng chưa rõ".
+    s().markUnknown(t.id);
+    expect(activeTab(s()).wasUnknown).toBe(true);
+    s().markIdle(t.id);
+    expect(activeTab(s()).wasUnknown).toBeUndefined();
   });
 });

@@ -195,7 +195,10 @@ function CashBookContent() {
                 value={first.totals.payments_transfer}
                 cls="text-red-600"
               />
-              <Total label={t.storeBalance} value={first.store_fund_cash_balance} cls="" />
+              {/* Chỉ người có cash.view_all_shifts mới nhận số dư quỹ cửa hàng. */}
+              {first.store_fund_cash_balance != null && (
+                <Total label={t.storeBalance} value={first.store_fund_cash_balance} cls="" />
+              )}
             </div>
           )}
 

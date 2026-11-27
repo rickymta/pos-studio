@@ -64,6 +64,7 @@ fn manual(
     note: &str,
 ) -> ManualCashEntry {
     ManualCashEntry {
+        id: None,
         kind,
         method,
         amount,
@@ -93,6 +94,7 @@ fn store_balance(e: &Env) -> i64 {
     )
     .unwrap()
     .store_fund_cash_balance
+    .expect("chủ xem được số dư quỹ cửa hàng")
 }
 
 #[test]
@@ -461,7 +463,7 @@ fn legacy_m2_entries_stay_in_store_fund() {
     assert_eq!(pc.ref_code.as_deref(), Some(o.code.as_str()));
     assert_eq!(pc.kind, CashKind::Payment);
     assert_eq!(pc.amount, 10_000);
-    assert_eq!(store.store_fund_cash_balance, -10_000);
+    assert_eq!(store.store_fund_cash_balance, Some(-10_000));
 
     let in_shift = book::book(
         &e.db,
@@ -529,7 +531,7 @@ fn cash_book_filters_paging_and_totals() {
             payments_transfer: 40,
         }
     );
-    assert_eq!(all.store_fund_cash_balance, 570);
+    assert_eq!(all.store_fund_cash_balance, Some(570));
     // Mới nhất trước.
     assert_eq!(all.page.items[0].amount, 2_000);
     assert_eq!(
@@ -544,7 +546,7 @@ fn cash_book_filters_paging_and_totals() {
     assert_eq!(day2.page.items.len(), 3);
     assert_eq!(day2.totals.payments_cash, 500);
     // Bộ lọc không làm đổi số dư quỹ.
-    assert_eq!(day2.store_fund_cash_balance, 570);
+    assert_eq!(day2.store_fund_cash_balance, Some(570));
 
     let receipts = book::book(
         &e.db,
@@ -715,4 +717,130 @@ fn shift_and_cash_permissions() {
     assert!(rest.next_cursor.is_none());
     let err = shifts::list(&e.db, &e.keeper, ShiftQuery::default()).unwrap_err();
     assert_eq!(denied(&err), Some("cash.shift"));
+}
+
+// ===== Sửa lỗi review M3 =====
+
+#[test]
+fn manual_entry_is_idempotent_by_client_id() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    let id = pos_core::ids::new_id();
+    let input = || ManualCashEntry {
+        id: Some(id.clone()),
+        ..manual(
+            CashKind::Payment,
+            PayMethod::Cash,
+            30_000,
+            CashSource::StoreFund,
+            "Mua túi nilon",
+        )
+    };
+    let first = cash::create_manual(&mut e.db, &owner, input()).unwrap();
+    assert_eq!(first.id, id);
+    assert!(!first.replayed);
+    // Gửi lại (vd. sau lỗi mạng), kể cả khác nội dung: trả phiếu cũ, không ghi thêm.
+    let again = cash::create_manual(
+        &mut e.db,
+        &owner,
+        ManualCashEntry {
+            amount: 99_000,
+            ..input()
+        },
+    )
+    .unwrap();
+    assert!(again.replayed);
+    assert_eq!(
+        (again.code.as_str(), again.amount),
+        (first.code.as_str(), 30_000)
+    );
+    let n: i64 =
+        e.db.conn()
+            .query_row("SELECT COUNT(*) FROM cash_entries", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(store_balance(&e), -30_000);
+
+    let err = cash::create_manual(
+        &mut e.db,
+        &owner,
+        ManualCashEntry {
+            id: Some("khong-phai-uuid".into()),
+            ..input()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&err), Some("id"));
+}
+
+#[test]
+fn fund_all_totals_skip_shift_handover_and_cashier_cannot_see_store_balance() {
+    let mut e = env();
+    let s = open(&mut e.db, &e.cashier, 100_000);
+    let cashier = e.cashier.clone();
+    shifts::close(&mut e.db, &cashier, &s.id, close(100_000, 80_000)).unwrap();
+
+    let all = book::book(&e.db, &e.owner, CashQuery::default()).unwrap();
+    // Hai phiếu nộp quỹ (PC của ca, PT của quỹ) vẫn có trong danh sách…
+    assert_eq!(
+        all.page
+            .items
+            .iter()
+            .filter(|i| i.category == "fund_transfer")
+            .count(),
+        2
+    );
+    // …nhưng tổng của "tất cả quỹ" không đếm trùng tiền chỉ chuyển từ két sang quỹ.
+    assert_eq!((all.totals.receipts_cash, all.totals.payments_cash), (0, 0));
+    assert_eq!(all.store_fund_cash_balance, Some(80_000));
+    // Lọc từng quỹ hoặc lọc đúng category thì vẫn thấy.
+    let store = book::book(
+        &e.db,
+        &e.owner,
+        CashQuery {
+            fund: Fund::Store,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(store.totals.receipts_cash, 80_000);
+    let shift = book::book(
+        &e.db,
+        &e.owner,
+        CashQuery {
+            fund: Fund::Shift(s.id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(shift.totals.payments_cash, 80_000);
+    let transfers = book::book(
+        &e.db,
+        &e.owner,
+        CashQuery {
+            category: Some("fund_transfer".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            transfers.totals.receipts_cash,
+            transfers.totals.payments_cash
+        ),
+        (80_000, 80_000)
+    );
+
+    // Thu ngân chỉ xem sổ ca của két mình: không thấy số dư quỹ cửa hàng.
+    let own = book::book(
+        &e.db,
+        &e.cashier,
+        CashQuery {
+            fund: Fund::Shift(s.id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(own.store_fund_cash_balance, None);
+    assert_eq!(own.totals.payments_cash, 80_000);
 }

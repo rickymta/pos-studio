@@ -92,6 +92,8 @@ export interface paths {
     /**
      * Lập phiếu thu / chi tay (`other_receipt` / `other_payment`); cần quyền `cash.entry`.
      *     `source: shift` mà két chưa mở ca thì lỗi field `source`. Phiếu tay không huỷ được.
+     * @description Idempotent theo `id` client: gặp `id` đã có thì trả 200 với phiếu cũ (`replayed: true`) mà
+     *     không kiểm tra hay ghi gì.
      */
     post: operations['create'];
     delete?: never;
@@ -170,7 +172,7 @@ export interface paths {
     post?: never;
     /**
      * Xoá mềm khách hàng; cần quyền `partner.edit`. Khách còn công nợ thì lỗi field
-     *     `debt_balance`.
+     *     `debt_balance`; đã có hoá đơn hoặc phiếu trả hàng chưa huỷ thì lỗi field `id`.
      */
     delete: operations['delete'];
     options?: never;
@@ -208,6 +210,8 @@ export interface paths {
     /**
      * Thu nợ khách: ghi phiếu thu `customer_payment` (vào ca của két hoặc quỹ cửa hàng) và bút toán
      *     công nợ. Cần quyền `partner.debt`. Được thu vượt nợ.
+     * @description Idempotent theo `id` client: gặp `id` đã có thì trả 200 với phiếu cũ (`replayed: true`) mà
+     *     không kiểm tra hay ghi gì.
      */
     post: operations['collect'];
     delete?: never;
@@ -1528,10 +1532,14 @@ export interface components {
       next_cursor?: string | null;
       /**
        * Format: int64
-       * @description Số dư tiền mặt của quỹ cửa hàng (mọi thời điểm, không theo bộ lọc).
+       * @description Số dư tiền mặt của quỹ cửa hàng (mọi thời điểm, không theo bộ lọc). Bị bỏ khỏi JSON khi
+       *     người xem thiếu `cash.view_all_shifts`.
        */
-      store_fund_cash_balance: number;
-      /** @description Tổng trên toàn bộ bộ lọc (không theo trang). */
+      store_fund_cash_balance?: number | null;
+      /**
+       * @description Tổng trên toàn bộ bộ lọc (không theo trang). Với `fund=all` (không lọc `category`) không
+       *     tính phiếu `fund_transfer` (nộp quỹ lúc chốt ca, nếu không sẽ đếm trùng hai lần).
+       */
       totals: components['schemas']['CashTotalsDto'];
     };
     CashBookEntryDto: {
@@ -1572,6 +1580,8 @@ export interface components {
       kind: string;
       method: components['schemas']['PayMethodDto'];
       note: string;
+      /** @description `true` khi gửi lại `id` client đã có: phiếu cũ, không ghi thêm (thu nợ khách, phiếu tay). */
+      replayed: boolean;
       /** @description Ca của két; `null` = quỹ cửa hàng. */
       shift_id?: string | null;
     };
@@ -1615,6 +1625,13 @@ export interface components {
     CheckoutRequest: {
       customer_id?: string | null;
       discount?: null | components['schemas']['DiscountInputDto'];
+      /**
+       * Format: int64
+       * @description Tổng (VND) quầy đã hiện cho khách. Màn bán hàng luôn gửi; khác tổng máy chính tính lại
+       *     (giá bán đổi trong lúc hoá đơn chờ) thì 409 `PRICE_CHANGED` (`details`: `expected_total`,
+       *     `actual_total`) và không ghi gì. Gửi lại `id` đã có thì không so.
+       */
+      expected_total?: number | null;
       /** @description UUID v7 (chữ thường) do client sinh; gửi lại cùng `id` thì nhận lại hoá đơn cũ. */
       id: string;
       /** @description 1..=300 dòng. */
@@ -1731,6 +1748,11 @@ export interface components {
        * @description VND, lớn hơn 0; được thu vượt nợ.
        */
       amount: number;
+      /**
+       * @description UUID v7 (chữ thường) do client sinh, nên gửi: gửi lại cùng `id` thì nhận lại phiếu cũ
+       *     (200, `replayed: true`) mà không ghi thêm.
+       */
+      id?: string | null;
       method: components['schemas']['PayMethodDto'];
       note?: string | null;
       /** @description Tiền vào ca của két (`shift`) hay quỹ cửa hàng (`store_fund`). */
@@ -2076,6 +2098,11 @@ export interface components {
        * @description VND, lớn hơn 0.
        */
       amount: number;
+      /**
+       * @description UUID v7 (chữ thường) do client sinh, nên gửi: gửi lại cùng `id` thì nhận lại phiếu cũ
+       *     (200, `replayed: true`) mà không ghi thêm.
+       */
+      id?: string | null;
       /** @description `receipt` (phiếu thu) hoặc `payment` (phiếu chi). */
       kind: string;
       method: components['schemas']['PayMethodDto'];
@@ -3222,6 +3249,15 @@ export interface operations {
       };
     };
     responses: {
+      /** @description Gửi lại `id` đã có: phiếu cũ, `replayed: true` */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CashEntryDto'];
+        };
+      };
       201: {
         headers: {
           [name: string]: unknown;
@@ -3763,6 +3799,15 @@ export interface operations {
       };
     };
     responses: {
+      /** @description Gửi lại `id` đã có: phiếu cũ, `replayed: true` */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CashEntryDto'];
+        };
+      };
       201: {
         headers: {
           [name: string]: unknown;

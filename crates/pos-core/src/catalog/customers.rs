@@ -314,6 +314,22 @@ pub fn delete(db: &mut Db, actor: &Actor, id: &str) -> Result<(), CoreError> {
                 "khách hàng còn công nợ, không xoá được",
             ));
         }
+        // Hoá đơn / phiếu trả chưa huỷ còn có thể bị huỷ hoặc trả tiếp, việc đó cần ghi công nợ
+        // của khách: không cho xoá.
+        let docs: i64 = ctx.tx.query_row(
+            "SELECT (SELECT COUNT(*) FROM invoices WHERE customer_id = ?1 \
+                       AND status = 'completed' AND deleted_at IS NULL) \
+                  + (SELECT COUNT(*) FROM sale_returns WHERE customer_id = ?1 \
+                       AND status = 'completed' AND deleted_at IS NULL)",
+            [id],
+            |r| r.get(0),
+        )?;
+        if docs > 0 {
+            return Err(CoreError::validation(
+                "id",
+                "khách hàng đã có hoá đơn hoặc phiếu trả hàng, không xoá được",
+            ));
+        }
         soft_delete(ctx, "customers", id)?;
         audit::record(
             ctx,

@@ -23,6 +23,8 @@ const LAN = {
 
 const SHIFT = { id: 'sh1', device_id: 'd1', device_name: 'Quầy 1' };
 
+const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 interface Call {
   method: string;
   path: string;
@@ -30,8 +32,8 @@ interface Call {
   body?: unknown;
 }
 
-function fakeApi(opts: { shift?: boolean } = {}) {
-  const state = { customer: { ...LAN } };
+function fakeApi(opts: { shift?: boolean; payment?: 'ok' | 'network' } = {}) {
+  const state = { customer: { ...LAN }, payment: opts.payment ?? 'ok' };
   const calls: Call[] = [];
   const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -49,6 +51,7 @@ function fakeApi(opts: { shift?: boolean } = {}) {
       );
     }
     if (url.pathname === '/api/v1/customers/c1/payments') {
+      if (state.payment === 'network') return Promise.reject(new TypeError('Failed to fetch'));
       const amount = (body as { amount: number }).amount;
       state.customer = { ...state.customer, debt_balance: state.customer.debt_balance - amount };
       return Promise.resolve(json(201, { id: 'ce1', code: 'PT000001', amount }));
@@ -88,7 +91,7 @@ function fakeApi(opts: { shift?: boolean } = {}) {
     return Promise.resolve(json(404, { code: 'NOT_FOUND', message: 'Không tìm thấy' }));
   });
   vi.stubGlobal('fetch', f);
-  return calls;
+  return Object.assign(calls, { state });
 }
 
 function renderAt(path: string, permissions: string[]) {
@@ -143,8 +146,37 @@ describe('CustomersPage', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     const post = calls.find((x) => x.path === '/api/v1/customers/c1/payments')!;
-    expect(post.body).toEqual({ amount: 150000, method: 'cash', source: 'shift', note: null });
+    expect(post.body).toEqual({
+      id: expect.stringMatching(V7),
+      amount: 150000,
+      method: 'cash',
+      source: 'shift',
+      note: null,
+    });
     expect(await screen.findByText('0đ')).toBeTruthy();
+    expect(useToasts.getState().items.map((i) => i.message)).toContain(c.collected('PT000001'));
+  });
+
+  it('Thu nợ lỗi mạng: khoá ô, "Thử lại" gửi lại đúng id và số tiền cũ', async () => {
+    const calls = fakeApi({ shift: false, payment: 'network' });
+    renderAt('/customers', ALL);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: `${c.collect}: Chị Lan` }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: c.collect }));
+    expect(await within(dialog).findByText(c.collectUnknown)).toBeTruthy();
+    const amount = within(dialog).getByDisplayValue('150.000') as HTMLInputElement;
+    expect(amount.disabled).toBe(true);
+    const posts = () => calls.filter((x) => x.path === '/api/v1/customers/c1/payments');
+
+    // Mạng thông lại: "Thử lại" gửi đúng body cũ (cùng id).
+    calls.state.payment = 'ok';
+    await user.click(within(dialog).getByRole('button', { name: t.common.retry }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const [a, b] = posts();
+    expect((a!.body as { id: string }).id).toMatch(V7);
+    expect(b!.body).toEqual(a!.body);
+    expect(a!.body).toMatchObject({ amount: 150000, source: 'store_fund' });
     expect(useToasts.getState().items.map((i) => i.message)).toContain(c.collected('PT000001'));
   });
 

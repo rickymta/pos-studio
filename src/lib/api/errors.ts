@@ -33,6 +33,16 @@ export function reasonMessage(e: unknown): string {
   return errorMessage(e);
 }
 
+/**
+ * Lỗi của một lần gửi chứng từ idempotent (id client) cho biết chắc máy chính **chưa ghi gì**: lỗi
+ * 4xx, trừ 401/403 khi lần gửi trước còn chưa rõ kết quả (máy chính từ chối trước khi xét id, nên
+ * phiếu có thể đã ghi ở lần trước). Lỗi mạng / 5xx là chưa rõ kết quả.
+ */
+export function definitelyNotSaved(e: unknown, earlierUnknown: boolean): boolean {
+  if (!(e instanceof ApiError) || e.status < 400 || e.status >= 500) return false;
+  return !(earlierUnknown && (e.status === 401 || e.status === 403));
+}
+
 /** Thông báo tiếng Việt để hiển thị cho người dùng. */
 export function errorMessage(e: unknown): string {
   if (e instanceof ApiError && (e.code === 'LAST_OWNER' || e.code === 'BUILTIN_ROLE_LOCKED')) {

@@ -66,6 +66,10 @@ pub struct Checkout {
     pub paid_cash: i64,
     pub paid_transfer: i64,
     pub note: String,
+    /// Tổng (VND) quầy đã hiện cho khách. Có thì phải bằng tổng máy chính tính lại, khác thì
+    /// `PRICE_CHANGED` và không ghi gì (giá bán đổi trong lúc hoá đơn chờ). Gửi lại `id` đã có thì
+    /// không so.
+    pub expected_total: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,6 +303,21 @@ fn discount_of(
     }
 }
 
+/// Số tiền giảm tối đa của `cap`% trên `gross`, làm tròn như giảm theo % (`round_div`): giảm
+/// đúng `cap`% thì luôn lọt trần dù phần làm tròn lên.
+pub(crate) fn cap_amount(cap: u8, gross: i64) -> i64 {
+    round_div(i128::from(gross) * i128::from(cap), 100)
+}
+
+/// Trần tổng giảm (dòng + cả đơn) trên các dòng có tiền gốc `grosses`: `cap`% của tổng tiền gốc,
+/// hoặc tổng trần từng dòng nếu lớn hơn (giảm đúng `cap`% trên nhiều dòng, mỗi dòng làm tròn
+/// lên, vẫn lọt trần).
+pub(crate) fn cap_total(cap: u8, grosses: &[i64]) -> i64 {
+    let whole = cap_amount(cap, grosses.iter().sum());
+    let per_line: i64 = grosses.iter().map(|g| cap_amount(cap, *g)).sum();
+    whole.max(per_line)
+}
+
 /// Một dòng đã kiểm tra, chưa ghi.
 struct Prepared {
     product: SaleProduct,
@@ -528,7 +547,6 @@ fn create_tx(ctx: &WriteCtx, c: &Checkout, note: &str) -> Result<(), CoreError> 
     for (i, l) in c.lines.iter().enumerate() {
         lines.push(prepare_line(conn, actor, l, &sales.scale).map_err(|e| line_err(i, e))?);
     }
-    let gross_sum: i64 = lines.iter().map(|l| l.gross).sum();
     let line_discounts: i64 = lines.iter().map(|l| l.discount).sum();
     let subtotal: i64 = lines.iter().map(|l| l.line_total).sum();
     if subtotal > MAX_MONEY {
@@ -536,6 +554,14 @@ fn create_tx(ctx: &WriteCtx, c: &Checkout, note: &str) -> Result<(), CoreError> 
     }
     let (header_discount, header_pct) = discount_of(c.discount, subtotal, "discount")?;
     let total = subtotal - header_discount;
+    if let Some(expected) = c.expected_total
+        && expected != total
+    {
+        return Err(CoreError::PriceChanged {
+            expected_total: expected,
+            actual_total: total,
+        });
+    }
 
     // Giảm giá theo quyền (S5): trần áp cho từng dòng và cho tổng giảm so với tổng tiền gốc.
     let cap = actor.discount_max_pct.unwrap_or(100);
@@ -544,14 +570,12 @@ fn create_tx(ctx: &WriteCtx, c: &Checkout, note: &str) -> Result<(), CoreError> 
         let denied = || CoreError::PermissionDenied {
             permission: Permission::SaleDiscount.as_str().to_string(),
         };
-        let cap = i128::from(cap);
-        if lines
-            .iter()
-            .any(|l| i128::from(l.discount) * 100 > cap * i128::from(l.gross))
-        {
-            return Err(denied());
-        }
-        if i128::from(line_discounts + header_discount) * 100 > cap * i128::from(gross_sum) {
+        let line_over = lines.iter().any(|l| match l.discount_pct {
+            Some(p) => p > cap,
+            None => l.discount > cap_amount(cap, l.gross),
+        });
+        let grosses: Vec<i64> = lines.iter().map(|l| l.gross).collect();
+        if line_over || line_discounts + header_discount > cap_total(cap, &grosses) {
             return Err(denied());
         }
     }

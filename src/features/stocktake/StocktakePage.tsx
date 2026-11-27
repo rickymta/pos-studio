@@ -88,6 +88,8 @@ function CountInput({
 
 function lotLabel(l: StocktakeLine): string {
   if (!l.track_lot) return '—';
+  // Dòng `stock_lots` lot_id NULL của hàng theo lô (bán vượt tồn): không lô, không hạn.
+  if (!l.lot_id && !l.expiry_date) return t.unknownLot;
   const parts = [l.lot_no || t.noLotNo];
   if (l.expiry_date) parts.push(`HSD ${formatDay(l.expiry_date)}`);
   if (!l.lot_id) parts.push(`(${t.newLotPending})`);

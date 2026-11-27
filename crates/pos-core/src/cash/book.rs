@@ -72,10 +72,13 @@ pub struct CashTotals {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CashBook {
     pub page: Page<CashBookEntry>,
-    /// Trên toàn bộ bộ lọc, không theo trang.
+    /// Trên toàn bộ bộ lọc, không theo trang. Với `Fund::All` (không lọc `category`) bỏ phiếu
+    /// `fund_transfer`: tiền nộp quỹ lúc chốt ca là một phiếu chi của ca + một phiếu thu của quỹ
+    /// cửa hàng, cộng cả hai sẽ đếm trùng (các phiếu vẫn có trong danh sách).
     pub totals: CashTotals,
-    /// Số dư tiền mặt của quỹ cửa hàng (mọi thời điểm, không theo bộ lọc).
-    pub store_fund_cash_balance: i64,
+    /// Số dư tiền mặt của quỹ cửa hàng (mọi thời điểm, không theo bộ lọc). `None` khi người xem
+    /// thiếu `cash.view_all_shifts` (chỉ xem sổ ca của két mình).
+    pub store_fund_cash_balance: Option<i64>,
 }
 
 /// Điều kiện lọc chung cho trang và tổng: `?1..?7`.
@@ -220,7 +223,8 @@ pub fn book(db: &Db, actor: &Actor, q: CashQuery) -> Result<CashBook, CoreError>
                COALESCE(SUM(CASE WHEN c.kind = 'payment' AND c.method = 'cash' THEN c.amount END), 0), \
                COALESCE(SUM(CASE WHEN c.kind = 'receipt' AND c.method = 'transfer' THEN c.amount END), 0), \
                COALESCE(SUM(CASE WHEN c.kind = 'payment' AND c.method = 'transfer' THEN c.amount END), 0) \
-             FROM cash_entries c WHERE {FILTER}"
+             FROM cash_entries c WHERE {FILTER} \
+               AND NOT (?3 = 'all' AND ?7 IS NULL AND c.category = 'fund_transfer')"
         ),
         params![q.from, q.to, fund, shift_id, kind, method, category],
         |r| {
@@ -232,7 +236,11 @@ pub fn book(db: &Db, actor: &Actor, q: CashQuery) -> Result<CashBook, CoreError>
             })
         },
     )?;
-    let store_fund_cash_balance = store_fund_cash_balance(conn)?;
+    let store_fund_cash_balance = if actor.permissions.contains(&Permission::CashViewAllShifts) {
+        Some(store_fund_cash_balance(conn)?)
+    } else {
+        None
+    };
     Ok(CashBook {
         page: Page { items, next_cursor },
         totals,

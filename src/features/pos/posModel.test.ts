@@ -1,4 +1,5 @@
 import {
+  capAmount,
   cartTotals,
   changeSuggestions,
   discountAmount,
@@ -47,9 +48,41 @@ describe('posModel', () => {
   });
 
   it('trần giảm giá', () => {
-    expect(withinCap({ grossSum: 300000, discountSum: 30001, capPct: 10 })).toBe(false);
-    expect(withinCap({ grossSum: 300000, discountSum: 30000, capPct: 10 })).toBe(true);
-    expect(withinCap({ grossSum: 0, discountSum: 0, capPct: 0 })).toBe(true);
+    expect(withinCap({ grosses: [300000], discountSum: 30001, capPct: 10 })).toBe(false);
+    expect(withinCap({ grosses: [300000], discountSum: 30000, capPct: 10 })).toBe(true);
+    expect(withinCap({ grosses: [], discountSum: 0, capPct: 0 })).toBe(true);
+  });
+
+  it('trần giảm giá cho phép phần làm tròn của giảm theo % (giống máy chính)', () => {
+    // 10% của 12.345 = 1.234,5 → 1.235.
+    expect(capAmount(12345, 10)).toBe(1235);
+    const at = (discount: { kind: 'percent' | 'amount'; value: number }) =>
+      lineIssue(cartLine({ list_price: 12345, unit_price: 12345, discount }), 10);
+    expect(at({ kind: 'percent', value: 10 })).toBeNull();
+    expect(at({ kind: 'percent', value: 11 })).toMatch(/10%/);
+    expect(at({ kind: 'amount', value: 1235 })).toBeNull();
+    expect(at({ kind: 'amount', value: 1236 })).toMatch(/10%/);
+    expect(withinCap({ grosses: [12345], discountSum: 1235, capPct: 10 })).toBe(true);
+    expect(withinCap({ grosses: [12345], discountSum: 1236, capPct: 10 })).toBe(false);
+    // Hai dòng, mỗi dòng 10%: 2.470 > round(10% × 24.690) = 2.469 vẫn lọt (tổng trần từng dòng).
+    expect(withinCap({ grosses: [12345, 12345], discountSum: 2470, capPct: 10 })).toBe(true);
+    expect(withinCap({ grosses: [12345, 12345], discountSum: 2471, capPct: 10 })).toBe(false);
+    const two = tab([
+      cartLine({ list_price: 12345, unit_price: 12345, discount: { kind: 'percent', value: 10 } }),
+      cartLine({
+        key: 'k2',
+        list_price: 12345,
+        unit_price: 12345,
+        discount: { kind: 'percent', value: 10 },
+      }),
+    ]);
+    expect(tabSummary(two, 10)).toMatchObject({ capOk: true, hasErrors: false, total: 22220 });
+    expect(tabSummary({ ...two, discount: { kind: 'amount', value: 1 } }, 10).capOk).toBe(false);
+    // Cả đơn 10% trên 12.345.
+    const header = tab([cartLine({ list_price: 12345, unit_price: 12345 })], {
+      discount: { kind: 'percent', value: 10 },
+    });
+    expect(tabSummary(header, 10)).toMatchObject({ capOk: true, discount: 1235 });
   });
 
   it('gợi ý tiền khách đưa', () => {
@@ -139,6 +172,8 @@ describe('posModel', () => {
       note: 'ghi chú',
       paid_cash: 50000,
       paid_transfer: 0,
+      // 19.000 + 6.000 + 3.333 = 28.333; giảm 5% = 1.417.
+      expected_total: 26916,
       lines: [
         {
           product_id: 'p1',

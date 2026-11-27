@@ -807,11 +807,14 @@ pub fn set_count(
             .ok_or(CoreError::NotFound)?;
         let counted = match qty_milli {
             Some(q) => {
-                let system = if line.track_lot && line.lot_id.is_none() {
-                    0
-                } else {
-                    stock_qty(ctx.tx, &line.product_id, line.lot_id.as_deref())?
-                };
+                // Lô chờ (chưa có, chỉ có số lô + hạn): tồn hệ thống là 0. "Lô không rõ" của hàng
+                // theo lô (không lô, không hạn) là dòng `stock_lots` lot_id NULL: lấy tồn thật.
+                let system =
+                    if line.track_lot && line.lot_id.is_none() && line.expiry_date.is_some() {
+                        0
+                    } else {
+                        stock_qty(ctx.tx, &line.product_id, line.lot_id.as_deref())?
+                    };
                 Some((q, system))
             }
             None => None,

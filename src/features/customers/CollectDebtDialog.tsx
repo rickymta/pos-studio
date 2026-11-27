@@ -4,12 +4,13 @@ import { Field } from '@/components/Field';
 import { Modal } from '@/components/Modal';
 import { MoneyInput } from '@/components/NumberInputs';
 import { btnPrimary, btnSecondary, inputCls } from '@/components/styles';
-import { reasonMessage } from '@/lib/api/errors';
+import { ApiError, definitelyNotSaved, reasonMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { invalidateSales } from '@/lib/api/invalidate';
 import type { components } from '@/lib/api/schema';
 import { formatVnd } from '@/lib/format';
 import { toast } from '@/lib/toast';
+import { uuid7 } from '@/lib/uuid7';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
 
@@ -25,6 +26,9 @@ const t = vi.customers;
 /**
  * Thu nợ khách (`partner.debt`): tiền vào két ca đang mở của quầy này (chỉ khi quầy có ca mở)
  * hoặc quỹ cửa hàng. Được thu vượt nợ.
+ *
+ * Idempotent: `id` sinh lúc mở hộp. Lỗi mạng / 5xx thì khoá các ô, "Thử lại" gửi lại đúng phiếu đã
+ * gửi (máy chính không trừ nợ hai lần).
  */
 export function CollectDebtDialog({
   customer,
@@ -48,26 +52,42 @@ export function CollectDebtDialog({
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [clientId] = useState(uuid7);
+  /** Phiếu đã gửi mà chưa rõ kết quả: khoá ô, "Thử lại" gửi lại đúng phiếu này. */
+  const [pending, setPending] = useState<CustomerPayment | null>(null);
+  const locked = pending !== null;
   // Mặc định vào két ca nếu quầy đang mở ca.
   const source: CashSource = picked ?? (hasShift ? 'shift' : 'store_fund');
 
-  async function collect() {
+  async function send(body: CustomerPayment) {
+    setSaving(true);
+    setError(null);
+    try {
+      const entry = await api.post<CashEntry>(`/api/v1/customers/${customer.id}/payments`, body);
+      invalidateSales(qc);
+      toast.success(entry.replayed ? t.collectReplayed(entry.code) : t.collected(entry.code));
+      onClose();
+    } catch (e) {
+      if (definitelyNotSaved(e, pending !== null)) {
+        setPending(null);
+        setError(reasonMessage(e));
+      } else {
+        setPending(body);
+        // 401/403 lúc "Thử lại": báo lý do (đăng nhập lại / đổi người) nhưng vẫn giữ khoá.
+        const why = e instanceof ApiError && e.status >= 400 ? `${reasonMessage(e)} ` : '';
+        setError(why + t.collectUnknown);
+      }
+      setSaving(false);
+    }
+  }
+
+  function collect() {
+    if (pending) return void send(pending);
     if (amount <= 0) {
       setError(t.amountError);
       return;
     }
-    setSaving(true);
-    setError(null);
-    try {
-      const body: CustomerPayment = { amount, method, source, note: note.trim() || null };
-      const entry = await api.post<CashEntry>(`/api/v1/customers/${customer.id}/payments`, body);
-      invalidateSales(qc);
-      toast.success(t.collected(entry.code));
-      onClose();
-    } catch (e) {
-      setError(reasonMessage(e));
-      setSaving(false);
-    }
+    void send({ id: clientId, amount, method, source, note: note.trim() || null });
   }
 
   return (
@@ -80,13 +100,8 @@ export function CollectDebtDialog({
           <button type="button" onClick={onClose} className={btnSecondary}>
             {vi.common.cancel}
           </button>
-          <button
-            type="button"
-            onClick={() => void collect()}
-            disabled={saving}
-            className={btnPrimary}
-          >
-            {t.collect}
+          <button type="button" onClick={collect} disabled={saving} className={btnPrimary}>
+            {locked ? vi.common.retry : t.collect}
           </button>
         </>
       }
@@ -95,7 +110,7 @@ export function CollectDebtDialog({
         className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
-          void collect();
+          collect();
         }}
       >
         <p>
@@ -109,12 +124,14 @@ export function CollectDebtDialog({
               value={amount}
               invalid={error === t.amountError}
               onChange={setAmount}
+              disabled={locked}
             />
           </Field>
           <Field label={t.method}>
             <select
               value={method}
               onChange={(e) => setMethod(e.target.value as PayMethod)}
+              disabled={locked}
               className={inputCls}
             >
               {(['cash', 'transfer'] as const).map((m) => (
@@ -129,6 +146,7 @@ export function CollectDebtDialog({
           <select
             value={source}
             onChange={(e) => setPicked(e.target.value as CashSource)}
+            disabled={locked}
             className={inputCls}
           >
             {hasShift && <option value="shift">{t.sourceShift}</option>}
@@ -140,6 +158,7 @@ export function CollectDebtDialog({
             value={note}
             maxLength={500}
             onChange={(e) => setNote(e.target.value)}
+            disabled={locked}
             className={inputCls}
           />
         </Field>

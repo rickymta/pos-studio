@@ -1121,6 +1121,7 @@ fn sale(lines: Vec<CheckoutLine>, paid_cash: i64) -> Checkout {
         paid_cash,
         paid_transfer: 0,
         note: String::new(),
+        expected_total: None,
     }
 }
 
@@ -3504,4 +3505,342 @@ fn printer_config_per_device() {
         )
         .unwrap();
     assert_eq!(audits, 1);
+}
+
+// ===== Sửa lỗi review M3 =====
+
+#[test]
+fn checkout_rejects_changed_total_without_writing() {
+    let (mut db, ids) = seeded_db();
+    let (owner, cashier) = actors(&db, &ids);
+    let wine = bottle(&mut db, &owner, "Rượu vang", 100_000, false);
+    stock_in(&mut db, &owner, &wine.0, LotRef::None, 20_000, 1_200_000);
+    open_shift_for_test(&mut db, &cashier, 0);
+
+    // Quầy treo hoá đơn lúc giá còn 90.000, nay giá là 100.000: không ghi gì.
+    let parked = Checkout {
+        expected_total: Some(90_000),
+        ..sale(vec![line(&wine, 1_000)], 100_000)
+    };
+    let e = invoices::checkout(&mut db, &cashier, parked.clone()).unwrap_err();
+    assert_eq!(
+        e,
+        CoreError::PriceChanged {
+            expected_total: 90_000,
+            actual_total: 100_000
+        }
+    );
+    assert_eq!(e.code(), "PRICE_CHANGED");
+    assert!(e.message().contains("90.000đ"), "{}", e.message());
+    assert!(e.message().contains("100.000đ"), "{}", e.message());
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM invoices"), 0);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM cash_entries"), 0);
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM stock_ledger WHERE kind = 'sale'"),
+        0
+    );
+
+    // Cùng tab (cùng id), quầy cập nhật giá rồi gửi lại với tổng mới: ghi được.
+    let ok = invoices::checkout(
+        &mut db,
+        &cashier,
+        Checkout {
+            expected_total: Some(100_000),
+            ..parked.clone()
+        },
+    )
+    .unwrap();
+    assert!(!ok.replayed);
+    assert_eq!(ok.invoice.total, 100_000);
+
+    // Gửi lại id đã ghi: luôn trả hoá đơn cũ, không so `expected_total`.
+    let again = invoices::checkout(
+        &mut db,
+        &cashier,
+        Checkout {
+            expected_total: Some(1),
+            ..parked
+        },
+    )
+    .unwrap();
+    assert!(again.replayed);
+    assert_eq!(again.invoice.code, ok.invoice.code);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM invoices"), 1);
+    assert_balanced(&db, &owner);
+}
+
+#[test]
+fn cashier_can_apply_exactly_cap_percent_despite_rounding() {
+    let (mut db, ids) = seeded_db();
+    let (owner, cashier) = actors(&db, &ids);
+    assert_eq!(cashier.discount_max_pct, Some(10));
+    let item = bottle(&mut db, &owner, "Hàng lẻ", 12_345, false);
+    stock_in(&mut db, &owner, &item.0, LotRef::None, 100_000, 100_000);
+    open_shift_for_test(&mut db, &cashier, 0);
+    let one = |d: DiscountInput| {
+        sale(
+            vec![CheckoutLine {
+                discount: Some(d),
+                ..line(&item, 1_000)
+            }],
+            20_000,
+        )
+    };
+    let two_at_10 = || {
+        vec![
+            CheckoutLine {
+                discount: Some(DiscountInput::Percent(10)),
+                ..line(&item, 1_000)
+            },
+            CheckoutLine {
+                discount: Some(DiscountInput::Percent(10)),
+                ..line(&item, 1_000)
+            },
+        ]
+    };
+
+    // 10% của 12.345 = 1.234,5 → 1.235 (> 10% chính xác) vẫn được.
+    let inv = invoices::checkout(&mut db, &cashier, one(DiscountInput::Percent(10)))
+        .unwrap()
+        .invoice;
+    assert_eq!(inv.lines[0].discount, 1_235);
+    // Gõ số tiền đúng bằng 10% đã làm tròn cũng được; hơn 1 đồng thì không.
+    invoices::checkout(&mut db, &cashier, one(DiscountInput::Amount(1_235))).unwrap();
+    let e = invoices::checkout(&mut db, &cashier, one(DiscountInput::Amount(1_236))).unwrap_err();
+    assert_eq!(e, denied("sale.discount"));
+    let e = invoices::checkout(&mut db, &cashier, one(DiscountInput::Percent(11))).unwrap_err();
+    assert_eq!(e, denied("sale.discount"));
+
+    // Giảm 10% cả đơn trên 12.345.
+    let inv = invoices::checkout(
+        &mut db,
+        &cashier,
+        Checkout {
+            discount: Some(DiscountInput::Percent(10)),
+            ..sale(vec![line(&item, 1_000)], 20_000)
+        },
+    )
+    .unwrap()
+    .invoice;
+    assert_eq!(inv.discount, 1_235);
+
+    // Hai dòng, mỗi dòng 10%: 1.235 + 1.235 = 2.470 > round(10% × 24.690) = 2.469 vẫn được.
+    let inv = invoices::checkout(&mut db, &cashier, sale(two_at_10(), 30_000))
+        .unwrap()
+        .invoice;
+    assert_eq!(inv.subtotal, 24_690 - 2_470);
+    // Nhưng thêm 1 đồng giảm cả đơn thì vượt trần.
+    let e = invoices::checkout(
+        &mut db,
+        &cashier,
+        Checkout {
+            discount: Some(DiscountInput::Amount(1)),
+            ..sale(two_at_10(), 30_000)
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e, denied("sale.discount"));
+}
+
+#[test]
+fn stocktake_corrects_unknown_lot_of_lot_tracked_product() {
+    use pos_core::catalog::{categories, industries};
+    use pos_core::stocktake::{self, NewStocktake};
+
+    let (mut db, ids) = seeded_db();
+    let (owner, _) = actors(&db, &ids);
+    let ind = industries::create(&mut db, &owner, "Đồ uống", None).unwrap();
+    let cat = categories::create(
+        &mut db,
+        &owner,
+        categories::NewCategory {
+            industry_id: ind.id.clone(),
+            parent_id: None,
+            name: "Sữa".into(),
+            sort: None,
+        },
+    )
+    .unwrap();
+    let p = products::create(
+        &mut db,
+        &owner,
+        ProductInput {
+            track_lot: true,
+            category_id: Some(cat.id.clone()),
+            ..product_input(
+                "Sữa tươi",
+                "hộp",
+                vec![sale_unit("hộp", 1000, 12_000, true, &[])],
+            )
+        },
+    )
+    .unwrap();
+    let milk: Item = (p.id.clone(), p.units[0].id.clone());
+    stock_in(
+        &mut db,
+        &owner,
+        &milk.0,
+        LotRef::ByExpiry {
+            lot_no: None,
+            expiry_date: day(30),
+        },
+        3_000,
+        30_000,
+    );
+    open_shift_for_test(&mut db, &owner, 0);
+    // Bán vượt tồn: 2 hộp vào "lô không rõ" (tồn -2).
+    invoices::checkout(&mut db, &owner, sale(vec![line(&milk, 5_000)], 60_000)).unwrap();
+    let unknown_sql = format!(
+        "SELECT qty_milli FROM stock_lots WHERE product_id = '{}' AND lot_id IS NULL",
+        milk.0
+    );
+    assert_eq!(count(&db, &unknown_sql), -2_000);
+
+    let unknown_line = |st: &stocktake::Stocktake| {
+        st.lines
+            .iter()
+            .find(|l| l.lot_id.is_none() && l.expiry_date.is_none())
+            .expect("dòng lô không rõ")
+            .id
+            .clone()
+    };
+    let scope = || NewStocktake {
+        scope_note: String::new(),
+        category_id: Some(cat.id.clone()),
+    };
+    // Đếm được 1 hộp không rõ lô: tồn hệ thống là -2 (tồn thật), chênh +3.
+    let st = stocktake::create(&mut db, &owner, scope()).unwrap();
+    let line_id = unknown_line(&st);
+    let st = stocktake::set_count(&mut db, &owner, &st.id, &line_id, Some(1_000)).unwrap();
+    let l = st.lines.iter().find(|l| l.id == line_id).unwrap();
+    assert_eq!(
+        (l.system_qty_milli, l.diff_milli),
+        (Some(-2_000), Some(3_000))
+    );
+    stocktake::balance(&mut db, &owner, &st.id).unwrap();
+    assert_eq!(count(&db, &unknown_sql), 1_000);
+    assert_balanced(&db, &owner);
+
+    // Đếm 0: đưa lô không rõ về 0.
+    let st = stocktake::create(&mut db, &owner, scope()).unwrap();
+    let line_id = unknown_line(&st);
+    let st = stocktake::set_count(&mut db, &owner, &st.id, &line_id, Some(0)).unwrap();
+    stocktake::balance(&mut db, &owner, &st.id).unwrap();
+    assert_eq!(count(&db, &unknown_sql), 0);
+    assert_balanced(&db, &owner);
+
+    // Kind khác (không phải bán / kiểm kho) vẫn không được dùng "lô không rõ" của hàng theo lô.
+    let post_none = |db: &mut Db, product_id: &str, kind: MovementKind| {
+        db.write(&owner, |ctx| {
+            pos_core::inventory::ledger::post(
+                ctx,
+                &Movement {
+                    product_id,
+                    lot: LotRef::None,
+                    qty_delta_milli: 1_000,
+                    kind,
+                    ref_type: "test",
+                    ref_id: "x",
+                    ref_line_id: None,
+                    amount: Some(1_000),
+                },
+            )
+        })
+        .unwrap_err()
+    };
+    for kind in [MovementKind::Opening, MovementKind::Purchase] {
+        let e = post_none(&mut db, &milk.0, kind);
+        assert_eq!(field_of(&e), Some("lot"), "{kind:?}");
+    }
+    // Kiểm kho chỉ chỉnh được lô không rõ đã có.
+    let fresh = bottle(&mut db, &owner, "Bánh", 5_000, true);
+    let e = post_none(&mut db, &fresh.0, MovementKind::StocktakeAdjust);
+    assert_eq!(field_of(&e), Some("lot"));
+}
+
+#[test]
+fn customer_with_sales_cannot_be_deleted_and_deleted_customer_still_reverses_debt() {
+    let (mut db, ids) = seeded_db();
+    let (owner, _) = actors(&db, &ids);
+    let wine = bottle(&mut db, &owner, "Rượu vang", 100_000, false);
+    stock_in(&mut db, &owner, &wine.0, LotRef::None, 20_000, 1_200_000);
+    open_shift_for_test(&mut db, &owner, 0);
+    let new_customer = |db: &mut Db, name: &str| {
+        customers::create(
+            db,
+            &owner,
+            NewCustomer {
+                name: name.into(),
+                ..NewCustomer::default()
+            },
+        )
+        .unwrap()
+    };
+    let debt_sale = |customer: &str| Checkout {
+        customer_id: Some(customer.into()),
+        ..sale(vec![line(&wine, 2_000)], 0)
+    };
+
+    // Khách đã có hoá đơn (trả đủ, không nợ): chặn xoá.
+    let lan = new_customer(&mut db, "Chị Lan");
+    let inv = invoices::checkout(
+        &mut db,
+        &owner,
+        Checkout {
+            paid_cash: 200_000,
+            ..debt_sale(&lan.id)
+        },
+    )
+    .unwrap()
+    .invoice;
+    assert_eq!(inv.debt_amount, 0);
+    let e = customers::delete(&mut db, &owner, &lan.id).unwrap_err();
+    assert_eq!(field_of(&e), Some("id"));
+    assert!(
+        matches!(&e, CoreError::ValidationFailed { reason, .. } if reason.contains("hoá đơn")),
+        "{e:?}"
+    );
+    // Hoá đơn đã huỷ thì không còn chặn.
+    invoices::cancel(&mut db, &owner, &inv.id, "Khách đổi ý").unwrap();
+    customers::delete(&mut db, &owner, &lan.id).unwrap();
+
+    // Phiếu trả chưa huỷ cũng chặn xoá.
+    let mai = new_customer(&mut db, "Chị Mai");
+    let inv = invoices::checkout(
+        &mut db,
+        &owner,
+        Checkout {
+            paid_cash: 100_000,
+            ..debt_sale(&mai.id)
+        },
+    )
+    .unwrap()
+    .invoice;
+    assert_eq!(inv.debt_amount, 100_000);
+    let (r, _) = returns::create(
+        &mut db,
+        &owner,
+        ret(&inv, &[(0, 1_000)], SaleRefundMethod::Debt),
+    )
+    .unwrap();
+    assert_eq!(r.refund_debt, 100_000);
+    let e = customers::delete(&mut db, &owner, &mai.id).unwrap_err();
+    assert_eq!(field_of(&e), Some("id"));
+
+    // Dữ liệu cũ: khách đã bị xoá mềm dù còn chứng từ. Huỷ phiếu trả trừ nợ rồi huỷ hoá đơn vẫn
+    // đảo được công nợ (trước đây lỗi 404).
+    db.conn()
+        .execute(
+            "UPDATE customers SET deleted_at = '2026-01-01T00:00:00Z' WHERE id = ?1",
+            [&mai.id],
+        )
+        .unwrap();
+    returns::cancel(&mut db, &owner, &r.id).unwrap();
+    invoices::cancel(&mut db, &owner, &inv.id, "Khách đổi ý").unwrap();
+    let balance = count(
+        &db,
+        &format!("SELECT debt_balance FROM customers WHERE id = '{}'", mai.id),
+    );
+    assert_eq!(balance, 0);
+    assert_balanced(&db, &owner);
 }

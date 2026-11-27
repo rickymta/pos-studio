@@ -191,6 +191,22 @@ fn resolve_lot(
         (false, LotRef::None) => Ok(found(None)),
         // Bán hàng: hàng theo lô có thể đi vào / ra "lô không rõ" (dòng `stock_lots` lot_id NULL).
         (true, LotRef::None) if kind.is_sale_kind() => Ok(found(None)),
+        // Kiểm kho chỉnh được "lô không rõ" đã có (do bán vượt tồn), để đưa nó về số đếm thật.
+        (true, LotRef::None) if kind == MovementKind::StocktakeAdjust => {
+            let exists: Option<i64> = ctx
+                .tx
+                .query_row(
+                    "SELECT 1 FROM stock_lots WHERE product_id = ?1 AND lot_id IS NULL \
+                     AND deleted_at IS NULL",
+                    [product_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                return Err(CoreError::validation("lot", "hàng theo lô phải có lô"));
+            }
+            Ok(found(None))
+        }
         (false, _) => Err(CoreError::validation(
             "lot",
             "hàng không theo lô không được chỉ định lô",

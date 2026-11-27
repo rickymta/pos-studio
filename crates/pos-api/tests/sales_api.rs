@@ -208,6 +208,17 @@ async fn stock_errors_map_to_conflict_with_details() {
         json!({"product_id": "p1", "product_name": "Sữa"})
     );
     assert!(body["message"].as_str().unwrap().contains("Sữa"));
+    let (status, body) = error_json(CoreError::PriceChanged {
+        expected_total: 90_000,
+        actual_total: 100_000,
+    })
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "PRICE_CHANGED");
+    assert_eq!(
+        body["details"],
+        json!({"expected_total": 90000, "actual_total": 100000})
+    );
 }
 
 #[tokio::test]
@@ -269,8 +280,9 @@ async fn customer_endpoints() {
     assert_eq!(upd["phone"], "0909 123 456");
 
     // Thu nợ cần partner.debt.
-    let pay =
-        json!({"amount": 50000, "method": "cash", "source": "store_fund", "note": "Ứng trước"});
+    let pay_id = pos_core::ids::new_id();
+    let pay = json!({"id": pay_id, "amount": 50000, "method": "cash", "source": "store_fund",
+                     "note": "Ứng trước"});
     let (status, body) = app
         .call(
             Method::POST,
@@ -295,13 +307,27 @@ async fn customer_endpoints() {
         .call(
             Method::POST,
             &format!("/api/v1/customers/{id}/payments"),
-            Some(pay),
+            Some(pay.clone()),
             Some(&chu),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "{entry}");
+    assert_eq!(entry["id"], pay_id.as_str());
+    assert_eq!(entry["replayed"], false);
     assert_eq!(entry["category"], "customer_payment");
     assert_eq!(entry["shift_id"], serde_json::Value::Null);
+    // Gửi lại cùng id: 200, phiếu cũ, công nợ không trừ lần hai.
+    let (status, again) = app
+        .call(
+            Method::POST,
+            &format!("/api/v1/customers/{id}/payments"),
+            Some(pay),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["code"], entry["code"]);
 
     let (status, debt) = app
         .call(
@@ -684,6 +710,17 @@ async fn checkout_over_http() {
     assert_eq!(again["replayed"], true);
     assert_eq!(again["code"], "HD000001");
     assert_eq!(again["lines"][0]["qty_milli"], 2_000);
+
+    // Tổng quầy hiện khác tổng máy chính (giá đổi lúc hoá đơn chờ): 409, không ghi gì.
+    let mut stale = body(&pos_core::ids::new_id(), 1_000, 10_000);
+    stale["expected_total"] = json!(9_000);
+    let (status, err) = app
+        .call(Method::POST, "/api/v1/invoices", Some(stale), Some(&ngan))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["code"], "PRICE_CHANGED");
+    assert_eq!(err["details"]["expected_total"], 9_000);
+    assert_eq!(err["details"]["actual_total"], 10_000);
 
     // Thu ngân không bán vượt tồn: 409 kèm tồn còn lại.
     let (status, err) = app

@@ -59,6 +59,11 @@ export interface PosTab {
   submit: SubmitState;
   /** Body đã gửi; "Thử lại" gửi lại đúng body này. */
   pendingBody?: CheckoutRequest;
+  /**
+   * Tab đã từng ở trạng thái chưa rõ kết quả: hoá đơn có thể đã ghi, nên lỗi đăng nhập / quyền
+   * (401/403) lúc "Thử lại" vẫn giữ khoá.
+   */
+  wasUnknown?: boolean;
 }
 
 /** Chia làm tròn nửa ra xa số 0, như `costing::round_div` (tính bằng BigInt để không tràn). */
@@ -89,9 +94,29 @@ export function cartTotals(
   return { subtotal, discount, total: subtotal - discount };
 }
 
-/** Tổng giảm (dòng + cả đơn) không vượt `capPct`% tổng tiền gốc. */
-export function withinCap(a: { grossSum: number; discountSum: number; capPct: number }): boolean {
-  return BigInt(a.discountSum) * 100n <= BigInt(a.capPct) * BigInt(a.grossSum);
+/**
+ * Số tiền giảm tối đa của `capPct`% trên `gross`, làm tròn như giảm theo % (`cap_amount` của máy
+ * chính): giảm đúng `capPct`% luôn lọt trần dù phần làm tròn lên.
+ */
+export function capAmount(gross: number, capPct: number): number {
+  return roundDiv(BigInt(gross) * BigInt(capPct), 100n);
+}
+
+/**
+ * Tổng giảm (dòng + cả đơn) không vượt trần: `capPct`% tổng tiền gốc, hoặc tổng trần từng dòng
+ * nếu lớn hơn (như `cap_total` của máy chính).
+ */
+export function withinCap(a: {
+  grosses: readonly number[];
+  discountSum: number;
+  capPct: number;
+}): boolean {
+  const whole = capAmount(
+    a.grosses.reduce((s, g) => s + g, 0),
+    a.capPct,
+  );
+  const perLine = a.grosses.reduce((s, g) => s + capAmount(g, a.capPct), 0);
+  return a.discountSum <= Math.max(whole, perLine);
 }
 
 const STEPS = [10_000, 20_000, 50_000, 100_000, 200_000, 500_000];
@@ -138,7 +163,11 @@ export function lineIssue(l: CartLine, capPct: number): string | null {
   if (l.qty_milli <= 0) return vi.pos.line.qtyPositive;
   const { gross, discount } = lineView(l);
   if (discount > gross) return vi.pos.line.discountOverTotal;
-  if (BigInt(discount) * 100n > BigInt(capPct) * BigInt(gross)) return vi.pos.discountCap(capPct);
+  const over =
+    l.discount?.kind === 'percent'
+      ? l.discount.value > capPct
+      : discount > capAmount(gross, capPct);
+  if (over) return vi.pos.discountCap(capPct);
   return null;
 }
 
@@ -162,7 +191,8 @@ export interface TabSummary {
 
 export function tabSummary(t: PosTab, capPct: number): TabSummary {
   const views = t.lines.map(lineView);
-  const grossSum = views.reduce((s, v) => s + v.gross, 0);
+  const grosses = views.map((v) => v.gross);
+  const grossSum = grosses.reduce((s, g) => s + g, 0);
   const lineDiscounts = views.reduce((s, v) => s + v.discount, 0);
   const { subtotal, discount, total } = cartTotals(views, t.discount);
   return {
@@ -172,8 +202,7 @@ export function tabSummary(t: PosTab, capPct: number): TabSummary {
     discount,
     total,
     capOk:
-      discount <= subtotal &&
-      withinCap({ grossSum, discountSum: lineDiscounts + discount, capPct }),
+      discount <= subtotal && withinCap({ grosses, discountSum: lineDiscounts + discount, capPct }),
     hasErrors: t.lines.some((l) => lineIssue(l, capPct) !== null),
   };
 }
@@ -198,6 +227,8 @@ export function toCheckoutRequest(
     lines,
     paid_cash: pay.paid_cash,
     paid_transfer: pay.paid_transfer,
+    // Máy chính so với tổng tự tính: giá đổi lúc hoá đơn chờ thì `PRICE_CHANGED`, không ghi gì.
+    expected_total: cartTotals(t.lines.map(lineView), t.discount).total,
   };
   if (t.customer) req.customer_id = t.customer.id;
   if (t.discount) req.discount = { ...t.discount };

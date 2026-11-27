@@ -73,6 +73,7 @@ export const vi = {
     BUILTIN_ROLE_LOCKED: 'Vai trò dựng sẵn này không thể sửa hoặc xoá theo cách đó',
     STOCK_INSUFFICIENT: 'Hàng không đủ tồn để bán',
     LOT_EXPIRED: 'Hàng chỉ còn lô đã hết hạn',
+    PRICE_CHANGED: 'Giá hàng đã thay đổi, kiểm tra lại rồi thanh toán lại',
   },
   users: {
     title: 'Người dùng',
@@ -325,11 +326,24 @@ export const vi = {
     paid: (code: string) => `Đã thanh toán hoá đơn ${code}`,
     replayed: (code: string) => `Hoá đơn ${code} đã được ghi trước đó (không ghi trùng)`,
     printFailed: (reason: string) => `Không in được hoá đơn: ${reason}`,
+    priceChanged:
+      'Giá bán đã thay đổi trên máy chính (hoá đơn chờ còn giá cũ). Đã cập nhật giá mới vào hoá đơn — kiểm tra lại tổng tiền rồi thanh toán lại.',
+    priceChangedLine: (before: string, now: string) => `Giá đã đổi: ${before} → ${now}`,
     unknown: {
       banner:
         'Chưa rõ kết quả thanh toán (mất kết nối máy chính). Hoá đơn đã khoá sửa; bấm "Thử lại" để gửi lại đúng hoá đơn này — máy chính không ghi trùng.',
       toast: 'Chưa rõ kết quả thanh toán, hãy bấm "Thử lại"',
       useRetry: 'Hoá đơn đang chờ kết quả: bấm "Thử lại"',
+      loginAgain:
+        'Phiên đăng nhập đã hết. Hoá đơn vẫn khoá vì có thể đã được ghi: đăng nhập lại rồi bấm "Thử lại".',
+      noPermission:
+        'Người đang đăng nhập không được bán hàng. Hoá đơn vẫn khoá vì có thể đã được ghi: đổi sang thu ngân có quyền bán rồi bấm "Thử lại".',
+      discard: 'Bỏ hoá đơn này',
+      discardTitle: 'Bỏ hoá đơn chưa rõ kết quả?',
+      discardBody:
+        'Hoá đơn này có thể ĐÃ được ghi trên máy chính. "Bỏ hoá đơn" chỉ xoá hoá đơn chờ trên quầy này, không huỷ hoá đơn đã ghi. Hãy kiểm tra ở mục Hoá đơn; nếu đã có thì huỷ hoặc trả hàng ở đó.',
+      discardConfirm: 'Bỏ hoá đơn',
+      discarded: 'Đã bỏ hoá đơn chờ. Kiểm tra lại ở mục Hoá đơn xem hoá đơn đã được ghi chưa.',
     },
     tabs: {
       label: 'Hoá đơn chờ',
@@ -583,7 +597,8 @@ export const vi = {
     details: (name: string) => `Khách hàng ${name}`,
     created: (code: string) => `Đã thêm khách ${code}`,
     deleteConfirm: (name: string) => `Xoá khách hàng ${name}?`,
-    deleteBody: 'Khách còn công nợ thì không xoá được.',
+    deleteBody:
+      'Khách còn công nợ, hoặc đã có hoá đơn / phiếu trả hàng chưa huỷ, thì không xoá được.',
     tabInfo: 'Thông tin',
     tabPurchases: 'Lịch sử mua',
     tabDebt: 'Công nợ',
@@ -604,6 +619,9 @@ export const vi = {
     sourceShift: 'Két ca đang mở của quầy này',
     sourceStoreFund: 'Quỹ cửa hàng',
     collected: (code: string) => `Đã lập phiếu thu ${code}`,
+    collectReplayed: (code: string) => `Phiếu thu ${code} đã được ghi trước đó (không ghi trùng)`,
+    collectUnknown:
+      'Chưa rõ phiếu thu đã được ghi chưa (mất kết nối máy chính). Bấm "Thử lại" để gửi lại đúng phiếu này — máy chính không ghi trùng. Nếu đóng hộp này, hãy xem lịch sử công nợ trước khi thu lại.',
   },
   cash: {
     kind: { receipt: 'Thu', payment: 'Chi' } as Record<string, string>,
@@ -708,6 +726,9 @@ export const vi = {
       noteHint: 'Phiếu tay không huỷ được; ghi sai thì lập phiếu ngược kèm ghi chú.',
       submit: 'Lưu phiếu',
       created: (code: string) => `Đã lập phiếu ${code}`,
+      replayed: (code: string) => `Phiếu ${code} đã được ghi trước đó (không ghi trùng)`,
+      unknown:
+        'Chưa rõ phiếu đã được ghi chưa (mất kết nối máy chính). Bấm "Thử lại" để gửi lại đúng phiếu này — máy chính không ghi trùng. Nếu đóng hộp này, hãy xem Sổ quỹ trước khi lập lại.',
     },
   },
   cashCategory: {
@@ -976,6 +997,7 @@ export const vi = {
       notCounted: 'Chưa đếm',
       noLotNo: 'Không số lô',
       newLotPending: 'lô mới',
+      unknownLot: 'Không rõ lô (bán vượt tồn)',
       removeLine: 'Xoá dòng',
       noLines: 'Chưa có dòng. Quét mã hoặc tìm hàng để đếm.',
       noMatch: 'Không có dòng phù hợp bộ lọc',

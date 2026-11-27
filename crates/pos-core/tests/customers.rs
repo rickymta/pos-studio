@@ -273,6 +273,7 @@ fn collect_debt_creates_receipt_and_running_balance() {
 
     let shift = shifts::open(&mut e.db, &e.cashier, OpenShift::default()).unwrap();
     let pay = |amount| CustomerPayment {
+        id: None,
         amount,
         method: PayMethod::Cash,
         source: CashSource::Shift,
@@ -388,6 +389,7 @@ fn cannot_delete_customer_with_debt() {
         &owner,
         &c.id,
         CustomerPayment {
+            id: None,
             amount: 10_000,
             method: PayMethod::Cash,
             source: CashSource::StoreFund,
@@ -409,4 +411,56 @@ fn cannot_delete_customer_with_debt() {
         .is_empty()
     );
     customers::delete(&mut e.db, &owner, &c.id).unwrap();
+}
+
+// ===== Sửa lỗi review M3 =====
+
+#[test]
+fn collect_debt_is_idempotent_by_client_id() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    let lan = customers::create(&mut e.db, &owner, new_customer("Chị Lan", "0901234567")).unwrap();
+    let tu = customers::create(&mut e.db, &owner, new_customer("Anh Tư", "0907654321")).unwrap();
+    let id = pos_core::ids::new_id();
+    let pay = |amount| CustomerPayment {
+        id: Some(id.clone()),
+        amount,
+        method: PayMethod::Cash,
+        source: CashSource::StoreFund,
+        note: String::new(),
+    };
+    let first = customer_debt::collect(&mut e.db, &owner, &lan.id, pay(50_000)).unwrap();
+    assert_eq!(first.id, id);
+    assert!(!first.replayed);
+    // Gửi lại sau lỗi mạng: trả phiếu cũ, công nợ chỉ trừ một lần.
+    let again = customer_debt::collect(&mut e.db, &owner, &lan.id, pay(70_000)).unwrap();
+    assert!(again.replayed);
+    assert_eq!(
+        (again.code.as_str(), again.amount),
+        (first.code.as_str(), 50_000)
+    );
+    assert_eq!(
+        customers::get(&e.db, &owner, &lan.id).unwrap().debt_balance,
+        -50_000
+    );
+    let h = customer_debt::history(&e.db, &owner, &lan.id, None, 0).unwrap();
+    assert_eq!(h.items.len(), 1);
+    // Cùng id cho khách khác: lỗi, không ghi.
+    let err = customer_debt::collect(&mut e.db, &owner, &tu.id, pay(50_000)).unwrap_err();
+    assert_eq!(field_of(&err), Some("id"));
+    assert_eq!(
+        customers::get(&e.db, &owner, &tu.id).unwrap().debt_balance,
+        0
+    );
+    let err = customer_debt::collect(
+        &mut e.db,
+        &owner,
+        &lan.id,
+        CustomerPayment {
+            id: Some("abc".into()),
+            ..pay(1)
+        },
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&err), Some("id"));
 }

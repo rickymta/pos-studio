@@ -107,6 +107,9 @@ pub async fn list(
 
 /// Lập phiếu thu / chi tay (`other_receipt` / `other_payment`); cần quyền `cash.entry`.
 /// `source: shift` mà két chưa mở ca thì lỗi field `source`. Phiếu tay không huỷ được.
+///
+/// Idempotent theo `id` client: gặp `id` đã có thì trả 200 với phiếu cũ (`replayed: true`) mà
+/// không kiểm tra hay ghi gì.
 #[utoipa::path(
     post,
     path = "/api/v1/cash-entries",
@@ -115,6 +118,7 @@ pub async fn list(
     request_body = ManualCashEntryRequest,
     responses(
         (status = 201, body = CashEntryDto),
+        (status = 200, description = "Gửi lại `id` đã có: phiếu cũ, `replayed: true`", body = CashEntryDto),
         (status = 400, body = ErrorBody),
         (status = 401, body = ErrorBody),
         (status = 403, body = ErrorBody),
@@ -132,6 +136,7 @@ pub async fn create(
                 db,
                 &actor,
                 ManualCashEntry {
+                    id: req.id,
                     kind,
                     method: req.method.into(),
                     amount: req.amount,
@@ -143,5 +148,10 @@ pub async fn create(
             )
         })
         .await?;
-    Ok((StatusCode::CREATED, Json(e.into())))
+    let status = if e.replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(e.into())))
 }

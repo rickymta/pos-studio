@@ -35,7 +35,7 @@ type Me = components['schemas']['MeResponse'];
 
 const t = vi.pos;
 
-type DialogKind = 'pay' | 'discount' | 'switch' | 'close' | 'customer';
+type DialogKind = 'pay' | 'discount' | 'switch' | 'close' | 'customer' | 'discard';
 
 /** Field lỗi của dòng: `lines[2].qty_milli` → 2. */
 const LINE_FIELD = /^lines\[(\d+)\]/;
@@ -158,15 +158,51 @@ export function PosPage() {
     }
   }
 
+  /**
+   * `PRICE_CHANGED`: máy chính không ghi gì. Tra lại giá các dòng (trừ dòng tem cân ghi giá), cập
+   * nhật vào tab rồi mở khoá để thu ngân kiểm tra và thanh toán lại (cùng id tab).
+   */
+  async function refreshPrices(tabId: string) {
+    const target = usePosStore.getState().tabs.find((x) => x.id === tabId);
+    const hits: Record<string, SaleLookup | string> = {};
+    await Promise.all(
+      (target?.lines ?? [])
+        .filter((l) => l.fixed_total === undefined)
+        .map(async (l) => {
+          try {
+            hits[l.key] = await api.get<SaleLookup>('/api/v1/sales/lookup', {
+              product_id: l.product_id,
+              unit_id: l.unit_id,
+            });
+          } catch (e) {
+            hits[l.key] = errorMessage(e);
+          }
+        }),
+    );
+    const st = usePosStore.getState();
+    st.refreshPrices(tabId, hits);
+    st.markIdle(tabId);
+    toast.error(t.priceChanged);
+  }
+
   /** Gửi hoá đơn; lỗi mạng / 5xx: kết quả chưa rõ → khoá tab, "Thử lại" gửi lại đúng `body`. */
   async function send(tabId: string, body: CheckoutRequest) {
     const st = usePosStore.getState();
+    const wasUnknown = st.tabs.find((x) => x.id === tabId)?.wasUnknown === true;
     st.markSending(tabId, body);
     let inv: Invoice;
     try {
       inv = await api.post<Invoice>('/api/v1/invoices', body);
     } catch (e) {
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+      if (wasUnknown && e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+        // Máy chính từ chối trước khi xem id: hoá đơn có thể đã ghi ở lần gửi trước → giữ khoá.
+        st.markUnknown(tabId);
+        toast.error(e.status === 401 ? t.unknown.loginAgain : t.unknown.noPermission);
+      } else if (e instanceof ApiError && e.code === 'PRICE_CHANGED') {
+        setDialog(null);
+        await refreshPrices(tabId);
+      } else if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+        // Máy chính đã xét id: lỗi 4xx nghĩa là chưa ghi gì, mở khoá để sửa.
         st.markIdle(tabId);
         applyCheckoutError(tabId, e);
       } else {
@@ -193,6 +229,16 @@ export function PosPage() {
   function retry() {
     if (tab.submit !== 'unknown' || !tab.pendingBody) return;
     void send(tab.id, tab.pendingBody);
+  }
+
+  /** Bỏ tab chưa rõ kết quả (cần `sale.cancel`, đã xác nhận): chỉ xoá tab trên quầy này. */
+  function discardUnknown() {
+    if (tab.submit !== 'unknown' || !has('sale.cancel')) return;
+    usePosStore.getState().closeTab(tab.id);
+    setDialog(null);
+    setSelected(null);
+    toast.success(t.unknown.discarded);
+    focusSearch();
   }
 
   function openPay() {
@@ -362,6 +408,11 @@ export function PosPage() {
         >
           <Lock size={16} />
           <span className="flex-1">{t.unknown.banner}</span>
+          {has('sale.cancel') && (
+            <button type="button" className={btnSecondary} onClick={() => setDialog('discard')}>
+              {t.unknown.discard}
+            </button>
+          )}
           <button type="button" className={btnPrimary} onClick={retry}>
             {vi.common.retry}
           </button>
@@ -529,6 +580,18 @@ export function PosPage() {
         }}
         onCancel={() => {
           setClosing(null);
+          setDialog(null);
+          focusSearch();
+        }}
+      />
+      <ConfirmDialog
+        open={dialog === 'discard' && tab.submit === 'unknown'}
+        title={t.unknown.discardTitle}
+        body={t.unknown.discardBody}
+        confirmLabel={t.unknown.discardConfirm}
+        danger
+        onConfirm={discardUnknown}
+        onCancel={() => {
           setDialog(null);
           focusSearch();
         }}

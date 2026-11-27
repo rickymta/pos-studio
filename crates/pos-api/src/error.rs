@@ -91,7 +91,8 @@ fn status_of(e: &CoreError) -> StatusCode {
         | CoreError::BuiltinRoleLocked
         | CoreError::LastOwner
         | CoreError::StockInsufficient { .. }
-        | CoreError::LotExpired { .. } => StatusCode::CONFLICT,
+        | CoreError::LotExpired { .. }
+        | CoreError::PriceChanged { .. } => StatusCode::CONFLICT,
         CoreError::ImageTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         CoreError::LoginLocked { .. } => StatusCode::TOO_MANY_REQUESTS,
         CoreError::Database(_) | CoreError::SchemaTooNew { .. } => {
@@ -158,6 +159,14 @@ impl From<CoreError> for ApiError {
             } => (
                 e.message(),
                 Some(json!({"product_id": product_id, "product_name": product_name})),
+                None,
+            ),
+            CoreError::PriceChanged {
+                expected_total,
+                actual_total,
+            } => (
+                e.message(),
+                Some(json!({"expected_total": expected_total, "actual_total": actual_total})),
                 None,
             ),
             _ => (e.message(), None, None),

@@ -14,6 +14,8 @@ use crate::purchasing::supplier_debt::DebtEntry;
 
 #[derive(Debug, Clone)]
 pub struct CustomerPayment {
+    /// UUID v7 do client sinh (tuỳ chọn); gửi lại cùng `id` thì trả phiếu cũ, không ghi gì.
+    pub id: Option<String>,
     /// VND, lớn hơn 0. Được thu vượt nợ (số dư âm: cửa hàng nợ lại khách).
     pub amount: i64,
     pub method: PayMethod,
@@ -34,6 +36,8 @@ fn customer_code(ctx: &WriteCtx, id: &str) -> Result<String, CoreError> {
 }
 
 /// Thu nợ khách: ghi phiếu thu `customer_payment` và dòng công nợ `payment` (`-amount`).
+/// Idempotent theo `id` client: gặp `id` đã có thì trả phiếu cũ với `replayed = true` mà không
+/// kiểm tra hay ghi gì thêm.
 pub fn collect(
     db: &mut Db,
     actor: &Actor,
@@ -51,11 +55,23 @@ pub fn collect(
     if note.chars().count() > 500 {
         return Err(CoreError::validation("note", "ghi chú tối đa 500 ký tự"));
     }
+    let client_id = cash::client_id(input.id.as_deref())?;
     db.write(actor, |ctx| {
+        // Trước mọi kiểm tra khác: gửi lại cùng id thì không ghi gì.
+        if let Some(id) = &client_id
+            && let Some((e, partner)) = cash::existing_entry(ctx.tx, id)?
+        {
+            return if e.category == "customer_payment" && partner.as_deref() == Some(customer_id) {
+                Ok(e)
+            } else {
+                Err(cash::id_taken())
+            };
+        }
         let code = customer_code(ctx, customer_id)?;
         let shift_id = cash::resolve_source(ctx, input.source)?;
-        let e = cash::record(
+        let e = cash::record_with_id(
             ctx,
+            client_id.clone().unwrap_or_else(crate::ids::new_id),
             NewCashEntry {
                 kind: CashKind::Receipt,
                 method: input.method,

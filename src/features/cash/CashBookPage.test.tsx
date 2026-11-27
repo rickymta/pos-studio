@@ -8,6 +8,8 @@ import { vi as t } from '@/locales/vi';
 import { useSession } from '@/stores/session';
 import { CashBookPage } from './CashBookPage';
 
+const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 const b = t.cash.book;
 const e = t.cash.entryDialog;
 
@@ -73,7 +75,8 @@ interface Call {
   body?: unknown;
 }
 
-function fakeApi(opts: { shift?: boolean } = {}) {
+function fakeApi(opts: { shift?: boolean; entry?: 'ok' | 'network'; storeBalance?: boolean } = {}) {
+  const state = { entry: opts.entry ?? 'ok' };
   const calls: Call[] = [];
   const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -85,8 +88,10 @@ function fakeApi(opts: { shift?: boolean } = {}) {
       return Promise.resolve(json(200, opts.shift ? SHIFT : null));
     if (p === '/api/v1/shifts')
       return Promise.resolve(json(200, { items: opts.shift ? [SHIFT] : [], next_cursor: null }));
-    if (p === '/api/v1/cash-entries' && method === 'POST')
-      return Promise.resolve(json(201, { id: 'ce9', code: 'PC000001' }));
+    if (p === '/api/v1/cash-entries' && method === 'POST') {
+      if (state.entry === 'network') return Promise.reject(new TypeError('Failed to fetch'));
+      return Promise.resolve(json(201, { id: 'ce9', code: 'PC000001', replayed: false }));
+    }
     if (p === '/api/v1/cash-entries')
       return Promise.resolve(
         json(200, {
@@ -98,13 +103,14 @@ function fakeApi(opts: { shift?: boolean } = {}) {
             receipts_transfer: 100000,
             payments_transfer: 5000,
           },
-          store_fund_cash_balance: 2500000,
+          // Máy chính bỏ khoá này khi người xem thiếu cash.view_all_shifts.
+          ...(opts.storeBalance === false ? {} : { store_fund_cash_balance: 2500000 }),
         }),
       );
     return Promise.resolve(json(404, { code: 'NOT_FOUND', message: 'Không tìm thấy' }));
   });
   vi.stubGlobal('fetch', f);
-  return calls;
+  return Object.assign(calls, { state });
 }
 
 function renderPage(permissions: string[]) {
@@ -188,6 +194,7 @@ describe('CashBookPage', () => {
     await user.click(within(dialog).getByRole('button', { name: e.submit }));
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+        id: expect.stringMatching(V7),
         kind: 'payment',
         method: 'cash',
         amount: 45000,
@@ -196,6 +203,28 @@ describe('CashBookPage', () => {
       }),
     );
     expect(useToasts.getState().items.map((i) => i.message)).toContain(e.created('PC000001'));
+  });
+
+  it('CashEntryDialog lỗi mạng: khoá ô, "Thử lại" gửi lại đúng phiếu (cùng id)', async () => {
+    const calls = fakeApi({ entry: 'network' });
+    renderPage(['cash.view_all_shifts', 'cash.shift', 'cash.entry']);
+    const user = userEvent.setup();
+    await screen.findByTestId('cash-totals');
+    await user.click(screen.getByRole('button', { name: b.newReceipt }));
+    const dialog = await screen.findByRole('dialog', { name: e.receiptTitle });
+    await user.type(within(dialog).getByLabelText(e.amount), '20000');
+    await user.type(within(dialog).getByLabelText(e.note, { exact: false }), 'Thu tiền ve chai');
+    await user.click(within(dialog).getByRole('button', { name: e.submit }));
+    expect(await within(dialog).findByText(e.unknown)).toBeTruthy();
+    expect((within(dialog).getByLabelText(e.amount) as HTMLInputElement).disabled).toBe(true);
+
+    calls.state.entry = 'ok';
+    await user.click(within(dialog).getByRole('button', { name: t.common.retry }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const posts = calls.filter((c) => c.method === 'POST');
+    expect(posts).toHaveLength(2);
+    expect(posts[1]!.body).toEqual(posts[0]!.body);
+    expect(posts[0]!.body).toMatchObject({ id: expect.stringMatching(V7), amount: 20000 });
   });
 
   it('quầy chưa mở ca: phiếu chỉ vào Quỹ cửa hàng', async () => {
@@ -210,9 +239,11 @@ describe('CashBookPage', () => {
   });
 
   it('thiếu cash.view_all_shifts: chỉ xem sổ ca đang mở của quầy này', async () => {
-    const calls = fakeApi({ shift: true });
+    const calls = fakeApi({ shift: true, storeBalance: false });
     renderPage(['cash.shift', 'cash.entry']);
-    await screen.findByTestId('cash-totals');
+    const totals = await screen.findByTestId('cash-totals');
+    // Không có số dư quỹ cửa hàng.
+    expect(within(totals).queryByText(b.storeBalance)).toBeNull();
     expect(bookCalls(calls)[0]!.query).toMatchObject({ fund: 'shift', shift_id: 'sh1' });
     expect(bookCalls(calls)[0]!.query.from).toBeUndefined();
     expect((screen.getByLabelText(b.fund) as HTMLSelectElement).disabled).toBe(true);

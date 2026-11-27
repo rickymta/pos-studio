@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { components } from '@/lib/api/schema';
+import { formatVnd } from '@/lib/format';
 import { uuid7 } from '@/lib/uuid7';
+import { vi } from '@/locales/vi';
 import type { CartLine, CheckoutRequest, Discount, PosTab, TabCustomer } from './posModel';
 
 type SaleLookup = components['schemas']['SaleLookupDto'];
@@ -32,9 +34,24 @@ interface PosState {
   setNote: (note: string) => boolean;
   /** Gắn lỗi từ máy chính vào các dòng của tab đang mở theo `product_id` (hoặc `#<chỉ số>`). */
   setLineErrors: (errors: Record<string, string>, tabId?: string) => void;
+  /**
+   * Cập nhật giá bán mới cho các dòng của tab `tabId` theo kết quả tra lại (`key` dòng → kết quả
+   * tra, hoặc chuỗi lỗi khi tra không được), kể cả khi tab đang khoá. Dòng đổi giá được ghi chú
+   * giá cũ. Trả số dòng đã đổi giá.
+   */
+  refreshPrices: (tabId: string, hits: Record<string, SaleLookup | string>) => number;
   markSending: (tabId: string, body: CheckoutRequest) => void;
   markUnknown: (tabId: string) => void;
   markIdle: (tabId: string) => void;
+}
+
+/**
+ * Dòng với giá bán mới `price` của đơn vị: đơn giá đi theo giá bán, trừ khi người bán đã sửa đơn
+ * giá (khác giá bán cũ) hoặc dòng tem cân ghi giá (thành tiền cố định).
+ */
+function withListPrice(l: CartLine, price: number): CartLine {
+  const followsList = l.fixed_total === undefined && l.unit_price === l.list_price;
+  return { ...l, list_price: price, unit_price: followsList ? price : l.unit_price };
 }
 
 function blankTab(no: number): PosTab {
@@ -133,8 +150,9 @@ export const usePosStore = create<PosState>()(
               );
               if (same) {
                 key = same.key;
+                // Tra lại lấy giá bán hiện tại: hoá đơn chờ lâu không giữ giá cũ.
                 const merged: CartLine = {
-                  ...same,
+                  ...withListPrice(same, unit.sale_price),
                   qty_milli: same.qty_milli + 1000,
                   sellable_milli: hit.sellable_qty_milli,
                   units: hit.units,
@@ -228,14 +246,44 @@ export const usePosStore = create<PosState>()(
             ),
           });
         },
+        refreshPrices: (tabId, hits) => {
+          let changed = 0;
+          set((s) => ({
+            tabs: s.tabs.map((t) => {
+              if (t.id !== tabId) return t;
+              const lines = t.lines.map((l) => {
+                const hit = hits[l.key];
+                if (hit === undefined) return l;
+                if (typeof hit === 'string') return { ...l, error: hit };
+                const next: CartLine = {
+                  ...l,
+                  units: hit.units,
+                  sellable_milli: hit.sellable_qty_milli,
+                };
+                if (hit.unit.sale_price === l.list_price) return next;
+                changed++;
+                return {
+                  ...withListPrice(next, hit.unit.sale_price),
+                  error: vi.pos.priceChangedLine(
+                    formatVnd(l.list_price),
+                    formatVnd(hit.unit.sale_price),
+                  ),
+                };
+              });
+              return { ...t, lines };
+            }),
+          }));
+          return changed;
+        },
         markSending: (tabId, body) => setSubmit(tabId, { submit: 'sending', pendingBody: body }),
-        markUnknown: (tabId) => setSubmit(tabId, { submit: 'unknown' }),
+        markUnknown: (tabId) => setSubmit(tabId, { submit: 'unknown', wasUnknown: true }),
         markIdle: (tabId) =>
           set((s) => ({
             tabs: s.tabs.map((t) => {
               if (t.id !== tabId) return t;
               const next: PosTab = { ...t, submit: 'idle' };
               delete next.pendingBody;
+              delete next.wasUnknown;
               return next;
             }),
           })),
@@ -250,7 +298,7 @@ export const usePosStore = create<PosState>()(
         if (!p?.tabs || p.tabs.length === 0) return current;
         // Đang gửi lúc tắt ứng dụng: không biết máy chính đã ghi chưa → khoá chờ "Thử lại".
         const tabs = p.tabs.map((t) =>
-          t.submit === 'sending' ? { ...t, submit: 'unknown' as const } : t,
+          t.submit === 'sending' ? { ...t, submit: 'unknown' as const, wasUnknown: true } : t,
         );
         const activeId = tabs.some((t) => t.id === p.activeId) ? p.activeId! : tabs[0]!.id;
         return { ...current, tabs, activeId };

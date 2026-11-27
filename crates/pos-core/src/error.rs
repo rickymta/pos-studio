@@ -60,6 +60,17 @@ pub enum CoreError {
         product_id: String,
         product_name: String,
     },
+    /// Giá bán đã đổi so với lúc quầy tính tiền (`expected_total` của thanh toán khác tổng máy
+    /// chính tính lại). Không ghi gì; quầy cập nhật giá rồi thanh toán lại.
+    #[error(
+        "Giá hàng đã thay đổi: quầy tính {} nhưng máy chính tính {}. Kiểm tra lại giá rồi thanh toán lại.",
+        fmt_vnd(.expected_total),
+        fmt_vnd(.actual_total)
+    )]
+    PriceChanged {
+        expected_total: i64,
+        actual_total: i64,
+    },
     #[error("Dữ liệu được tạo bởi phiên bản mới hơn, hãy cập nhật ứng dụng")]
     SchemaTooNew { found: i64, supported: i64 },
     #[error("Lỗi cơ sở dữ liệu: {0}")]
@@ -89,6 +100,7 @@ impl CoreError {
             CoreError::ImageTooLarge => "IMAGE_TOO_LARGE",
             CoreError::StockInsufficient { .. } => "STOCK_INSUFFICIENT",
             CoreError::LotExpired { .. } => "LOT_EXPIRED",
+            CoreError::PriceChanged { .. } => "PRICE_CHANGED",
             CoreError::SchemaTooNew { .. } => "SCHEMA_TOO_NEW",
             CoreError::Database(_) => "DATABASE",
         }
@@ -120,6 +132,20 @@ fn fmt_milli(milli: &i64) -> String {
         let frac = format!("{frac:03}");
         format!("{sign}{int},{}", frac.trim_end_matches('0'))
     }
+}
+
+/// Tiền VND kiểu Việt Nam: `1234567` → `1.234.567đ`.
+fn fmt_vnd(v: &i64) -> String {
+    let sign = if *v < 0 { "-" } else { "" };
+    let digits = v.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    format!("{sign}{out}đ")
 }
 
 impl From<rusqlite::Error> for CoreError {

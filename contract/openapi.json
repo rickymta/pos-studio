@@ -372,6 +372,7 @@
           "cash"
         ],
         "summary": "Lập phiếu thu / chi tay (`other_receipt` / `other_payment`); cần quyền `cash.entry`.\n`source: shift` mà két chưa mở ca thì lỗi field `source`. Phiếu tay không huỷ được.",
+        "description": "Idempotent theo `id` client: gặp `id` đã có thì trả 200 với phiếu cũ (`replayed: true`) mà\nkhông kiểm tra hay ghi gì.",
         "operationId": "create",
         "requestBody": {
           "content": {
@@ -384,6 +385,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "Gửi lại `id` đã có: phiếu cũ, `replayed: true`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashEntryDto"
+                }
+              }
+            }
+          },
           "201": {
             "description": "",
             "content": {
@@ -946,7 +957,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "Xoá mềm khách hàng; cần quyền `partner.edit`. Khách còn công nợ thì lỗi field\n`debt_balance`.",
+        "summary": "Xoá mềm khách hàng; cần quyền `partner.edit`. Khách còn công nợ thì lỗi field\n`debt_balance`; đã có hoá đơn hoặc phiếu trả hàng chưa huỷ thì lỗi field `id`.",
         "operationId": "delete",
         "parameters": [
           {
@@ -1184,6 +1195,7 @@
           "sales"
         ],
         "summary": "Thu nợ khách: ghi phiếu thu `customer_payment` (vào ca của két hoặc quỹ cửa hàng) và bút toán\ncông nợ. Cần quyền `partner.debt`. Được thu vượt nợ.",
+        "description": "Idempotent theo `id` client: gặp `id` đã có thì trả 200 với phiếu cũ (`replayed: true`) mà\nkhông kiểm tra hay ghi gì.",
         "operationId": "collect",
         "parameters": [
           {
@@ -1207,6 +1219,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "Gửi lại `id` đã có: phiếu cũ, `replayed: true`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashEntryDto"
+                }
+              }
+            }
+          },
           "201": {
             "description": "",
             "content": {
@@ -7889,8 +7911,7 @@
         "type": "object",
         "required": [
           "items",
-          "totals",
-          "store_fund_cash_balance"
+          "totals"
         ],
         "properties": {
           "items": {
@@ -7907,13 +7928,16 @@
             "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
           },
           "store_fund_cash_balance": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "Số dư tiền mặt của quỹ cửa hàng (mọi thời điểm, không theo bộ lọc)."
+            "description": "Số dư tiền mặt của quỹ cửa hàng (mọi thời điểm, không theo bộ lọc). Bị bỏ khỏi JSON khi\nngười xem thiếu `cash.view_all_shifts`."
           },
           "totals": {
             "$ref": "#/components/schemas/CashTotalsDto",
-            "description": "Tổng trên toàn bộ bộ lọc (không theo trang)."
+            "description": "Tổng trên toàn bộ bộ lọc (không theo trang). Với `fund=all` (không lọc `category`) không\ntính phiếu `fund_transfer` (nộp quỹ lúc chốt ca, nếu không sẽ đếm trùng hai lần)."
           }
         }
       },
@@ -8014,7 +8038,8 @@
           "category",
           "entry_date",
           "note",
-          "created_at"
+          "created_at",
+          "replayed"
         ],
         "properties": {
           "amount": {
@@ -8047,6 +8072,10 @@
           },
           "note": {
             "type": "string"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "`true` khi gửi lại `id` client đã có: phiếu cũ, không ghi thêm (thu nợ khách, phiếu tay)."
           },
           "shift_id": {
             "type": [
@@ -8192,6 +8221,14 @@
                 "description": "Giảm giá cả đơn, tính trên tổng sau giảm giá dòng."
               }
             ]
+          },
+          "expected_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Tổng (VND) quầy đã hiện cho khách. Màn bán hàng luôn gửi; khác tổng máy chính tính lại\n(giá bán đổi trong lúc hoá đơn chờ) thì 409 `PRICE_CHANGED` (`details`: `expected_total`,\n`actual_total`) và không ghi gì. Gửi lại `id` đã có thì không so."
           },
           "id": {
             "type": "string",
@@ -8595,6 +8632,13 @@
             "type": "integer",
             "format": "int64",
             "description": "VND, lớn hơn 0; được thu vượt nợ."
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "UUID v7 (chữ thường) do client sinh, nên gửi: gửi lại cùng `id` thì nhận lại phiếu cũ\n(200, `replayed: true`) mà không ghi thêm."
           },
           "method": {
             "$ref": "#/components/schemas/PayMethodDto"
@@ -9568,6 +9612,13 @@
             "type": "integer",
             "format": "int64",
             "description": "VND, lớn hơn 0."
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "UUID v7 (chữ thường) do client sinh, nên gửi: gửi lại cùng `id` thì nhận lại phiếu cũ\n(200, `replayed: true`) mà không ghi thêm."
           },
           "kind": {
             "type": "string",
