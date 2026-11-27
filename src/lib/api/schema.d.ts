@@ -343,7 +343,8 @@ export interface paths {
      *     server trả `WsReadyDto` rồi đẩy `EventDto` (kể cả `heartbeat` mỗi 10 giây; WS Ping mỗi 15
      *     giây, 2 Ping không có Pong thì đóng). Lỗi bắt tay: tin `WsErrorDto` / `EventDto`
      *     (`session.revoked`, `device.revoked`) rồi đóng với mã 4400 (hello quá hạn / hỏng), 4401
-     *     (thiết bị lạ, phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4409 (`api_version` khác),
+     *     (phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4404 (token thiết bị không khớp thiết bị
+     *     nào, không có tin kèm), 4409 (`api_version` khác),
      *     1001 (máy chính tắt, kèm `server.shutdown`). Client chậm nhận `resync` (làm mới toàn bộ).
      *     Phiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401
      *     hoặc `device.revoked` + 4403.
@@ -1961,7 +1962,8 @@ export interface components {
       /**
        * @description Mã lỗi ổn định, ví dụ `PERMISSION_DENIED`. Ngoài các mã nghiệp vụ, mọi route có thể trả
        *     `API_VERSION_MISMATCH` (409, `details.server`, `details.server_app_version`) và
-       *     `SERVER_SHUTTING_DOWN` (503, máy chính đang tắt; thử lại sau).
+       *     `SERVER_SHUTTING_DOWN` (503, máy chính đang tắt; thử lại sau); route cần thiết bị có thể
+       *     trả `DEVICE_UNKNOWN` (401, token thiết bị không khớp thiết bị nào: ghép nối lại).
        */
       code: string;
       /** @description Thông tin thêm tuỳ mã lỗi (ví dụ `retry_after_secs`, `field`). */
@@ -3348,6 +3350,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description INVALID_CREDENTIALS, DEVICE_REVOKED, DEVICE_UNKNOWN (token thiết bị không khớp thiết bị nào) */
       401: {
         headers: {
           [name: string]: unknown;

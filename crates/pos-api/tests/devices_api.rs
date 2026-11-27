@@ -296,6 +296,61 @@ async fn revoke_over_http_then_device_gets_device_revoked() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// "Ghép lại" một thiết bị đang hoạt động sang máy khác: token cũ không còn khớp thiết bị nào,
+/// nên máy cũ nhận `DEVICE_UNKNOWN` (không phải `UNAUTHENTICATED`) cả khi đăng nhập lẫn khi gọi
+/// route có phiên, để quầy bỏ token và về màn ghép nối thay vì kẹt ở màn đăng nhập.
+#[tokio::test]
+async fn token_replaced_by_repair_gets_device_unknown() {
+    let app = TestApp::new();
+    let owner = app.login("chu").await;
+    let paired = pair_counter(&app, &owner, "Quầy 1").await;
+    let d_id = paired["device_id"].as_str().unwrap().to_string();
+    let old_token = paired["device_token"].as_str().unwrap().to_string();
+    let cashier = tokens_on(&app, &old_token, "thu_ngan").await;
+
+    let (status, code) = app
+        .call(
+            Method::POST,
+            "/api/v1/devices/pairing-codes",
+            Some(json!({"replace_device_id": d_id})),
+            Some(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{code}");
+    let (status, _, body) = send_from(
+        &app.router,
+        LAN_PEER.into(),
+        Method::POST,
+        "/api/v1/devices/pair",
+        Some(json!({"code": code["code"], "name": "Quầy 1 mới", "kind": "counter"})),
+        &[v1()],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["device_id"], d_id.as_str());
+
+    let (status, b) = app
+        .call(Method::GET, "/api/v1/auth/me", None, Some(&cashier))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{b}");
+    assert_eq!(b["code"], "DEVICE_UNKNOWN");
+    let (status, b) = login_on(&app, &old_token, "thu_ngan").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{b}");
+    assert_eq!(b["code"], "DEVICE_UNKNOWN");
+
+    // Thiết bị đúng nhưng phiên sai vẫn là UNAUTHENTICATED.
+    let new_token = body["device_token"].as_str().unwrap().to_string();
+    let wrong = Tokens {
+        device_token: new_token,
+        session_token: "khong-phai-phien".into(),
+    };
+    let (status, b) = app
+        .call(Method::GET, "/api/v1/auth/me", None, Some(&wrong))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{b}");
+    assert_eq!(b["code"], "UNAUTHENTICATED");
+}
+
 #[tokio::test]
 async fn list_marks_current_device() {
     let app = TestApp::new();

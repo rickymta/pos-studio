@@ -157,7 +157,7 @@ impl Modify for SecuritySchemes {
     info(
         title = "POS Studio API",
         version = "1",
-        description = "API của máy chính POS Studio. Mọi request (trừ /health) phải gửi header X-Pos-Api-Version: 1 (sai thì 409 API_VERSION_MISMATCH); nên gửi kèm X-Pos-App-Version (bản ứng dụng client). Khi máy chính đang tắt, mọi route có thể trả 503 SERVER_SHUTTING_DOWN."
+        description = "API của máy chính POS Studio. Mọi request (trừ /health) phải gửi header X-Pos-Api-Version: 1 (sai thì 409 API_VERSION_MISMATCH); nên gửi kèm X-Pos-App-Version (bản ứng dụng client). Khi máy chính đang tắt, mọi route có thể trả 503 SERVER_SHUTTING_DOWN. Token thiết bị không khớp thiết bị nào (đã ghép lại sang máy khác, DB máy chính đã thay) thì 401 DEVICE_UNKNOWN: client bỏ token và ghép nối lại."
     ),
     paths(
         routes::health::health,

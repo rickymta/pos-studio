@@ -3,8 +3,9 @@
 //! Server **luôn** nhận nâng cấp; lỗi được báo bằng tin nhắn rồi đóng với mã riêng, vì WebSocket
 //! của trình duyệt không đọc được mã HTTP khi nâng cấp thất bại (N7):
 //! - `4400`: không gửi `hello` trong 5 giây hoặc `hello` hỏng;
-//! - `4401`: token thiết bị sai, hoặc phiên sai / hết hạn / khác thiết bị (kèm `session.revoked`);
+//! - `4401`: phiên sai / hết hạn / khác thiết bị (kèm `session.revoked`);
 //! - `4403`: thiết bị bị thu hồi (kèm `device.revoked`);
+//! - `4404`: token thiết bị không khớp thiết bị nào (ghép lại sang máy khác / DB máy chính đã thay);
 //! - `4409`: `api_version` khác (kèm `error` `API_VERSION_MISMATCH`);
 //! - `1001`: máy chính tắt (kèm `server.shutdown`).
 
@@ -34,10 +35,12 @@ use crate::{API_VERSION, AppState, now_ms};
 
 /// Mã đóng: `hello` quá hạn / hỏng.
 pub const CLOSE_BAD_HELLO: u16 = 4400;
-/// Mã đóng: chưa xác thực (token thiết bị sai, phiên sai / hết hạn).
+/// Mã đóng: phiên sai / hết hạn / bị huỷ.
 pub const CLOSE_UNAUTHENTICATED: u16 = 4401;
 /// Mã đóng: thiết bị bị thu hồi.
 pub const CLOSE_DEVICE_REVOKED: u16 = 4403;
+/// Mã đóng: token thiết bị không khớp thiết bị nào (client bỏ token, ghép nối lại).
+pub const CLOSE_DEVICE_UNKNOWN: u16 = 4404;
 /// Mã đóng: phiên bản API không khớp.
 pub const CLOSE_VERSION_MISMATCH: u16 = 4409;
 /// Mã đóng: máy chính tắt.
@@ -59,7 +62,8 @@ pub struct EventsQuery {
 /// server trả `WsReadyDto` rồi đẩy `EventDto` (kể cả `heartbeat` mỗi 10 giây; WS Ping mỗi 15
 /// giây, 2 Ping không có Pong thì đóng). Lỗi bắt tay: tin `WsErrorDto` / `EventDto`
 /// (`session.revoked`, `device.revoked`) rồi đóng với mã 4400 (hello quá hạn / hỏng), 4401
-/// (thiết bị lạ, phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4409 (`api_version` khác),
+/// (phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4404 (token thiết bị không khớp thiết bị
+/// nào, không có tin kèm), 4409 (`api_version` khác),
 /// 1001 (máy chính tắt, kèm `server.shutdown`). Client chậm nhận `resync` (làm mới toàn bộ).
 /// Phiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401
 /// hoặc `device.revoked` + 4403.
@@ -274,7 +278,7 @@ impl Connection {
         let (device_id, seq) = match handshake {
             Ok(Handshake::Ok { device_id, seq }) => (device_id, seq),
             Ok(Handshake::UnknownDevice) => {
-                self.close(CLOSE_UNAUTHENTICATED).await;
+                self.close(CLOSE_DEVICE_UNKNOWN).await;
                 return;
             }
             Ok(Handshake::SessionRevoked) => {

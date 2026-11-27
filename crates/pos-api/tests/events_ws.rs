@@ -339,12 +339,12 @@ async fn bad_hello_closes_with_codes() {
     expect_kind(&mut ws, "session.revoked").await;
     assert_eq!(expect_close(&mut ws).await, 4401);
 
-    // Token thiết bị lạ: đóng 4401, không có tin nào.
+    // Token thiết bị lạ: đóng 4404 (khác phiên sai), không có tin nào.
     let mut ws = s.connect().await;
     hello(&mut ws, "token-la", &chu, None).await;
     match next(&mut ws, WAIT).await {
-        Got::Close(code) => assert_eq!(code, Some(4401)),
-        other => panic!("chờ đóng 4401, nhận {other:?}"),
+        Got::Close(code) => assert_eq!(code, Some(4404)),
+        other => panic!("chờ đóng 4404, nhận {other:?}"),
     }
     s.handle.shutdown_and_wait(Duration::from_secs(5)).await;
 }

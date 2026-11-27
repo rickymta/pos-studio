@@ -22,7 +22,7 @@ use crate::{AppState, auth_flow, now_ms};
     responses(
         (status = 200, body = LoginResponse),
         (status = 400, body = ErrorBody),
-        (status = 401, body = ErrorBody),
+        (status = 401, description = "INVALID_CREDENTIALS, DEVICE_REVOKED, DEVICE_UNKNOWN (token thiết bị không khớp thiết bị nào)", body = ErrorBody),
         (status = 429, description = "LOGIN_LOCKED; có header Retry-After", body = ErrorBody),
     )
 )]
@@ -44,9 +44,12 @@ pub async fn login(
     };
     let username = req.username;
     let begin_cred = cred.clone();
+    // `UNAUTHENTICATED` ở đây chỉ đến từ việc tìm thiết bị theo token: báo `DEVICE_UNKNOWN`
+    // để quầy bỏ token và ghép nối lại, thay vì kẹt ở màn đăng nhập.
     let ch = state
         .db(move |db| login_begin(db, &device_token, &username, &begin_cred, now_ms()))
-        .await?;
+        .await
+        .map_err(ApiError::unknown_device_if_unauthenticated)?;
     let verified = auth_flow::verify(ch.clone(), cred).await?;
     let app_version = app_version_header(&headers);
     let out = state
@@ -59,7 +62,9 @@ pub async fn login(
             record_presence(db, &device_id, ip.as_deref(), app_version.as_deref(), now)?;
             Ok(out)
         })
-        .await?;
+        .await
+        // Thiết bị biến mất giữa hai pha.
+        .map_err(ApiError::unknown_device_if_unauthenticated)?;
     Ok(Json(out.into()))
 }
 

@@ -14,13 +14,17 @@ use crate::API_VERSION;
 pub const API_VERSION_MISMATCH: &str = "API_VERSION_MISMATCH";
 /// Server đang tắt (503, mọi route); client thử lại sau.
 pub const SERVER_SHUTTING_DOWN: &str = "SERVER_SHUTTING_DOWN";
+/// Token thiết bị không còn khớp thiết bị nào (401): đã ghép lại sang máy khác, hoặc DB của máy
+/// chính đã thay. Khác `UNAUTHENTICATED` (phiên sai) vì quầy phải bỏ token và ghép nối lại.
+pub const DEVICE_UNKNOWN: &str = "DEVICE_UNKNOWN";
 
 /// Thân phản hồi lỗi chung của mọi endpoint.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorBody {
     /// Mã lỗi ổn định, ví dụ `PERMISSION_DENIED`. Ngoài các mã nghiệp vụ, mọi route có thể trả
     /// `API_VERSION_MISMATCH` (409, `details.server`, `details.server_app_version`) và
-    /// `SERVER_SHUTTING_DOWN` (503, máy chính đang tắt; thử lại sau).
+    /// `SERVER_SHUTTING_DOWN` (503, máy chính đang tắt; thử lại sau); route cần thiết bị có thể
+    /// trả `DEVICE_UNKNOWN` (401, token thiết bị không khớp thiết bị nào: ghép nối lại).
     pub code: String,
     /// Thông báo tiếng Việt cho người dùng.
     pub message: String,
@@ -74,6 +78,23 @@ impl ApiError {
             SERVER_SHUTTING_DOWN,
             "Máy chính đang tắt. Vui lòng thử lại sau.",
         )
+    }
+
+    pub fn device_unknown() -> ApiError {
+        ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            DEVICE_UNKNOWN,
+            "Máy chính không nhận ra thiết bị này. Hãy ghép nối lại.",
+        )
+    }
+
+    /// `UNAUTHENTICATED` của bước tìm thiết bị theo token thành `DEVICE_UNKNOWN`.
+    pub fn unknown_device_if_unauthenticated(e: ApiError) -> ApiError {
+        if e.0.code == CoreError::Unauthenticated.code() {
+            ApiError::device_unknown()
+        } else {
+            e
+        }
     }
 
     pub fn not_found() -> ApiError {

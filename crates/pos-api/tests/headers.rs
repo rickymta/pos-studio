@@ -186,11 +186,11 @@ async fn login_header_requirements() {
         (StatusCode::UNAUTHORIZED, Some("UNAUTHENTICATED"))
     );
 
-    // Device token sai.
+    // Device token sai: DEVICE_UNKNOWN (quầy phải ghép nối lại, không kẹt ở màn đăng nhập).
     let (s, b) = login(vec![v1(), ("x-device-token", "khong-ton-tai".into())]).await;
     assert_eq!(
         (s, b["code"].as_str()),
-        (StatusCode::UNAUTHORIZED, Some("UNAUTHENTICATED"))
+        (StatusCode::UNAUTHORIZED, Some("DEVICE_UNKNOWN"))
     );
 
     // Thiết bị bị thu hồi: login và route có phiên đều trả DEVICE_REVOKED.

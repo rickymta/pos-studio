@@ -9,7 +9,7 @@ use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use pos_core::auth::Actor;
-use pos_core::auth::session::authenticate;
+use pos_core::auth::session::{authenticate, device_for_token};
 use pos_core::auth::setup::is_setup_done;
 use pos_core::error::CoreError;
 use serde::de::DeserializeOwned;
@@ -104,7 +104,9 @@ impl FromRequestParts<AppState> for DeviceAuth {
     }
 }
 
-/// Đủ 3 header; trả `Actor` của phiên đã xác thực.
+/// Đủ 3 header; trả `Actor` của phiên đã xác thực. Token thiết bị không khớp thiết bị nào thì
+/// `DEVICE_UNKNOWN` (401), phân biệt với phiên sai (`UNAUTHENTICATED`); chỉ kiểm thêm trên
+/// đường lỗi nên đường nóng không thêm truy vấn.
 pub struct Auth(pub Actor);
 
 impl FromRequestParts<AppState> for Auth {
@@ -123,11 +125,20 @@ impl FromRequestParts<AppState> for Auth {
                     return Err(CoreError::SetupRequired);
                 }
                 let device = device.map_err(|_| CoreError::Unauthenticated)?;
-                let session = session.map_err(|_| CoreError::Unauthenticated)?;
-                authenticate(db, &device, &session, now_ms())
+                let result = match &session {
+                    Ok(session) => authenticate(db, &device, session, now_ms()),
+                    Err(_) => Err(CoreError::Unauthenticated),
+                };
+                match result {
+                    Err(CoreError::Unauthenticated) => match device_for_token(db, &device) {
+                        Err(CoreError::Unauthenticated) => Ok(None),
+                        _ => Err(CoreError::Unauthenticated),
+                    },
+                    other => other.map(Some),
+                }
             })
             .await?;
-        Ok(Auth(actor))
+        actor.map(Auth).ok_or_else(ApiError::device_unknown)
     }
 }
 

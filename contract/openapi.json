@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "POS Studio API",
-    "description": "API của máy chính POS Studio. Mọi request (trừ /health) phải gửi header X-Pos-Api-Version: 1 (sai thì 409 API_VERSION_MISMATCH); nên gửi kèm X-Pos-App-Version (bản ứng dụng client). Khi máy chính đang tắt, mọi route có thể trả 503 SERVER_SHUTTING_DOWN.",
+    "description": "API của máy chính POS Studio. Mọi request (trừ /health) phải gửi header X-Pos-Api-Version: 1 (sai thì 409 API_VERSION_MISMATCH); nên gửi kèm X-Pos-App-Version (bản ứng dụng client). Khi máy chính đang tắt, mọi route có thể trả 503 SERVER_SHUTTING_DOWN. Token thiết bị không khớp thiết bị nào (đã ghép lại sang máy khác, DB máy chính đã thay) thì 401 DEVICE_UNKNOWN: client bỏ token và ghép nối lại.",
     "contact": {
       "name": "POS Studio contributors"
     },
@@ -52,7 +52,7 @@
             }
           },
           "401": {
-            "description": "",
+            "description": "INVALID_CREDENTIALS, DEVICE_REVOKED, DEVICE_UNKNOWN (token thiết bị không khớp thiết bị nào)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1688,7 +1688,7 @@
         "tags": [
           "events"
         ],
-        "summary": "Kênh sự kiện WebSocket. Nâng cấp luôn được nhận; client gửi `WsHelloDto` trong 5 giây đầu,\nserver trả `WsReadyDto` rồi đẩy `EventDto` (kể cả `heartbeat` mỗi 10 giây; WS Ping mỗi 15\ngiây, 2 Ping không có Pong thì đóng). Lỗi bắt tay: tin `WsErrorDto` / `EventDto`\n(`session.revoked`, `device.revoked`) rồi đóng với mã 4400 (hello quá hạn / hỏng), 4401\n(thiết bị lạ, phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4409 (`api_version` khác),\n1001 (máy chính tắt, kèm `server.shutdown`). Client chậm nhận `resync` (làm mới toàn bộ).\nPhiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401\nhoặc `device.revoked` + 4403.",
+        "summary": "Kênh sự kiện WebSocket. Nâng cấp luôn được nhận; client gửi `WsHelloDto` trong 5 giây đầu,\nserver trả `WsReadyDto` rồi đẩy `EventDto` (kể cả `heartbeat` mỗi 10 giây; WS Ping mỗi 15\ngiây, 2 Ping không có Pong thì đóng). Lỗi bắt tay: tin `WsErrorDto` / `EventDto`\n(`session.revoked`, `device.revoked`) rồi đóng với mã 4400 (hello quá hạn / hỏng), 4401\n(phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4404 (token thiết bị không khớp thiết bị\nnào, không có tin kèm), 4409 (`api_version` khác),\n1001 (máy chính tắt, kèm `server.shutdown`). Client chậm nhận `resync` (làm mới toàn bộ).\nPhiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401\nhoặc `device.revoked` + 4403.",
         "operationId": "events",
         "parameters": [
           {
@@ -9284,7 +9284,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "Mã lỗi ổn định, ví dụ `PERMISSION_DENIED`. Ngoài các mã nghiệp vụ, mọi route có thể trả\n`API_VERSION_MISMATCH` (409, `details.server`, `details.server_app_version`) và\n`SERVER_SHUTTING_DOWN` (503, máy chính đang tắt; thử lại sau)."
+            "description": "Mã lỗi ổn định, ví dụ `PERMISSION_DENIED`. Ngoài các mã nghiệp vụ, mọi route có thể trả\n`API_VERSION_MISMATCH` (409, `details.server`, `details.server_app_version`) và\n`SERVER_SHUTTING_DOWN` (503, máy chính đang tắt; thử lại sau); route cần thiết bị có thể\ntrả `DEVICE_UNKNOWN` (401, token thiết bị không khớp thiết bị nào: ghép nối lại)."
           },
           "details": {
             "description": "Thông tin thêm tuỳ mã lỗi (ví dụ `retry_after_secs`, `field`)."
