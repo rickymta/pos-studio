@@ -62,6 +62,33 @@ function fakeApi({ hasProducts = false } = {}) {
       case '/api/v1/settings/inventory':
         if (method === 'PUT') inventory = JSON.parse(body!) as typeof inventory;
         return Promise.resolve(json(200, inventory));
+      case '/api/v1/settings/sales':
+        return Promise.resolve(
+          json(200, {
+            allow_sell_beyond_stock: true,
+            scale: {
+              enabled: true,
+              prefixes: ['20'],
+              plu_len: 5,
+              value_kind: 'weight',
+              value_decimals: 3,
+            },
+            vietqr: null,
+            receipt: { footer: '', show_barcode: true, show_transfer_qr: false },
+          }),
+        );
+      case '/api/v1/settings/printer':
+        return Promise.resolve(
+          json(200, {
+            kind: 'none',
+            address: '',
+            system_name: '',
+            paper: 'mm80',
+            copies: 1,
+            auto_print: false,
+            open_drawer: false,
+          }),
+        );
       case '/api/v1/roles':
         return Promise.resolve(json(200, ROLES));
       case '/api/v1/products':
@@ -150,6 +177,22 @@ describe('StoreSettingsPage', () => {
     ).toBe('210');
     expect(calls.find((c) => c.path === '/api/v1/imports/sample')?.method).toBe('POST');
     expect(useToasts.getState().items.map((i) => i.message)).toContain(s.sample.loaded);
+  });
+
+  it('có phần Bán hàng và Máy in của thiết bị này, đọc từ /settings/sales và /settings/printer', async () => {
+    const calls = fakeApi();
+    renderPage('r-mgr');
+    expect(await screen.findByRole('form', { name: s.sales.title })).toBeTruthy();
+    expect(await screen.findByRole('form', { name: s.printer.title })).toBeTruthy();
+    expect(calls.some((c) => c.path === '/api/v1/settings/sales')).toBe(true);
+    expect(calls.some((c) => c.path === '/api/v1/settings/printer')).toBe(true);
+  });
+
+  it('không có system.settings thì không thấy trang cài đặt', () => {
+    const calls = fakeApi();
+    renderPage('r-mgr', ['sale.sell']);
+    expect(screen.getByText(t.common.noPermission)).toBeTruthy();
+    expect(calls).toHaveLength(0);
   });
 
   it('StoreSettingsPage: ngưỡng hạn dùng ngoài 1..365 báo lỗi trên ô', async () => {

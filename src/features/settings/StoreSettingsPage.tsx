@@ -14,9 +14,13 @@ import { useActorScope, useRoles } from '@/features/users/rolesModel';
 import { ApiError, errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
+import type { PrinterConfig } from '@/lib/native';
 import { toast } from '@/lib/toast';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
+import { PrinterSettingsSection } from './PrinterSettingsSection';
+import { SalesSettingsSection } from './SalesSettingsSection';
+import type { SalesSettings } from './salesSettingsModel';
 
 type StoreInfo = components['schemas']['StoreInfoDto'];
 type InventorySettings = components['schemas']['InventorySettingsDto'];
@@ -240,6 +244,15 @@ function StoreSettingsContent() {
     queryKey: ['inventory-settings'],
     queryFn: () => api.get<InventorySettings>('/api/v1/settings/inventory'),
   });
+  // Cùng khoá với màn bán hàng (PaymentDialog) để lưu xong POS thấy ngay.
+  const sales = useQuery({
+    queryKey: ['sales-settings'],
+    queryFn: () => api.get<SalesSettings>('/api/v1/settings/sales'),
+  });
+  const printer = useQuery({
+    queryKey: ['printer-config'],
+    queryFn: () => api.get<PrinterConfig>('/api/v1/settings/printer'),
+  });
   // Chủ cửa hàng có mọi quyền nên luôn xem được danh sách vai trò; máy chủ vẫn kiểm lại.
   const roles = useRoles(canSeeRoles);
   const { isOwner } = useActorScope(roles.data);
@@ -254,6 +267,24 @@ function StoreSettingsContent() {
         {inv.isPending && <p className="text-slate-500">{vi.catalog.common.loading}</p>}
         {inv.isError && <p className="text-red-600">{vi.catalog.common.loadFailed}</p>}
         {inv.data && <InventoryForm initial={inv.data} />}
+      </Section>
+
+      <Section title={t.sales.title}>
+        {sales.isPending && <p className="text-slate-500">{vi.catalog.common.loading}</p>}
+        {sales.isError && <p className="text-red-600">{vi.catalog.common.loadFailed}</p>}
+        {sales.data && <SalesSettingsSection initial={sales.data} />}
+      </Section>
+
+      <Section title={t.printer.title}>
+        {printer.isPending && <p className="text-slate-500">{vi.catalog.common.loading}</p>}
+        {printer.isError && <p className="text-red-600">{vi.catalog.common.loadFailed}</p>}
+        {printer.data && (
+          <PrinterSettingsSection
+            initial={printer.data}
+            store={q.data}
+            receipt={sales.data?.receipt}
+          />
+        )}
       </Section>
 
       {isOwner && (

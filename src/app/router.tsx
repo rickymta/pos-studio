@@ -1,4 +1,6 @@
 import { createHashRouter, Navigate } from 'react-router';
+import { CashBookPage } from '@/features/cash/CashBookPage';
+import { ShiftPage } from '@/features/cash/ShiftPage';
 import { GroupsPage } from '@/features/catalog/GroupsPage';
 import { ProductListPage } from '@/features/catalog/ProductListPage';
 import { SuppliersPage } from '@/features/catalog/SuppliersPage';
@@ -48,6 +50,8 @@ export function createAppRouter() {
         { path: 'sale-returns/new', element: <SaleReturnPage /> },
         { path: 'sale-returns/:id', element: <SaleReturnDetailPage /> },
         { path: 'customers', element: <CustomersPage /> },
+        { path: 'shifts', element: <ShiftPage /> },
+        { path: 'cash-book', element: <CashBookPage /> },
         { path: 'suppliers', element: <SuppliersPage /> },
         { path: 'purchases', element: <PurchaseListPage /> },
         { path: 'purchases/:id', element: <PurchaseFormPage /> },

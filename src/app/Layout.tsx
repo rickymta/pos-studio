@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import {
+  BookOpen,
   ClipboardCheck,
+  Clock,
   Contact,
   FileSpreadsheet,
   LogOut,
@@ -39,6 +41,13 @@ const items: { to: string; label: string; icon: typeof Package; perm: string | s
   },
   { to: '/sale-returns', label: vi.nav.saleReturns, icon: RotateCcw, perm: 'sale.return' },
   { to: '/customers', label: vi.nav.customers, icon: Contact, perm: 'partner.view' },
+  { to: '/shifts', label: vi.nav.shifts, icon: Clock, perm: 'cash.shift' },
+  {
+    to: '/cash-book',
+    label: vi.nav.cashBook,
+    icon: BookOpen,
+    perm: ['cash.view_all_shifts', 'cash.entry'],
+  },
   { to: '/products', label: vi.nav.products, icon: Package, perm: 'product.view' },
   { to: '/categories', label: vi.nav.categories, icon: Tags, perm: 'product.view' },
   { to: '/suppliers', label: vi.nav.suppliers, icon: Truck, perm: 'partner.view' },
