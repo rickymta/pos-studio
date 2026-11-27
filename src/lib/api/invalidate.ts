@@ -24,3 +24,24 @@ const INVENTORY_KEYS = [
 export function invalidateInventory(qc: QueryClient): void {
   for (const k of INVENTORY_KEYS) void qc.invalidateQueries({ queryKey: [k] });
 }
+
+/** Query phụ thuộc bán hàng: hoá đơn, trả hàng, khách và công nợ khách, ca, sổ quỹ. */
+const SALES_KEYS = [
+  'invoices',
+  'invoice',
+  'sale-returns',
+  'sale-return',
+  'customers',
+  'customer',
+  'customer-debt',
+  'shift-current',
+  'shifts',
+  'shift',
+  'cash-book',
+];
+
+/** Làm mới sau thanh toán, trả hàng, huỷ hoá đơn / phiếu trả, thu nợ khách (kèm tồn kho). */
+export function invalidateSales(qc: QueryClient): void {
+  for (const k of SALES_KEYS) void qc.invalidateQueries({ queryKey: [k] });
+  invalidateInventory(qc);
+}

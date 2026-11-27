@@ -29,6 +29,8 @@ export const useSession = create<SessionState>()(
           sessionToken: out.session_token,
           user: out.user,
           permissions: out.permissions,
+          // Mức giảm giá của người trước không được dùng cho người mới; `/auth/me` nạp lại.
+          discountMaxPct: undefined,
         }),
       setMe: (me) =>
         set({

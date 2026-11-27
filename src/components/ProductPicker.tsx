@@ -22,9 +22,15 @@ export interface PickHit {
 
 interface ProductPickerProps {
   onPick: (hit: PickHit) => void;
-  mode: 'purchase' | 'stocktake';
-  /** Có thì mã quét được chuyển thẳng cho nơi gọi (vd. `POST .../scans`), không tự tra mã. */
-  onScan?: (code: string) => void;
+  /** `sale`: màn bán hàng; mã gõ tay + Enter cũng chuyển thẳng cho `onScan` (mã cân không có
+   *  trong bảng mã vạch). */
+  mode: 'purchase' | 'stocktake' | 'sale';
+  /**
+   * Có thì mã quét được chuyển thẳng cho nơi gọi (vd. `POST .../scans`), không tự tra mã.
+   * Trả `false` (có thể qua Promise) nghĩa là mã không có: ô tìm báo "không tìm thấy" hoặc chọn
+   * gợi ý đang hiện.
+   */
+  onScan?: (code: string) => void | boolean | Promise<boolean>;
   /** Tắt cả ô tìm lẫn bộ nghe máy quét (vd. khi đang mở hộp thoại). */
   disabled?: boolean;
   inputRef?: Ref<HTMLInputElement>;
@@ -75,7 +81,7 @@ export function ProductPicker({
 
   async function lookup(code: string) {
     if (onScan) {
-      onScan(code);
+      if ((await onScan(code)) === false) toast.error(vi.productPicker.barcodeNotFound(code));
       return;
     }
     try {
@@ -94,6 +100,12 @@ export function ProductPicker({
    */
   async function enterCode(code: string, fallback: PickHit | undefined) {
     reset();
+    if (mode === 'sale' && onScan) {
+      if ((await onScan(code)) !== false) return;
+      if (fallback) onPick(fallback);
+      else toast.error(vi.productPicker.barcodeNotFound(code));
+      return;
+    }
     try {
       const hit = await api.get<BarcodeHit>(`/api/v1/barcodes/${encodeURIComponent(code)}`);
       if (onScan) onScan(code);
@@ -116,6 +128,8 @@ export function ProductPicker({
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     // Máy quét đã xử lý Enter này (bộ nghe chạy ở pha capture của window).
     if (e.nativeEvent.defaultPrevented) return;
+    // Ô trống: ↑ ↓ để nơi dùng (vd. chọn dòng hàng ở màn bán hàng).
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && text.trim() === '') return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setOpen(true);

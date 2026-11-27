@@ -7,6 +7,7 @@ import {
   PackagePlus,
   Settings,
   ShieldCheck,
+  ShoppingCart,
   Tags,
   Truck,
   Undo2,
@@ -26,6 +27,7 @@ type Me = components['schemas']['MeResponse'];
 
 /** `perm` là mảng: có một trong các quyền là hiện mục. */
 const items: { to: string; label: string; icon: typeof Package; perm: string | string[] }[] = [
+  { to: '/pos', label: vi.nav.pos, icon: ShoppingCart, perm: 'sale.sell' },
   { to: '/products', label: vi.nav.products, icon: Package, perm: 'product.view' },
   { to: '/categories', label: vi.nav.categories, icon: Tags, perm: 'product.view' },
   { to: '/suppliers', label: vi.nav.suppliers, icon: Truck, perm: 'partner.view' },

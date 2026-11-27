@@ -142,4 +142,21 @@ describe('ProductPicker', () => {
     expect(onPick).not.toHaveBeenCalled();
     expect(calls.some((c) => c.startsWith('/api/v1/barcodes'))).toBe(false);
   });
+
+  it('mode sale: Enter trên mã gõ tay chuyển thẳng cho onScan; mã không có thì chọn gợi ý', async () => {
+    const calls = fakeApi();
+    const onScan = vi.fn((code: string) => Promise.resolve(code === '2000123012345'));
+    const onPick = renderPicker({ mode: 'sale', onScan });
+    const user = userEvent.setup();
+    // Mã cân: không có trong bảng mã vạch nhưng nơi gọi tra được.
+    await user.type(screen.getByRole('combobox'), '2000123012345{Enter}');
+    await waitFor(() => expect(onScan).toHaveBeenCalledWith('2000123012345'));
+    expect(onPick).not.toHaveBeenCalled();
+    expect(calls.some((c) => c.startsWith('/api/v1/barcodes'))).toBe(false);
+
+    await user.type(screen.getByRole('combobox'), '12345678');
+    await screen.findAllByRole('option');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(onPick).toHaveBeenCalledWith({ product_id: 'p1' }));
+  });
 });

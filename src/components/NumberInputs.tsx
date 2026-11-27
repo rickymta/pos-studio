@@ -8,6 +8,7 @@ interface BaseProps {
   'aria-label'?: string;
   title?: string;
   className?: string;
+  autoFocus?: boolean;
 }
 
 /** Ô nhập tiền VND: gõ `1234000` hay `1.234.000` đều được; hiển thị có dấu chấm khi rời ô. */

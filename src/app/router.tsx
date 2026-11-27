@@ -3,6 +3,7 @@ import { GroupsPage } from '@/features/catalog/GroupsPage';
 import { ProductListPage } from '@/features/catalog/ProductListPage';
 import { SuppliersPage } from '@/features/catalog/SuppliersPage';
 import { ImportPage } from '@/features/import/ImportPage';
+import { PosPage } from '@/features/pos/PosPage';
 import { PurchaseFormPage } from '@/features/purchasing/PurchaseFormPage';
 import { PurchaseListPage } from '@/features/purchasing/PurchaseListPage';
 import { PurchaseReturnDetailPage } from '@/features/purchasing/PurchaseReturnDetailPage';
@@ -15,9 +16,19 @@ import { StocktakePage } from '@/features/stocktake/StocktakePage';
 import { RolesPage } from '@/features/users/RolesPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { Layout } from './Layout';
+import { RequirePermission } from './RequirePermission';
 
 export function createAppRouter() {
   return createHashRouter([
+    // Màn bán hàng toàn màn hình, ngoài Layout.
+    {
+      path: '/pos',
+      element: (
+        <RequirePermission perm="sale.sell">
+          <PosPage />
+        </RequirePermission>
+      ),
+    },
     {
       path: '/',
       element: <Layout />,
