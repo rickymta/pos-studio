@@ -13,15 +13,17 @@ function setup(fetchImpl: typeof fetch, opts: { locked?: () => boolean } = {}) {
   const onUnauthenticated = vi.fn();
   const onVersionMismatch = vi.fn();
   const onDeviceRevoked = vi.fn();
+  const onDeviceUnknown = vi.fn();
   const client = createApiClient({
     baseUrl: 'http://x',
     getTokens: () => ({ device: 'd1', session: 's1' }),
     onUnauthenticated,
     onVersionMismatch,
     onDeviceRevoked,
+    onDeviceUnknown,
     isWriteLocked: opts.locked,
   });
-  return { client, onUnauthenticated, onVersionMismatch, onDeviceRevoked };
+  return { client, onUnauthenticated, onVersionMismatch, onDeviceRevoked, onDeviceUnknown };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -109,6 +111,30 @@ describe('api client', () => {
     locked = false;
     await client.post('/x', {});
     expect(f).toHaveBeenCalledTimes(3);
+  });
+
+  it('offline vẫn đăng nhập / đăng xuất được (không khoá ghi auth)', async () => {
+    const f = vi.fn().mockImplementation(() => Promise.resolve(jsonResponse(200, {})));
+    const { client } = setup(f, { locked: () => true });
+    await client.post('/api/v1/auth/logout');
+    await client.post('/api/v1/auth/login', { username: 'a', password: 'b' });
+    expect(f).toHaveBeenCalledTimes(2);
+    const err = await client.post('/api/v1/auth/password', {}).catch((e: unknown) => e);
+    expect((err as ApiError).code).toBe('OFFLINE');
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('401 DEVICE_UNKNOWN → onDeviceUnknown (không phải onUnauthenticated)', async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValue(jsonResponse(401, { code: 'DEVICE_UNKNOWN', message: 'Không nhận ra' }));
+    const { client, onDeviceUnknown, onUnauthenticated } = setup(f);
+    await expect(client.post('/api/v1/auth/login', {})).rejects.toMatchObject({
+      code: 'DEVICE_UNKNOWN',
+      status: 401,
+    });
+    expect(onDeviceUnknown).toHaveBeenCalledOnce();
+    expect(onUnauthenticated).not.toHaveBeenCalled();
   });
 
   it('gửi X-Pos-App-Version; dev ghi đè API version bằng pos.devApiVersion', async () => {

@@ -1,4 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiProvider } from '@/lib/api/hooks';
 import type { ConnectionInfo } from '@/lib/native';
@@ -12,6 +14,7 @@ const native = vi.hoisted(() => ({
   saveDeviceCredentials: vi.fn(() => Promise.resolve()),
   deviceHostname: vi.fn(() => Promise.resolve('QUAY-1')),
   canDiscover: vi.fn(() => false),
+  clearDeviceCredentials: vi.fn(() => Promise.resolve()),
 }));
 vi.mock('@/lib/native', async (orig) => ({ ...(await orig<object>()), ...native }));
 
@@ -60,6 +63,7 @@ function mount(conn: Pick<ConnectionInfo, 'mode' | 'store_id'>) {
 beforeEach(() => {
   useSession.setState(useSession.getInitialState(), true);
   native.saveDeviceCredentials.mockClear();
+  native.clearDeviceCredentials.mockClear();
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -111,6 +115,77 @@ describe('Gate', () => {
     expect(screen.getByRole('button', { name: t.common.retry })).toBeTruthy();
     expect(screen.queryByRole('button', { name: t.connect.changeServer })).toBeNull();
     expect(screen.queryByRole('button', { name: t.connect.rediscover })).toBeNull();
+  });
+
+  it('đã có /health mà lần hỏi lại chạy nền lỗi → giữ nguyên màn hình (không thay bằng màn lỗi)', async () => {
+    let fail = false;
+    stub({
+      'GET /api/v1/health': () =>
+        fail ? Promise.reject(new TypeError('Failed to fetch')) : json(200, HEALTH),
+    });
+    useSession.setState({ deviceToken: 'd1', deviceName: 'Quầy 1' });
+    let qc: QueryClient | undefined;
+    function Probe() {
+      qc = useQueryClient();
+      return null;
+    }
+    render(
+      <ApiProvider baseUrl="http://10.0.0.5:47615" mode="counter">
+        <Probe />
+        <Gate conn={{ mode: 'counter', store_id: 's1' }} />
+      </ApiProvider>,
+    );
+    expect(await screen.findByRole('button', { name: t.login.submit })).toBeTruthy();
+    fail = true;
+    // Hỏi lại /health (vd. khi đổi cửa sổ): fetch hỏng, TanStack giữ data và bật isError.
+    await act(async () => {
+      await qc!.refetchQueries({ queryKey: ['health'] });
+    });
+    expect(qc!.getQueryState(['health'])?.status).toBe('error');
+    // TanStack báo cho observer qua setTimeout(0): chờ Gate dựng lại.
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.getByRole('button', { name: t.login.submit })).toBeTruthy();
+    expect(screen.queryByText(t.connect.unreachableTitle('http://10.0.0.5:47615'))).toBeNull();
+  });
+
+  it('quầy phụ ở màn đăng nhập: "Đổi máy chính / ghép nối lại" hỏi trước rồi về màn ghép nối, giữ tên', async () => {
+    stub({ 'GET /api/v1/health': () => json(200, HEALTH) });
+    useSession.setState({ deviceToken: 'd1', deviceName: 'Quầy 1' });
+    mount({ mode: 'counter', store_id: 's1' });
+    await userEvent.click(await screen.findByRole('button', { name: t.login.repair }));
+    const dialog = await screen.findByRole('alertdialog', { name: t.login.repairTitle });
+    expect(useSession.getState().deviceToken).toBe('d1');
+    await userEvent.click(within(dialog).getByRole('button', { name: t.login.repairSubmit }));
+    expect(await screen.findByText('Ghép nối với Tạp hoá Mẫu')).toBeTruthy();
+    expect(native.clearDeviceCredentials).toHaveBeenCalled();
+    expect(useSession.getState().deviceToken).toBeUndefined();
+    expect(screen.getByDisplayValue('Quầy 1')).toBeTruthy();
+    expect(screen.queryByText(t.pair.revoked)).toBeNull();
+    expect(screen.queryByText(t.pair.unknown)).toBeNull();
+  });
+
+  it('máy chính không có nút ghép nối lại ở màn đăng nhập', async () => {
+    stub({ 'GET /api/v1/health': () => json(200, HEALTH) });
+    useSession.setState({ deviceToken: 'd1' });
+    mount({ mode: 'main', store_id: 's1' });
+    expect(await screen.findByRole('button', { name: t.login.submit })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: t.login.repair })).toBeNull();
+  });
+
+  it('đăng nhập trên quầy phụ nhận DEVICE_UNKNOWN → về màn ghép nối với lời giải thích', async () => {
+    stub({
+      'GET /api/v1/health': () => json(200, HEALTH),
+      'POST /api/v1/auth/login': () =>
+        json(401, { code: 'DEVICE_UNKNOWN', message: 'Máy chính không nhận ra thiết bị này.' }),
+    });
+    useSession.setState({ deviceToken: 'd1', deviceName: 'Quầy 1' });
+    mount({ mode: 'counter', store_id: 's1' });
+    await userEvent.type(await screen.findByLabelText(t.login.username), 'thu_ngan');
+    await userEvent.type(screen.getByLabelText(t.login.password), 'matkhau123');
+    await userEvent.click(screen.getByRole('button', { name: t.login.submit }));
+    expect(await screen.findByText(t.pair.unknown)).toBeTruthy();
+    expect(screen.getByDisplayValue('Quầy 1')).toBeTruthy();
+    expect(native.clearDeviceCredentials).toHaveBeenCalled();
   });
 
   it('khác phiên bản API → màn không tương thích theo hướng cập nhật', async () => {

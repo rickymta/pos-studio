@@ -52,7 +52,11 @@ export function Gate({ conn }: { conn: Pick<ConnectionInfo, 'mode' | 'store_id'>
   const retry = () => void health.refetch();
 
   if (health.isPending) return <Centered>{vi.app.loading}</Centered>;
-  if (health.isError) {
+  const h = health.data;
+  // Chỉ chặn màn hình khi chưa từng đọc được `/health`. Lần hỏi lại chạy nền mà lỗi (đổi cửa sổ,
+  // làm mới cache) vẫn giữ `data`: giữ nguyên giao diện (và hoá đơn đang soạn), để banner mất
+  // kết nối + khoá ghi lo phần còn lại (N10).
+  if (h === undefined) {
     if (counter) return <UnreachableScreen url={baseUrl} onRetry={retry} />;
     return (
       <Centered>
@@ -69,7 +73,6 @@ export function Gate({ conn }: { conn: Pick<ConnectionInfo, 'mode' | 'store_id'>
       </Centered>
     );
   }
-  const h = health.data;
   const client = apiVersion();
   if (compareApi(client, h.api_version) !== 'ok') {
     return (

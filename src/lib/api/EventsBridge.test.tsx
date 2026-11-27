@@ -148,6 +148,34 @@ describe('EventsBridge', () => {
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
 
+  it('4404 ở quầy phụ → xoá token, nhớ tên, về màn ghép nối kèm lời giải thích', async () => {
+    useSession.setState({ deviceName: 'Quầy 2' });
+    mount('counter');
+    const ws = online();
+    act(() => ws.serverClose(4404));
+    await act(async () => {});
+    const s = useSession.getState();
+    expect(s.deviceToken).toBeUndefined();
+    expect(s.sessionToken).toBeUndefined();
+    expect(s.deviceUnknown).toBe(true);
+    expect(s.deviceRevoked).toBe(false);
+    expect(s.lastDeviceName).toBe('Quầy 2');
+    expect(native.clearDeviceCredentials).toHaveBeenCalled();
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('4404 ở máy chính → chỉ bỏ phiên (vỏ tự cấp lại token máy chính), không xoá token', async () => {
+    mount('main');
+    const ws = online();
+    act(() => ws.serverClose(4404));
+    await act(async () => {});
+    const s = useSession.getState();
+    expect(s.sessionToken).toBeUndefined();
+    expect(s.deviceToken).toBe('d1');
+    expect(native.clearDeviceCredentials).not.toHaveBeenCalled();
+  });
+
   it('4409 → màn không tương thích', () => {
     mount();
     const ws = FakeWebSocket.last();

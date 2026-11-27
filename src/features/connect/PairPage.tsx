@@ -27,13 +27,17 @@ export function PairPage({
   const api = useApi();
   const control = useApiControl();
   const revoked = useSession((s) => s.deviceRevoked);
+  const unknown = useSession((s) => s.deviceUnknown);
   const [code, setCode] = useState('');
-  const [name, setName] = useState('');
+  // Ghép lại sau khi bị thu hồi / mất token: giữ tên cũ của thiết bị, không lấy tên máy.
+  const [lastName] = useState(() => useSession.getState().lastDeviceName);
+  const [name, setName] = useState(lastName ?? '');
   const nameTouched = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (lastName) return;
     let alive = true;
     deviceHostname()
       .then((h) => {
@@ -43,7 +47,7 @@ export function PairPage({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [lastName]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -81,9 +85,9 @@ export function PairPage({
           {vi.pair.title(storeName || vi.connect.unknownStore)}
         </h1>
         <p className="text-slate-500">{vi.pair.server(serverUrl)}</p>
-        {revoked && (
+        {(revoked || unknown) && (
           <p role="status" className="rounded bg-amber-50 px-3 py-2 text-amber-800">
-            {vi.pair.revoked}
+            {revoked ? vi.pair.revoked : vi.pair.unknown}
           </p>
         )}
         <p className="text-slate-600">{vi.pair.hint}</p>

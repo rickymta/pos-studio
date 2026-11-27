@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { retryAfterSecs } from '@/lib/api/errors';
 import { useApi, useApiControl } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
+import { clearDeviceCredentials } from '@/lib/native';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
 import type { LoginOutput } from '@/stores/session';
@@ -14,9 +16,22 @@ type Health = components['schemas']['HealthResponse'];
 const input =
   'mt-1 w-full rounded border border-slate-300 bg-white px-3 py-2 outline-none focus:border-blue-500';
 
+/**
+ * Quầy phụ bỏ token thiết bị đang có để ghép nối lại (vd. máy chính đã thay, hay chủ đã ghép
+ * thiết bị này sang máy khác): về màn ghép nối, ở đó đổi được máy chính. Token chỉ bị bỏ ở thiết
+ * bị này; dòng thiết bị trên máy chính giữ nguyên (chủ "Ghép lại" vào đúng dòng đó).
+ */
+async function releaseDevice(refreshConnection: () => void): Promise<void> {
+  await clearDeviceCredentials().catch(() => {});
+  useSession.getState().releaseDevice();
+  refreshConnection();
+}
+
 export function LoginPage() {
   const api = useApi();
-  const counter = useApiControl().mode === 'counter';
+  const control = useApiControl();
+  const counter = control.mode === 'counter';
+  const [confirmRepair, setConfirmRepair] = useState(false);
   const deviceName = useSession((s) => s.deviceName);
   const health = useQuery({
     queryKey: ['health'],
@@ -111,7 +126,28 @@ export function LoginPage() {
         >
           {usePin ? vi.login.usePassword : vi.login.usePin}
         </button>
+        {counter && (
+          <button
+            type="button"
+            className="w-full text-slate-500 hover:underline"
+            onClick={() => setConfirmRepair(true)}
+          >
+            {vi.login.repair}
+          </button>
+        )}
       </form>
+      <ConfirmDialog
+        open={confirmRepair}
+        title={vi.login.repairTitle}
+        body={vi.login.repairConfirm}
+        confirmLabel={vi.login.repairSubmit}
+        danger
+        onConfirm={() => {
+          setConfirmRepair(false);
+          void releaseDevice(control.refreshConnection);
+        }}
+        onCancel={() => setConfirmRepair(false)}
+      />
     </div>
   );
 }

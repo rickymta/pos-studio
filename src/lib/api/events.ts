@@ -16,6 +16,7 @@ export const CLOSE = {
   BAD_HELLO: 4400,
   UNAUTHENTICATED: 4401,
   DEVICE_REVOKED: 4403,
+  DEVICE_UNKNOWN: 4404,
   VERSION_MISMATCH: 4409,
 } as const;
 
@@ -46,10 +47,12 @@ export interface EventStreamOptions {
    * nối lại thì nhận `resync` (làm mới toàn bộ). Không nhận `ready`, `heartbeat`, `error`. */
   onEvent: (e: ServerEvent) => void;
   onStatus: (status: ConnectionStatus, info: StatusInfo) => void;
-  /** Token thiết bị sai, hoặc phiên sai / hết hạn / bị huỷ: không tự nối lại. */
+  /** Phiên sai / hết hạn / bị huỷ: không tự nối lại. */
   onClose4401: () => void;
   /** Thiết bị bị thu hồi: không tự nối lại. */
   onClose4403: () => void;
+  /** Máy chính không nhận ra token thiết bị: không tự nối lại. */
+  onClose4404: () => void;
   /** Khác phiên bản API: không tự nối lại. */
   onIncompatible: (d: VersionMismatch) => void;
   WebSocketImpl?: typeof WebSocket;
@@ -76,7 +79,7 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
   let lastSeq: number | undefined;
   let silenceTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Đã dừng (stop) hoặc máy chính từ chối hẳn (4401/4403/4409). */
+  /** Đã dừng (stop) hoặc máy chính từ chối hẳn (4401/4403/4404/4409). */
   let done = false;
 
   function clearTimers() {
@@ -134,11 +137,13 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
     }
     if (typeof msg.seq === 'number') lastSeq = msg.seq;
     switch (msg.kind) {
-      case 'ready':
+      case 'ready': {
+        // Kết nối lại, hoặc lần đầu nối được sau vài lần hỏng (màn hình có thể đã cũ / lỗi khi
+        // chờ): sự kiện trong lúc mất không được phát lại → làm mới toàn bộ (N9).
+        const resync = everReady || failures > 0;
         failures = 0;
         opts.onStatus('online', { attempt: 0 });
-        // Kết nối lại: sự kiện trong lúc mất không được phát lại → làm mới toàn bộ (N9).
-        if (everReady) {
+        if (resync) {
           opts.onEvent({
             kind: 'resync',
             ids: [],
@@ -150,6 +155,7 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
         }
         everReady = true;
         return;
+      }
       case 'heartbeat':
         return;
       case 'error':
@@ -174,6 +180,10 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
       case CLOSE.DEVICE_REVOKED:
         done = true;
         opts.onClose4403();
+        return;
+      case CLOSE.DEVICE_UNKNOWN:
+        done = true;
+        opts.onClose4404();
         return;
       case CLOSE.VERSION_MISMATCH:
         done = true;

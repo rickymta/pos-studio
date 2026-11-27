@@ -93,6 +93,7 @@ export function EventsBridge({ WebSocketImpl }: { WebSocketImpl?: typeof WebSock
       },
       onClose4401: () => useSession.getState().clearSession(),
       onClose4403: () => control.deviceRevoked(),
+      onClose4404: () => control.deviceUnknown(),
       onIncompatible: (d) => control.reportIncompatible(d),
     });
     useConnection.getState().setRetry(stream.retryNow);

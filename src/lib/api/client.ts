@@ -37,11 +37,18 @@ export interface ApiClientOptions {
   onVersionMismatch: (info: VersionMismatch) => void;
   /** 401 `DEVICE_REVOKED`: thiết bị bị thu hồi, phải xoá token và ghép nối lại. */
   onDeviceRevoked?: () => void;
+  /** 401 `DEVICE_UNKNOWN`: máy chính không nhận ra token thiết bị (ghép lại sang máy khác…). */
+  onDeviceUnknown?: () => void;
   /** `true` khi mất kết nối: request ghi bị từ chối bằng `OFFLINE` **trước khi gửi** (N10). */
   isWriteLocked?: () => boolean;
 }
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+/**
+ * Không bị khoá ghi khi mất kết nối: đăng nhập / đăng xuất không ghi dữ liệu nghiệp vụ, và người
+ * dùng phải đăng xuất được (đổi ca, rời quầy) kể cả khi kênh sự kiện đang rớt.
+ */
+const WRITE_LOCK_EXEMPT = new Set(['/api/v1/auth/login', '/api/v1/auth/logout']);
 
 type Query = Record<string, string | number | boolean | undefined | null>;
 
@@ -99,7 +106,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     init: { query?: Query; body?: unknown; file?: File; blob?: boolean } = {},
   ): Promise<T> {
     // Chắc chắn chưa gửi gì, nên lỗi này là "chưa ghi" (xem `definitelyNotSaved`).
-    if (WRITE_METHODS.has(method) && opts.isWriteLocked?.()) {
+    if (WRITE_METHODS.has(method) && !WRITE_LOCK_EXEMPT.has(path) && opts.isWriteLocked?.()) {
       throw new ApiError('OFFLINE', vi.error.OFFLINE, 0);
     }
     const headers = new Headers({
@@ -143,6 +150,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
       const err = new ApiError(code, message, res.status, parsed?.details);
       if (res.status === 401 && code === 'UNAUTHENTICATED') opts.onUnauthenticated();
       if (res.status === 401 && code === 'DEVICE_REVOKED') opts.onDeviceRevoked?.();
+      if (res.status === 401 && code === 'DEVICE_UNKNOWN') opts.onDeviceUnknown?.();
       if (res.status === 409 && code === 'API_VERSION_MISMATCH') {
         opts.onVersionMismatch(versionMismatch(parsed?.details));
       }

@@ -13,6 +13,7 @@ function start() {
     onStatus: vi.fn(),
     onClose4401: vi.fn(),
     onClose4403: vi.fn(),
+    onClose4404: vi.fn(),
     onIncompatible: vi.fn(),
   };
   const stream = createEventStream({
@@ -171,6 +172,30 @@ describe('createEventStream', () => {
     expect(c.opts.onIncompatible).toHaveBeenCalledWith({ server: '2', serverApp: '0.2.0' });
     vi.advanceTimersByTime(60_000);
     expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('close 4404 (máy chính không nhận ra token) → onClose4404, không nối lại', () => {
+    const { opts, stream } = start();
+    FakeWebSocket.last().open();
+    FakeWebSocket.last().serverClose(4404);
+    expect(opts.onClose4404).toHaveBeenCalledOnce();
+    expect(opts.onClose4401).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    stream.stop();
+  });
+
+  it('lần ready đầu tiên sau vài lần nối hỏng cũng phát resync', () => {
+    const { opts, stream } = start();
+    FakeWebSocket.last().serverClose(1006);
+    vi.advanceTimersByTime(600);
+    const ws = FakeWebSocket.last();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    ws.open();
+    ws.receive(READY);
+    expect(lastStatus(opts.onStatus)).toEqual(['online', { attempt: 0 }]);
+    expect(opts.onEvent).toHaveBeenCalledWith(expect.objectContaining({ kind: 'resync' }));
+    stream.stop();
   });
 
   it('server.shutdown → offline/shutdown rồi nối lại; lần ready thứ hai phát resync', () => {

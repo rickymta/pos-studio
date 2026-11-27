@@ -74,6 +74,8 @@ export const vi = {
     name: 'Tên thiết bị',
     submit: 'Ghép nối',
     revoked: 'Thiết bị này đã bị thu hồi. Nhờ chủ cửa hàng tạo mã mới.',
+    unknown:
+      'Máy chính không còn nhận ra thiết bị này (có thể đã được ghép nối lại trên máy khác, hoặc dữ liệu máy chính đã thay). Nhờ chủ cửa hàng tạo mã mới để ghép nối lại.',
     server: (url: string) => `Máy chính: ${url}`,
     nameRequired: 'Nhập tên thiết bị',
     codeRequired: 'Nhập đủ 6 chữ số của mã ghép nối',
@@ -119,6 +121,11 @@ export const vi = {
     submit: 'Đăng nhập',
     locked: (secs: number) => `Đăng nhập sai quá nhiều lần, thử lại sau ${secs} giây`,
     mainServer: (store: string) => `Máy chính: ${store}`,
+    repair: 'Đổi máy chính / ghép nối lại',
+    repairTitle: 'Ghép nối lại thiết bị này?',
+    repairConfirm:
+      'Thiết bị sẽ bỏ ghép nối hiện tại và về màn ghép nối. Cần mã ghép nối mới từ máy chính (trang Thiết bị) để dùng lại; ở màn đó cũng đổi được sang máy chính khác.',
+    repairSubmit: 'Bỏ ghép nối',
   },
   error: {
     NETWORK_ERROR: 'Không kết nối được máy chính',
@@ -130,6 +137,7 @@ export const vi = {
     PRICE_CHANGED: 'Giá hàng đã thay đổi, kiểm tra lại rồi thanh toán lại',
     SERVER_SHUTTING_DOWN: 'Máy chính đang tắt, vui lòng thử lại sau',
     DEVICE_REVOKED: 'Thiết bị này đã bị thu hồi, cần ghép nối lại với máy chính',
+    DEVICE_UNKNOWN: 'Máy chính không nhận ra thiết bị này, cần ghép nối lại',
     OFFLINE: 'Mất kết nối với máy chính nên chưa lưu. Thao tác lại khi đã kết nối.',
   },
   devices: {
@@ -178,6 +186,10 @@ export const vi = {
       'Thiết bị sẽ bị đăng xuất ngay và phải ghép nối lại. Ca đang mở của thiết bị vẫn giữ nguyên.',
     revokedToast: 'Đã thu hồi thiết bị',
     repair: 'Ghép lại',
+    repairActiveTitle: (name: string) => `Ghép lại "${name}"?`,
+    repairActiveConfirm:
+      'Thiết bị này vẫn đang hoạt động. Ghép lại sẽ cấp token mới cho máy nhập mã: máy đang dùng tên này bị ngắt kết nối ngay và phải ghép nối lại. Ca đang mở và cấu hình máy in đi theo máy mới.',
+    repairActiveSubmit: 'Ghép lại',
     empty: 'Chưa có thiết bị nào',
   },
   thisDevice: {

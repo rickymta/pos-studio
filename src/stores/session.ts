@@ -15,10 +15,18 @@ interface SessionState {
   discountMaxPct?: number;
   /** Thiết bị này vừa bị thu hồi (màn ghép nối hiện thêm dòng giải thích). */
   deviceRevoked: boolean;
+  /** Máy chính không còn nhận ra token của thiết bị này (`DEVICE_UNKNOWN` / WS 4404). */
+  deviceUnknown: boolean;
+  /** Tên thiết bị trước khi mất token (thu hồi / không còn nhận ra): tên mặc định khi ghép lại. */
+  lastDeviceName?: string;
   /** Đặt token thiết bị; `name` không truyền thì giữ tên cũ khi token không đổi. */
   setDevice: (token: string, name?: string) => void;
-  /** Bị thu hồi: xoá token thiết bị và phiên, bật `deviceRevoked`. */
+  /** Bị thu hồi: xoá token thiết bị và phiên, bật `deviceRevoked`, nhớ tên thiết bị. */
   markDeviceRevoked: () => void;
+  /** Máy chính không nhận ra token: như `markDeviceRevoked` nhưng bật `deviceUnknown`. */
+  markDeviceUnknown: () => void;
+  /** Người dùng chọn ghép nối lại: bỏ token thiết bị và phiên, nhớ tên, không bật cờ nào. */
+  releaseDevice: () => void;
   /** Bỏ token thiết bị và phiên (quên máy chính). */
   clearDevice: () => void;
   setLogin: (out: LoginOutput) => void;
@@ -28,32 +36,47 @@ interface SessionState {
   can: (p: string) => boolean;
 }
 
+/** Bỏ token thiết bị và phiên, giữ tên thiết bị cũ để ghép lại (`lastDeviceName`). */
+function lostDevice(
+  s: SessionState,
+  reason: 'revoked' | 'unknown' | 'released',
+): Partial<SessionState> {
+  return {
+    deviceToken: undefined,
+    deviceName: undefined,
+    lastDeviceName: s.deviceName ?? s.lastDeviceName,
+    deviceRevoked: reason === 'revoked',
+    deviceUnknown: reason === 'unknown',
+    sessionToken: undefined,
+    user: undefined,
+    permissions: [],
+    discountMaxPct: undefined,
+  };
+}
+
 export const useSession = create<SessionState>()(
   persist(
     (set, get) => ({
       permissions: [],
       deviceRevoked: false,
+      deviceUnknown: false,
       setDevice: (token, name) =>
         set((s) => ({
           deviceToken: token,
           deviceName: name ?? (s.deviceToken === token ? s.deviceName : undefined),
           deviceRevoked: false,
+          deviceUnknown: false,
         })),
-      markDeviceRevoked: () =>
-        set({
-          deviceToken: undefined,
-          deviceName: undefined,
-          deviceRevoked: true,
-          sessionToken: undefined,
-          user: undefined,
-          permissions: [],
-          discountMaxPct: undefined,
-        }),
+      markDeviceRevoked: () => set((s) => lostDevice(s, 'revoked')),
+      markDeviceUnknown: () => set((s) => lostDevice(s, 'unknown')),
+      releaseDevice: () => set((s) => lostDevice(s, 'released')),
       clearDevice: () =>
         set({
           deviceToken: undefined,
           deviceName: undefined,
+          lastDeviceName: undefined,
           deviceRevoked: false,
+          deviceUnknown: false,
           sessionToken: undefined,
           user: undefined,
           permissions: [],
@@ -90,6 +113,8 @@ export const useSession = create<SessionState>()(
         deviceToken: s.deviceToken,
         deviceName: s.deviceName,
         deviceRevoked: s.deviceRevoked,
+        deviceUnknown: s.deviceUnknown,
+        lastDeviceName: s.lastDeviceName,
         sessionToken: s.sessionToken,
         user: s.user,
         permissions: s.permissions,

@@ -35,6 +35,12 @@ export interface ApiControl {
   reportIncompatible: (info: VersionMismatch) => void;
   /** Thiết bị bị thu hồi: xoá token (vỏ + session), về màn ghép nối. */
   deviceRevoked: () => void;
+  /**
+   * Máy chính không nhận ra token thiết bị (`DEVICE_UNKNOWN`, WS 4404). Quầy phụ: xoá token, về
+   * màn ghép nối kèm lời giải thích. Máy chính: bỏ phiên và đọc lại kết nối (vỏ tự cấp lại token
+   * máy chính khi token đang lưu không còn đúng, N3).
+   */
+  deviceUnknown: () => void;
 }
 
 const ApiControlContext = createContext<ApiControl>({
@@ -42,6 +48,7 @@ const ApiControlContext = createContext<ApiControl>({
   refreshConnection: () => {},
   reportIncompatible: () => {},
   deviceRevoked: () => {},
+  deviceUnknown: () => {},
 });
 
 export function useApiControl(): ApiControl {
@@ -96,6 +103,17 @@ export function ApiProvider({
           .catch(() => {})
           .finally(refreshConnection);
       },
+      deviceUnknown: () => {
+        if (mode !== 'counter') {
+          useSession.getState().clearSession();
+          refreshConnection();
+          return;
+        }
+        useSession.getState().markDeviceUnknown();
+        void clearDeviceCredentials()
+          .catch(() => {})
+          .finally(refreshConnection);
+      },
     };
   }, [mode, rootClient]);
 
@@ -110,6 +128,7 @@ export function ApiProvider({
         onUnauthenticated: () => useSession.getState().clearSession(),
         onVersionMismatch: setMismatch,
         onDeviceRevoked: control.deviceRevoked,
+        onDeviceUnknown: control.deviceUnknown,
         isWriteLocked,
       }),
     [baseUrl, control],

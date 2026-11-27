@@ -51,6 +51,30 @@ describe('session store', () => {
     expect(after.deviceRevoked).toBe(false);
   });
 
+  it('markDeviceRevoked / markDeviceUnknown nhớ tên thiết bị cũ để ghép lại; clearDevice quên', () => {
+    useSession.getState().setDevice('d1', 'Quầy 2');
+    useSession.getState().markDeviceRevoked();
+    expect(useSession.getState().lastDeviceName).toBe('Quầy 2');
+    expect(useSession.getState().deviceName).toBeUndefined();
+    // Bị thu hồi lần nữa khi chưa biết tên mới: giữ tên đã nhớ.
+    useSession.getState().markDeviceRevoked();
+    expect(useSession.getState().lastDeviceName).toBe('Quầy 2');
+
+    useSession.getState().setDevice('d2', 'Quầy 3');
+    useSession.getState().markDeviceUnknown();
+    let s = useSession.getState();
+    expect(s.deviceUnknown).toBe(true);
+    expect(s.deviceRevoked).toBe(false);
+    expect(s.deviceToken).toBeUndefined();
+    expect(s.lastDeviceName).toBe('Quầy 3');
+    useSession.getState().setDevice('d3');
+    expect(useSession.getState().deviceUnknown).toBe(false);
+    useSession.getState().clearDevice();
+    s = useSession.getState();
+    expect(s.lastDeviceName).toBeUndefined();
+    expect(s.deviceUnknown).toBe(false);
+  });
+
   it('can() theo permissions', () => {
     useSession.getState().setLogin(login);
     expect(useSession.getState().can('product.view')).toBe(true);
@@ -64,7 +88,14 @@ describe('session store', () => {
       state: Record<string, unknown>;
     };
     expect(Object.keys(raw.state).sort()).toEqual(
-      ['deviceRevoked', 'deviceToken', 'permissions', 'sessionToken', 'user'].sort(),
+      [
+        'deviceRevoked',
+        'deviceToken',
+        'deviceUnknown',
+        'permissions',
+        'sessionToken',
+        'user',
+      ].sort(),
     );
     expect(raw.state.sessionToken).toBe('s1');
 

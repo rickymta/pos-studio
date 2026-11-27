@@ -102,6 +102,28 @@ describe('PairPage', () => {
     expect(useSession.getState().deviceToken).toBeUndefined();
   });
 
+  it('sau khi bị thu hồi: tên mặc định là tên cũ của thiết bị, không phải tên máy', async () => {
+    stubPair(() => json(200, PAIRED));
+    useSession.getState().setDevice('tok-1', 'Quầy 2');
+    useSession.getState().markDeviceRevoked();
+    mount();
+    expect(screen.getByText(t.pair.revoked)).toBeTruthy();
+    const name = screen.getByLabelText(t.pair.name) as HTMLInputElement;
+    expect(name.value).toBe('Quầy 2');
+    // Tên máy (deviceHostname) không ghi đè tên đã nhớ.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(name.value).toBe('Quầy 2');
+  });
+
+  it('máy chính không nhận ra token: hiện lời giải thích riêng', () => {
+    stubPair(() => json(200, PAIRED));
+    useSession.getState().setDevice('tok-1', 'Quầy 2');
+    useSession.getState().markDeviceUnknown();
+    mount();
+    expect(screen.getByText(t.pair.unknown)).toBeTruthy();
+    expect(screen.queryByText(t.pair.revoked)).toBeNull();
+  });
+
   it('mã chưa đủ 6 số thì không gửi; Đổi máy chính gọi forgetServer', async () => {
     const calls = stubPair(() => json(200, PAIRED));
     mount();
