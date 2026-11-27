@@ -2264,6 +2264,95 @@
         ]
       }
     },
+    "/api/v1/invoices/{id}/cancel": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Huỷ hoá đơn: nhập lại kho đúng phần đã xuất, lập phiếu chi đối ứng các phiếu thu, trừ lại\ncông nợ khách. Cần quyền `sale.cancel`; `reason` dài 1..=200 ký tự. Hoá đơn còn phiếu trả\nchưa huỷ thì lỗi trường `status` (phải huỷ phiếu trả trước).",
+        "operationId": "cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID hoá đơn",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelInvoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/invoices/{id}/receipt": {
       "get": {
         "tags": [
@@ -4384,6 +4473,336 @@
           },
           "409": {
             "description": "BUILTIN_ROLE_LOCKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sale-returns": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Danh sách phiếu trả hàng bán, mới nhất trước; cần quyền `sale.return` hoặc `sale.sell`.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày tạo từ (giờ máy), `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày tạo đến (giờ máy), `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleReturnPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Tạo phiếu trả hàng bán (hoàn thành ngay); cần quyền `sale.return`. Hàng nhập lại đúng các lô\nđã xuất của dòng hoá đơn với giá vốn gốc; số trả không vượt số đã mua trừ đã trả. Tiền hoàn\nđi từ ca đang mở của quầy, không có ca thì từ quỹ cửa hàng; `debt` trừ vào công nợ khách.",
+        "description": "Idempotent theo `id`: gặp `id` đã có thì trả 200 với phiếu cũ (`replayed: true`) mà không\nkiểm tra hay ghi gì.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSaleReturnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Gửi lại `id` đã có: phiếu cũ, `replayed: true`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleReturnDto"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleReturnDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sale-returns/{id}": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Chi tiết phiếu trả hàng bán; cần quyền `sale.return` hoặc `sale.sell`. `cost_value` bị bỏ\nhẳn khỏi JSON nếu thiếu quyền `product.view_cost`.",
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu trả hàng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleReturnDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sale-returns/{id}/cancel": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Huỷ phiếu trả hàng bán: xuất lại đúng phần đã nhập (không vượt tồn, nếu không lỗi trường\n`status`), thu lại tiền đã hoàn hoặc cộng lại công nợ. Cần quyền `sale.cancel`.",
+        "operationId": "cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID phiếu trả hàng",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleReturnDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -7350,6 +7769,18 @@
           }
         }
       },
+      "CancelInvoiceRequest": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Lý do huỷ, 1..=200 ký tự."
+          }
+        }
+      },
       "CashBookDto": {
         "type": "object",
         "required": [
@@ -7859,6 +8290,40 @@
             "items": {
               "$ref": "#/components/schemas/PermissionGrantDto"
             }
+          }
+        }
+      },
+      "CreateSaleReturnRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "invoice_id",
+          "lines",
+          "refund_method"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "UUID v7 (chữ thường) do client sinh; gửi lại cùng `id` thì nhận lại phiếu cũ."
+          },
+          "invoice_id": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaleReturnLineRequest"
+            },
+            "description": "1..=300 dòng; dòng trùng `invoice_line_id` được gộp."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refund_method": {
+            "$ref": "#/components/schemas/SaleRefundMethodDto"
           }
         }
       },
@@ -10279,6 +10744,258 @@
               "$ref": "#/components/schemas/SaleUnitDto"
             },
             "description": "Mọi đơn vị dùng để bán."
+          }
+        }
+      },
+      "SaleRefundMethodDto": {
+        "type": "string",
+        "enum": [
+          "cash",
+          "transfer",
+          "debt"
+        ]
+      },
+      "SaleReturnDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "status",
+          "invoice_id",
+          "invoice_code",
+          "total",
+          "refund_method",
+          "refund_cash",
+          "refund_transfer",
+          "refund_debt",
+          "note",
+          "lines",
+          "created_at",
+          "replayed"
+        ],
+        "properties": {
+          "cancelled_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "UTC ISO."
+          },
+          "created_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customer_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customer_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "invoice_code": {
+            "type": "string"
+          },
+          "invoice_id": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaleReturnLineDto"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "refund_cash": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refund_debt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refund_method": {
+            "$ref": "#/components/schemas/SaleRefundMethodDto"
+          },
+          "refund_transfer": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "`true` khi `POST /sale-returns` gặp lại `id` đã có (trả phiếu cũ, không ghi gì)."
+          },
+          "shift_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ca của két chi tiền hoàn; `null` = quỹ cửa hàng (hoặc hoàn vào nợ)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReturnStatusDto"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SaleReturnLineDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "invoice_line_id",
+          "product_id",
+          "product_name",
+          "unit_name",
+          "qty_milli",
+          "base_qty_milli",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tiền hoàn của dòng."
+          },
+          "base_qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cost_value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`."
+          },
+          "id": {
+            "type": "string"
+          },
+          "invoice_line_id": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": "string"
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unit_name": {
+            "type": "string"
+          }
+        }
+      },
+      "SaleReturnLineRequest": {
+        "type": "object",
+        "required": [
+          "invoice_line_id",
+          "qty_milli"
+        ],
+        "properties": {
+          "invoice_line_id": {
+            "type": "string"
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Theo đơn vị của dòng hoá đơn × 1000."
+          }
+        }
+      },
+      "SaleReturnPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaleReturnSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
+      "SaleReturnSummaryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "status",
+          "invoice_id",
+          "invoice_code",
+          "total",
+          "refund_method",
+          "line_count",
+          "created_at"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "UTC ISO."
+          },
+          "customer_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "invoice_code": {
+            "type": "string"
+          },
+          "invoice_id": {
+            "type": "string"
+          },
+          "line_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refund_method": {
+            "$ref": "#/components/schemas/SaleRefundMethodDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReturnStatusDto"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

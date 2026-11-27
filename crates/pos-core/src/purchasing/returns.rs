@@ -76,7 +76,7 @@ impl ReturnStatus {
         }
     }
 
-    fn parse(s: &str) -> Result<ReturnStatus, CoreError> {
+    pub(crate) fn parse(s: &str) -> Result<ReturnStatus, CoreError> {
         match s {
             "completed" => Ok(ReturnStatus::Completed),
             "cancelled" => Ok(ReturnStatus::Cancelled),

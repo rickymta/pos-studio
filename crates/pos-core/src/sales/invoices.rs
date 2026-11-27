@@ -1,5 +1,5 @@
-//! Hoá đơn bán hàng: thanh toán (idempotent theo `id` do client sinh), xem, danh sách và dữ liệu
-//! in.
+//! Hoá đơn bán hàng: thanh toán (idempotent theo `id` do client sinh), xem, danh sách, huỷ và dữ
+//! liệu in.
 //!
 //! Thanh toán chạy trong một transaction: kiểm tra dòng, giảm giá theo quyền, xuất kho FEFO qua
 //! `inventory::ledger::post(Sale)`, ghi phiếu thu và công nợ khách. Gặp lại `id` đã có thì trả
@@ -16,7 +16,7 @@ use super::vietqr::{VietQrInput, payload, take_reserved_code};
 use crate::audit;
 use crate::auth::{Actor, Permission};
 use crate::cash::{
-    CashKind, MAX_MONEY, NewCashEntry, PayMethod, open_shift_id, record, today_local,
+    CashKind, MAX_MONEY, NewCashEntry, PayMethod, auto_source, open_shift_id, record, today_local,
 };
 use crate::catalog::{DEFAULT_PAGE_LIMIT, Page, clamp_limit, decode_cursor, encode_cursor};
 use crate::db::{Db, WriteCtx, next_code};
@@ -1042,6 +1042,150 @@ pub fn list(db: &Db, actor: &Actor, q: InvoiceQuery) -> Result<Page<InvoiceSumma
         None
     };
     Ok(Page { items, next_cursor })
+}
+
+fn cancel_audit_json(inv: &Invoice) -> serde_json::Value {
+    json!({
+        "code": inv.code,
+        "status": inv.status.as_str(),
+        "customer_id": inv.customer_id,
+        "total": inv.total,
+        "paid_cash": inv.paid_cash,
+        "paid_transfer": inv.paid_transfer,
+        "change_amount": inv.change_amount,
+        "debt_amount": inv.debt_amount,
+        "cancelled_at": inv.cancelled_at,
+        "cancel_reason": inv.cancel_reason,
+    })
+}
+
+/// Huỷ hoá đơn; cần `sale.cancel`, `reason` dài 1..=200 (field `reason`). Hoá đơn còn phiếu trả
+/// chưa huỷ thì lỗi field `status` (huỷ các phiếu trả trước). Nhập lại kho đúng các dòng sổ
+/// `sale` gốc (cùng lô, cùng giá trị, `restore_out`), lập phiếu chi `sale_cancel` đối ứng từng
+/// phiếu thu của hoá đơn (ca đang mở của két, không có thì quỹ cửa hàng), trừ lại nợ khách.
+/// Audit `invoice.cancel` gồm trước / sau và lý do.
+pub fn cancel(db: &mut Db, actor: &Actor, id: &str, reason: &str) -> Result<Invoice, CoreError> {
+    actor.require(Permission::SaleCancel)?;
+    let reason = reason.trim();
+    if reason.is_empty() || reason.chars().count() > 200 {
+        return Err(bad("reason", "lý do huỷ dài từ 1 đến 200 ký tự"));
+    }
+    db.write(actor, |ctx| {
+        let before = load(ctx.tx, id, true)?;
+        if before.status == InvoiceStatus::Cancelled {
+            return Err(bad("status", "hoá đơn đã huỷ"));
+        }
+        let active: Vec<String> = {
+            let mut stmt = ctx.tx.prepare(
+                "SELECT code FROM sale_returns WHERE invoice_id = ?1 AND status = 'completed' \
+                 AND deleted_at IS NULL ORDER BY created_at, rowid",
+            )?;
+            stmt.query_map([id], |r| r.get(0))?
+                .collect::<Result<_, _>>()?
+        };
+        if !active.is_empty() {
+            return Err(bad(
+                "status",
+                &format!("huỷ phiếu trả {} trước", active.join(", ")),
+            ));
+        }
+
+        type Original = (String, Option<String>, i64, i64, Option<String>);
+        let originals: Vec<Original> = {
+            let mut stmt = ctx.tx.prepare(
+                "SELECT product_id, lot_id, qty_delta_milli, value_delta, ref_line_id \
+                 FROM stock_ledger WHERE ref_type = 'invoice' AND ref_id = ?1 AND kind = 'sale' \
+                 AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC",
+            )?;
+            stmt.query_map([id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<Result<_, _>>()?
+        };
+        for (product_id, lot_id, qty, value, line_id) in &originals {
+            ledger::post(
+                ctx,
+                &Movement {
+                    product_id,
+                    lot: lot_id.clone().map_or(LotRef::None, LotRef::Existing),
+                    qty_delta_milli: -qty,
+                    kind: MovementKind::SaleCancel,
+                    ref_type: "invoice",
+                    ref_id: id,
+                    ref_line_id: line_id.as_deref(),
+                    amount: Some(-value),
+                },
+            )?;
+        }
+
+        let receipts: Vec<(String, i64, Option<String>, Option<String>)> = {
+            let mut stmt = ctx.tx.prepare(
+                "SELECT method, amount, partner_type, partner_id FROM cash_entries \
+                 WHERE ref_type = 'invoice' AND ref_id = ?1 AND category = 'sale' \
+                 AND kind = 'receipt' AND deleted_at IS NULL ORDER BY rowid",
+            )?;
+            stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        let shift_id = auto_source(ctx)?;
+        for (method, amount, partner_type, partner_id) in &receipts {
+            let method = PayMethod::parse(method)
+                .ok_or_else(|| CoreError::Database(format!("hình thức thanh toán lạ: {method}")))?;
+            record(
+                ctx,
+                NewCashEntry {
+                    kind: CashKind::Payment,
+                    method,
+                    amount: *amount,
+                    category: "sale_cancel",
+                    ref_type: Some("invoice"),
+                    ref_id: Some(id),
+                    partner_type: partner_type.as_deref(),
+                    partner_id: partner_id.as_deref(),
+                    shift_id: shift_id.as_deref(),
+                    note: format!("Hoàn tiền huỷ hoá đơn {}", before.code),
+                },
+            )?;
+        }
+        if let (true, Some(cid)) = (before.debt_amount > 0, before.customer_id.as_deref()) {
+            add_customer_debt(
+                ctx,
+                cid,
+                -before.debt_amount,
+                "sale_cancel",
+                Some("invoice"),
+                Some(id),
+                &format!("Huỷ hoá đơn {}", before.code),
+            )?;
+        }
+        let s = ctx.stamp();
+        ctx.tx.execute(
+            "UPDATE invoices SET status = 'cancelled', cancelled_at = ?1, cancelled_by = ?2, \
+             cancel_reason = ?3, updated_at = ?1, row_version = ?4, updated_by_device = ?5 \
+             WHERE id = ?6",
+            params![
+                s.now,
+                ctx.actor.user_id,
+                reason,
+                s.row_version,
+                s.device_id,
+                id
+            ],
+        )?;
+        let after = load(ctx.tx, id, true)?;
+        audit::record(
+            ctx,
+            "invoice.cancel",
+            "invoice",
+            id,
+            Some(cancel_audit_json(&before)),
+            Some(json!({
+                "reason": reason,
+                "invoice": cancel_audit_json(&after),
+            })),
+        )
+    })?;
+    load(db.conn(), id, has_cost(actor))
 }
 
 /// Dữ liệu in hoá đơn; cần `sale.sell`.

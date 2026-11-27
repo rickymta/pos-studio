@@ -2480,3 +2480,946 @@ fn invariants_after_200_random_sales() {
     );
     assert_eq!(count(&db, "SELECT COUNT(*) FROM invoices"), i64::from(ok));
 }
+
+// ===== Task 8: trả hàng bán, huỷ phiếu trả, huỷ hoá đơn =====
+
+use pos_core::cash::shifts::{self, CloseShift};
+use pos_core::sales::returns::{
+    self, NewSaleReturn, NewSaleReturnLine, ReturnStatus, SaleRefundMethod, SaleReturnQuery,
+};
+
+fn ret(
+    invoice: &invoices::Invoice,
+    lines: &[(usize, i64)],
+    method: SaleRefundMethod,
+) -> NewSaleReturn {
+    NewSaleReturn {
+        id: pos_core::ids::new_id(),
+        invoice_id: invoice.id.clone(),
+        lines: lines
+            .iter()
+            .map(|(i, q)| NewSaleReturnLine {
+                invoice_line_id: invoice.lines[*i].id.clone(),
+                qty_milli: *q,
+            })
+            .collect(),
+        refund_method: method,
+        note: String::new(),
+    }
+}
+
+fn new_customer(db: &mut Db, owner: &Actor, name: &str) -> String {
+    customers::create(
+        db,
+        owner,
+        NewCustomer {
+            name: name.into(),
+            ..NewCustomer::default()
+        },
+    )
+    .unwrap()
+    .id
+}
+
+/// `(lot_id hoặc "", qty)` của mọi dòng `stock_lots` của hàng, sắp theo lô.
+fn lot_qtys(db: &Db, product_id: &str) -> Vec<(String, i64)> {
+    let mut stmt = db
+        .conn()
+        .prepare(
+            "SELECT COALESCE(lot_id, ''), qty_milli FROM stock_lots WHERE product_id = ?1 \
+             ORDER BY 1",
+        )
+        .unwrap();
+    stmt.query_map([product_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn lot_qty(db: &Db, lot_id: &str) -> i64 {
+    db.conn()
+        .query_row(
+            "SELECT qty_milli FROM stock_lots WHERE lot_id = ?1",
+            [lot_id],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// Σ phiếu thu − Σ phiếu chi.
+fn cash_net(db: &Db) -> i64 {
+    count(
+        db,
+        "SELECT COALESCE(SUM(CASE kind WHEN 'receipt' THEN amount ELSE -amount END), 0) \
+         FROM cash_entries",
+    )
+}
+
+fn debt_of(db: &Db, customer_id: &str) -> i64 {
+    db.conn()
+        .query_row(
+            "SELECT debt_balance FROM customers WHERE id = ?1",
+            [customer_id],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn return_reenters_original_lots_at_original_cost() {
+    let (mut db, ids) = seeded_db();
+    let (owner, cashier) = actors(&db, &ids);
+    let (milk, [_a, b, c]) = fefo_setup(&mut db, &owner);
+    open_shift_for_test(&mut db, &owner, 0);
+    let inv = invoices::checkout(&mut db, &owner, sale(vec![line(&milk, 6_000)], 72_000))
+        .unwrap()
+        .invoice;
+    let last_cost = cost_of(&db, &milk.0).2;
+
+    let (r, replayed) = returns::create(
+        &mut db,
+        &owner,
+        ret(&inv, &[(0, 4_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap();
+    assert!(!replayed);
+    assert_eq!(r.code, "TH000001");
+    assert_eq!(r.status, ReturnStatus::Completed);
+    assert_eq!(r.invoice_code, inv.code);
+    assert_eq!(r.total, 48_000);
+    assert_eq!(r.refund_cash, 48_000);
+    assert_eq!(r.lines[0].qty_milli, 4_000);
+    assert_eq!(r.lines[0].base_qty_milli, 4_000);
+    assert_eq!(r.lines[0].amount, 48_000);
+    assert_eq!(r.lines[0].cost_value, Some(40_000));
+    assert_eq!(r.lines[0].product_name, "Sữa tươi");
+    // Về đúng lô đã xuất, theo thứ tự đã trừ: B đủ 3 (30.000), C 1 (10.000).
+    let rows: Vec<(String, i64, i64)> = {
+        let mut stmt = db
+            .conn()
+            .prepare(
+                "SELECT lot_id, qty_delta_milli, value_delta FROM stock_ledger \
+                 WHERE kind = 'sale_return' ORDER BY rowid",
+            )
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(
+        rows,
+        vec![(b.clone(), 3_000, 30_000), (c.clone(), 1_000, 10_000)]
+    );
+    assert_eq!(lot_qty(&db, &b), 3_000);
+    assert_eq!(lot_qty(&db, &c), 2_000);
+    assert_eq!(cost_of(&db, &milk.0).2, last_cost);
+    // Thu ngân xem phiếu: không có giá vốn.
+    let seen = returns::get(&db, &cashier, &r.id).unwrap();
+    assert_eq!(seen.lines[0].cost_value, None);
+    let got = invoices::get(&db, &owner, &inv.id).unwrap();
+    assert_eq!(got.lines[0].returned_qty_milli, 4_000);
+    assert_eq!(got.lines[0].returned_amount, 48_000);
+    assert_eq!(got.active_return_count, 1);
+    assert_balanced(&db, &owner);
+}
+
+#[test]
+fn partial_returns_sum_exactly_to_cost_and_amount() {
+    let (mut db, ids) = seeded_db();
+    let (owner, _) = actors(&db, &ids);
+    let tea = bottle(&mut db, &owner, "Trà xanh", 20_000, false);
+    stock_in(&mut db, &owner, &tea.0, LotRef::None, 3_000, 100_000);
+    open_shift_for_test(&mut db, &owner, 0);
+    let before = cost_of(&db, &tea.0);
+    let inv = invoices::checkout(
+        &mut db,
+        &owner,
+        Checkout {
+            discount: Some(DiscountInput::Amount(10_000)),
+            ..sale(vec![line(&tea, 3_000)], 50_000)
+        },
+    )
+    .unwrap()
+    .invoice;
+    assert_eq!(inv.lines[0].net_total, 50_000);
+    assert_eq!(inv.lines[0].cost_value, Some(100_000));
+
+    let mut costs = Vec::new();
+    let mut amounts = Vec::new();
+    for _ in 0..3 {
+        let (r, _) = returns::create(
+            &mut db,
+            &owner,
+            ret(&inv, &[(0, 1_000)], SaleRefundMethod::Cash),
+        )
+        .unwrap();
+        costs.push(r.lines[0].cost_value.unwrap());
+        amounts.push(r.lines[0].amount);
+        assert_eq!(r.total, r.lines[0].amount);
+    }
+    assert_eq!(costs, vec![33_333, 33_333, 33_334]);
+    assert_eq!(amounts, vec![16_667, 16_667, 16_666]);
+    assert_eq!(cost_of(&db, &tea.0), before);
+    assert_eq!(cost_of(&db, &tea.0).0, 3_000);
+    assert_eq!(cost_of(&db, &tea.0).1, 100_000);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT SUM(amount) FROM cash_entries WHERE category = 'sale_return'"
+        ),
+        50_000
+    );
+    let got = invoices::get(&db, &owner, &inv.id).unwrap();
+    assert_eq!(got.lines[0].returned_qty_milli, 3_000);
+    assert_eq!(got.lines[0].returned_amount, 50_000);
+    // Đã trả hết: trả thêm là lỗi.
+    let e = returns::create(
+        &mut db,
+        &owner,
+        ret(&inv, &[(0, 1_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&e), Some("lines[0].qty_milli"));
+    assert_balanced(&db, &owner);
+}
+
+#[test]
+fn return_capped_by_bought_minus_returned() {
+    let (mut db, ids) = seeded_db();
+    let (owner, cashier) = actors(&db, &ids);
+    let water = bottle(&mut db, &owner, "Nước suối", 10_000, false);
+    stock_in(&mut db, &owner, &water.0, LotRef::None, 10_000, 70_000);
+    open_shift_for_test(&mut db, &owner, 0);
+    let inv = invoices::checkout(&mut db, &cashier, sale(vec![line(&water, 3_000)], 30_000))
+        .unwrap()
+        .invoice;
+
+    let (first, _) = returns::create(
+        &mut db,
+        &cashier,
+        ret(&inv, &[(0, 2_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap();
+    let e = returns::create(
+        &mut db,
+        &cashier,
+        ret(&inv, &[(0, 2_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&e), Some("lines[0].qty_milli"));
+    // Dòng trùng được gộp: 1 + 1 = 2 vẫn vượt phần còn 1.
+    let e = returns::create(
+        &mut db,
+        &cashier,
+        ret(&inv, &[(0, 1_000), (0, 1_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&e), Some("lines[0].qty_milli"));
+    let e = returns::create(
+        &mut db,
+        &cashier,
+        ret(&inv, &[(0, 0)], SaleRefundMethod::Cash),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&e), Some("lines[0].qty_milli"));
+    let e = returns::create(
+        &mut db,
+        &cashier,
+        NewSaleReturn {
+            lines: vec![NewSaleReturnLine {
+                invoice_line_id: "khong-co".into(),
+                qty_milli: 1_000,
+            }],
+            ..ret(&inv, &[(0, 1_000)], SaleRefundMethod::Cash)
+        },
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&e), Some("lines[0].invoice_line_id"));
+
+    // Huỷ phiếu đầu thì trả lại được 2 (gộp từ hai dòng).
+    returns::cancel(&mut db, &owner, &first.id).unwrap();
+    let (again, _) = returns::create(
+        &mut db,
+        &cashier,
+        ret(&inv, &[(0, 1_000), (0, 1_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap();
+    assert_eq!(again.lines.len(), 1);
+    assert_eq!(again.lines[0].qty_milli, 2_000);
+    assert_eq!(again.total, 20_000);
+    assert_eq!(
+        invoices::get(&db, &owner, &inv.id).unwrap().lines[0].returned_qty_milli,
+        2_000
+    );
+    assert_balanced(&db, &owner);
+}
+
+#[test]
+fn refund_cash_from_open_shift_or_store_fund() {
+    let (mut db, ids) = seeded_db();
+    let (owner, cashier) = actors(&db, &ids);
+    let water = bottle(&mut db, &owner, "Nước suối", 10_000, false);
+    stock_in(&mut db, &owner, &water.0, LotRef::None, 10_000, 70_000);
+    let shift = open_shift_for_test(&mut db, &cashier, 0);
+    let inv = invoices::checkout(&mut db, &cashier, sale(vec![line(&water, 5_000)], 50_000))
+        .unwrap()
+        .invoice;
+
+    let (r, _) = returns::create(
+        &mut db,
+        &cashier,
+        ret(&inv, &[(0, 1_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap();
+    assert_eq!(r.shift_id.as_deref(), Some(shift.as_str()));
+    type Row = (String, String, i64, Option<String>, String);
+    let (kind, method, amount, shift_id, ref_type): Row = db
+        .conn()
+        .query_row(
+            "SELECT kind, method, amount, shift_id, ref_type FROM cash_entries \
+             WHERE category = 'sale_return' AND ref_id = ?1",
+            [&r.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (kind.as_str(), method.as_str(), amount, ref_type.as_str()),
+        ("payment", "cash", 10_000, "sale_return")
+    );
+    assert_eq!(shift_id.as_deref(), Some(shift.as_str()));
+
+    shifts::close(
+        &mut db,
+        &cashier,
+        &shift,
+        CloseShift {
+            counted_cash: 40_000,
+            handed_to_store_fund: 40_000,
+            note: String::new(),
+        },
+    )
+    .unwrap();
+    let (r, _) = returns::create(
+        &mut db,
+        &cashier,
+        ret(&inv, &[(0, 1_000)], SaleRefundMethod::Transfer),
+    )
+    .unwrap();
+    assert_eq!(r.shift_id, None);
+    assert_eq!(r.refund_transfer, 10_000);
+    let (method, shift_id): (String, Option<String>) = db
+        .conn()
+        .query_row(
+            "SELECT method, shift_id FROM cash_entries \
+             WHERE category = 'sale_return' AND ref_id = ?1",
+            [&r.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(method, "transfer");
+    assert_eq!(shift_id, None);
+}
+
+#[test]
+fn refund_debt_requires_customer() {
+    let (mut db, ids) = seeded_db();
+    let (owner, _) = actors(&db, &ids);
+    let wine = bottle(&mut db, &owner, "Rượu nếp", 50_000, false);
+    stock_in(&mut db, &owner, &wine.0, LotRef::None, 10_000, 300_000);
+    open_shift_for_test(&mut db, &owner, 0);
+    let walk_in = invoices::checkout(&mut db, &owner, sale(vec![line(&wine, 1_000)], 50_000))
+        .unwrap()
+        .invoice;
+    let e = returns::create(
+        &mut db,
+        &owner,
+        ret(&walk_in, &[(0, 1_000)], SaleRefundMethod::Debt),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&e), Some("refund_method"));
+
+    let lan = new_customer(&mut db, &owner, "Chị Lan");
+    let inv = invoices::checkout(
+        &mut db,
+        &owner,
+        Checkout {
+            customer_id: Some(lan.clone()),
+            ..sale(vec![line(&wine, 3_000)], 0)
+        },
+    )
+    .unwrap()
+    .invoice;
+    assert_eq!(inv.debt_amount, 150_000);
+    assert_eq!(debt_of(&db, &lan), 150_000);
+    let (r, _) = returns::create(
+        &mut db,
+        &owner,
+        ret(&inv, &[(0, 1_000)], SaleRefundMethod::Debt),
+    )
+    .unwrap();
+    assert_eq!(r.refund_debt, 50_000);
+    assert_eq!(r.customer_id.as_deref(), Some(lan.as_str()));
+    assert_eq!(r.customer_name.as_deref(), Some("Chị Lan"));
+    assert_eq!(debt_of(&db, &lan), 100_000);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM cash_entries WHERE category = 'sale_return'"
+        ),
+        0
+    );
+    let (delta, kind): (i64, String) = db
+        .conn()
+        .query_row(
+            "SELECT delta, kind FROM customer_debt_ledger WHERE ref_type = 'sale_return' \
+             AND ref_id = ?1",
+            [&r.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((delta, kind.as_str()), (-50_000, "sale_return"));
+    // Huỷ phiếu trả cộng lại nợ.
+    returns::cancel(&mut db, &owner, &r.id).unwrap();
+    assert_eq!(debt_of(&db, &lan), 150_000);
+}
+
+#[test]
+fn return_idempotent_by_client_id() {
+    let (mut db, ids) = seeded_db();
+    let (owner, cashier) = actors(&db, &ids);
+    let water = bottle(&mut db, &owner, "Nước suối", 10_000, false);
+    stock_in(&mut db, &owner, &water.0, LotRef::None, 10_000, 70_000);
+    open_shift_for_test(&mut db, &owner, 0);
+    let inv = invoices::checkout(&mut db, &cashier, sale(vec![line(&water, 3_000)], 30_000))
+        .unwrap()
+        .invoice;
+    let req = ret(&inv, &[(0, 1_000)], SaleRefundMethod::Cash);
+    let (first, replayed) = returns::create(&mut db, &cashier, req.clone()).unwrap();
+    assert!(!replayed);
+    // Lần hai cùng id, khác số lượng: trả phiếu cũ, không ghi gì.
+    let mut again = req.clone();
+    again.lines[0].qty_milli = 2_000;
+    let (second, replayed) = returns::create(&mut db, &cashier, again).unwrap();
+    assert!(replayed);
+    assert_eq!(second, first);
+    assert_eq!(second.lines[0].qty_milli, 1_000);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM sale_returns"), 1);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM stock_ledger WHERE kind = 'sale_return'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM cash_entries WHERE category = 'sale_return'"
+        ),
+        1
+    );
+    let e = returns::create(
+        &mut db,
+        &cashier,
+        NewSaleReturn {
+            id: "0190a0b0-0000-4000-8000-000000000000".into(),
+            ..req.clone()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&e), Some("id"));
+    let warehouse = actor_for(&db, &ids.warehouse_user_id);
+    let e = returns::create(
+        &mut db,
+        &warehouse,
+        NewSaleReturn {
+            id: pos_core::ids::new_id(),
+            ..req
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e, denied("sale.return"));
+}
+
+#[test]
+fn cancel_invoice_requires_cancelling_returns_first_and_restores_everything() {
+    let (mut db, ids) = seeded_db();
+    let (owner, _) = actors(&db, &ids);
+    let (milk, _) = fefo_setup(&mut db, &owner);
+    let lan = new_customer(&mut db, &owner, "Chị Lan");
+    open_shift_for_test(&mut db, &owner, 0);
+
+    let lots_before = lot_qtys(&db, &milk.0);
+    let cost_before = cost_of(&db, &milk.0);
+    let debt_before = debt_of(&db, &lan);
+    let cash_before = cash_net(&db);
+
+    // 6 chai × 12.000 = 72.000: tiền mặt 50.000, nợ 22.000.
+    let inv = invoices::checkout(
+        &mut db,
+        &owner,
+        Checkout {
+            customer_id: Some(lan.clone()),
+            ..sale(vec![line(&milk, 6_000)], 50_000)
+        },
+    )
+    .unwrap()
+    .invoice;
+    assert_eq!(inv.debt_amount, 22_000);
+    let (r, _) = returns::create(
+        &mut db,
+        &owner,
+        ret(&inv, &[(0, 4_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap();
+
+    let e = invoices::cancel(&mut db, &owner, &inv.id, "Khách đổi ý").unwrap_err();
+    match &e {
+        CoreError::ValidationFailed { field, reason } => {
+            assert_eq!(field, "status");
+            assert!(reason.contains("TH000001"), "{reason}");
+        }
+        other => panic!("lỗi lạ: {other:?}"),
+    }
+
+    let cancelled = returns::cancel(&mut db, &owner, &r.id).unwrap();
+    assert_eq!(cancelled.status, ReturnStatus::Cancelled);
+    assert!(cancelled.cancelled_at.is_some());
+    assert_eq!(
+        invoices::get(&db, &owner, &inv.id).unwrap().lines[0].returned_qty_milli,
+        0
+    );
+    let done = invoices::cancel(&mut db, &owner, &inv.id, "  Khách đổi ý  ").unwrap();
+    assert_eq!(done.status, InvoiceStatus::Cancelled);
+    assert_eq!(done.cancel_reason.as_deref(), Some("Khách đổi ý"));
+    assert!(done.cancelled_at.is_some());
+    assert_eq!(done.active_return_count, 0);
+
+    // Mọi số về như trước khi bán.
+    assert_eq!(lot_qtys(&db, &milk.0), lots_before);
+    assert_eq!(cost_of(&db, &milk.0), cost_before);
+    assert_eq!(debt_of(&db, &lan), debt_before);
+    assert_eq!(cash_net(&db), cash_before);
+    assert_balanced(&db, &owner);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM cash_entries WHERE category = 'sale_cancel' AND kind = 'payment'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM cash_entries WHERE category = 'sale_return_cancel' \
+             AND kind = 'receipt'"
+        ),
+        1
+    );
+    let (before, after): (String, String) = db
+        .conn()
+        .query_row(
+            "SELECT before_json, after_json FROM audit_log WHERE action = 'invoice.cancel'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!(before.contains("\"completed\""), "{before}");
+    assert!(after.contains("Khách đổi ý"), "{after}");
+    assert!(after.contains("\"cancelled\""), "{after}");
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'sale_return.cancel'"
+        ),
+        1
+    );
+    // Hoá đơn đã huỷ vẫn xem và in được (đánh dấu huỷ).
+    assert!(invoices::receipt(&db, &owner, &inv.id).unwrap().cancelled);
+}
+
+#[test]
+fn cancel_permission_and_immutability() {
+    let (mut db, ids) = seeded_db();
+    let (owner, cashier) = actors(&db, &ids);
+    let water = bottle(&mut db, &owner, "Nước suối", 10_000, false);
+    stock_in(&mut db, &owner, &water.0, LotRef::None, 10_000, 70_000);
+    open_shift_for_test(&mut db, &owner, 0);
+    let inv = invoices::checkout(&mut db, &cashier, sale(vec![line(&water, 3_000)], 30_000))
+        .unwrap()
+        .invoice;
+    let (r, _) = returns::create(
+        &mut db,
+        &cashier,
+        ret(&inv, &[(0, 1_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap();
+
+    assert_eq!(
+        invoices::cancel(&mut db, &cashier, &inv.id, "lý do").unwrap_err(),
+        denied("sale.cancel")
+    );
+    assert_eq!(
+        returns::cancel(&mut db, &cashier, &r.id).unwrap_err(),
+        denied("sale.cancel")
+    );
+    returns::cancel(&mut db, &owner, &r.id).unwrap();
+    let e = returns::cancel(&mut db, &owner, &r.id).unwrap_err();
+    assert_eq!(field_of(&e), Some("status"));
+
+    let long = "x".repeat(201);
+    for reason in ["", "   ", long.as_str()] {
+        let e = invoices::cancel(&mut db, &owner, &inv.id, reason).unwrap_err();
+        assert_eq!(field_of(&e), Some("reason"));
+    }
+    invoices::cancel(&mut db, &owner, &inv.id, &"x".repeat(200)).unwrap();
+    let e = invoices::cancel(&mut db, &owner, &inv.id, "lần hai").unwrap_err();
+    assert_eq!(field_of(&e), Some("status"));
+    let e = returns::create(
+        &mut db,
+        &owner,
+        ret(&inv, &[(0, 1_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&e), Some("invoice_id"));
+    assert_eq!(
+        invoices::cancel(&mut db, &owner, "khong-co", "lý do").unwrap_err(),
+        CoreError::NotFound
+    );
+    assert_balanced(&db, &owner);
+}
+
+#[test]
+fn cancel_return_blocked_when_stock_sold_again() {
+    let (mut db, ids) = seeded_db();
+    let (owner, _) = actors(&db, &ids);
+    let (milk, [_a, b, _c]) = fefo_setup(&mut db, &owner);
+    open_shift_for_test(&mut db, &owner, 0);
+    let inv = invoices::checkout(&mut db, &owner, sale(vec![line(&milk, 3_000)], 36_000))
+        .unwrap()
+        .invoice;
+    let (r, _) = returns::create(
+        &mut db,
+        &owner,
+        ret(&inv, &[(0, 2_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap();
+    assert_eq!(lot_qty(&db, &b), 2_000);
+    // Bán lại hết lô B (FEFO lấy B trước, không vượt tồn).
+    let again = invoices::checkout(&mut db, &owner, sale(vec![line(&milk, 2_000)], 24_000))
+        .unwrap()
+        .invoice;
+    assert_eq!(again.lines[0].lots[0].lot_id.as_deref(), Some(b.as_str()));
+    assert_eq!(lot_qty(&db, &b), 0);
+
+    let cash = cash_net(&db);
+    let e = returns::cancel(&mut db, &owner, &r.id).unwrap_err();
+    assert_eq!(field_of(&e), Some("status"));
+    assert_eq!(
+        returns::get(&db, &owner, &r.id).unwrap().status,
+        ReturnStatus::Completed
+    );
+    assert_eq!(cash_net(&db), cash);
+    assert_balanced(&db, &owner);
+}
+
+#[test]
+fn sale_return_list_filters_and_pages() {
+    let (mut db, ids) = seeded_db();
+    let (owner, cashier) = actors(&db, &ids);
+    let water = bottle(&mut db, &owner, "Nước suối", 10_000, false);
+    stock_in(&mut db, &owner, &water.0, LotRef::None, 10_000, 70_000);
+    open_shift_for_test(&mut db, &owner, 0);
+    let one = invoices::checkout(&mut db, &cashier, sale(vec![line(&water, 3_000)], 30_000))
+        .unwrap()
+        .invoice;
+    let two = invoices::checkout(&mut db, &cashier, sale(vec![line(&water, 3_000)], 30_000))
+        .unwrap()
+        .invoice;
+    returns::create(
+        &mut db,
+        &cashier,
+        ret(&one, &[(0, 1_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap();
+    returns::create(
+        &mut db,
+        &cashier,
+        ret(&two, &[(0, 2_000)], SaleRefundMethod::Cash),
+    )
+    .unwrap();
+
+    let all = returns::list(&db, &cashier, SaleReturnQuery::default()).unwrap();
+    assert_eq!(all.items.len(), 2);
+    assert_eq!(all.items[0].code, "TH000002");
+    assert_eq!(all.items[0].invoice_code, two.code);
+    assert_eq!(all.items[0].total, 20_000);
+    assert_eq!(all.items[0].line_count, 1);
+    let only = returns::list(
+        &db,
+        &cashier,
+        SaleReturnQuery {
+            invoice_id: Some(one.id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(only.items.len(), 1);
+    assert_eq!(only.items[0].code, "TH000001");
+    let page = returns::list(
+        &db,
+        &cashier,
+        SaleReturnQuery {
+            limit: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let next = returns::list(
+        &db,
+        &cashier,
+        SaleReturnQuery {
+            limit: 1,
+            cursor: page.next_cursor.clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(next.items[0].code, "TH000001");
+    assert_eq!(next.next_cursor, None);
+    let today = day(0);
+    let dated = returns::list(
+        &db,
+        &cashier,
+        SaleReturnQuery {
+            from: Some(today.clone()),
+            to: Some(today),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(dated.items.len(), 2);
+    let e = returns::list(
+        &db,
+        &cashier,
+        SaleReturnQuery {
+            from: Some("2026-1-1".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(field_of(&e), Some("from"));
+    let warehouse = actor_for(&db, &ids.warehouse_user_id);
+    assert_eq!(
+        returns::list(&db, &warehouse, SaleReturnQuery::default()).unwrap_err(),
+        denied("sale.sell")
+    );
+}
+
+#[test]
+fn invariants_after_mixed_sales_returns_cancels() {
+    let (mut db, ids) = seeded_db();
+    let (owner, cashier) = actors(&db, &ids);
+    open_shift_for_test(&mut db, &owner, 0);
+    let mut items: Vec<Item> = Vec::new();
+    for (i, price) in [7_000, 12_500].into_iter().enumerate() {
+        let item = bottle(&mut db, &owner, &format!("Hàng {i}"), price, false);
+        stock_in(&mut db, &owner, &item.0, LotRef::None, 150_000, price * 105);
+        items.push(item);
+    }
+    for (i, price) in [18_000, 9_900].into_iter().enumerate() {
+        let item = bottle(&mut db, &owner, &format!("Hàng lô {i}"), price, true);
+        for (n, qty) in [(-3, 4_000), (5, 60_000), (60, 80_000)] {
+            stock_in(
+                &mut db,
+                &owner,
+                &item.0,
+                LotRef::ByExpiry {
+                    lot_no: Some(format!("L{n}")),
+                    expiry_date: day(n),
+                },
+                qty,
+                qty * price / 1_700,
+            );
+        }
+        items.push(item);
+    }
+    let customers: Vec<String> = (0..3)
+        .map(|i| new_customer(&mut db, &owner, &format!("Khách {i}")))
+        .collect();
+
+    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut invoice_ids: Vec<String> = Vec::new();
+    let mut return_ids: Vec<String> = Vec::new();
+    let (mut sold, mut returned, mut ret_cancelled, mut inv_cancelled, mut failed) =
+        (0, 0, 0, 0, 0);
+    let ok_err = |e: &CoreError| {
+        matches!(
+            e,
+            CoreError::StockInsufficient { .. }
+                | CoreError::LotExpired { .. }
+                | CoreError::PermissionDenied { .. }
+                | CoreError::ValidationFailed { .. }
+        )
+    };
+    for round in 0..300 {
+        if round % 40 == 39 {
+            for item in &items[..2] {
+                let qty = 1_000 * (10 + rng.below(40));
+                let amount = qty * (5 + rng.below(20));
+                stock_in(&mut db, &owner, &item.0, LotRef::None, qty, amount);
+            }
+        }
+        let op = rng.below(20);
+        if op < 10 || invoice_ids.is_empty() {
+            let n_lines = 1 + rng.below(3) as usize;
+            let lines: Vec<CheckoutLine> = (0..n_lines)
+                .map(|_| {
+                    let item = &items[rng.below(items.len() as u64) as usize];
+                    let discount = match rng.below(5) {
+                        0 => Some(DiscountInput::Percent(rng.below(10) as u8)),
+                        _ => None,
+                    };
+                    CheckoutLine {
+                        discount,
+                        ..line(item, 1_000 * (1 + rng.below(5)))
+                    }
+                })
+                .collect();
+            let customer = match rng.below(3) {
+                0 => None,
+                _ => Some(customers[rng.below(3) as usize].clone()),
+            };
+            let paid = if customer.is_some() && rng.below(2) == 0 {
+                rng.below(30_000)
+            } else {
+                10_000_000
+            };
+            let actor = if rng.below(4) == 0 { &cashier } else { &owner };
+            let c = Checkout {
+                customer_id: customer,
+                discount: if rng.below(6) == 0 {
+                    Some(DiscountInput::Amount(rng.below(2_000)))
+                } else {
+                    None
+                },
+                ..sale(lines, paid)
+            };
+            match invoices::checkout(&mut db, actor, c) {
+                Ok(r) => {
+                    sold += 1;
+                    invoice_ids.push(r.invoice.id);
+                }
+                Err(e) if ok_err(&e) => failed += 1,
+                Err(e) => panic!("lỗi lạ khi bán: {e:?}"),
+            }
+        } else if op < 15 {
+            let id = &invoice_ids[rng.below(invoice_ids.len() as u64) as usize];
+            let inv = invoices::get(&db, &owner, id).unwrap();
+            let i = rng.below(inv.lines.len() as u64) as usize;
+            let left = (inv.lines[i].qty_milli - inv.lines[i].returned_qty_milli) / 1_000;
+            let qty = 1_000 * (1 + rng.below(left.max(1) as u64 + 1));
+            let method = match rng.below(3) {
+                0 => SaleRefundMethod::Cash,
+                1 => SaleRefundMethod::Transfer,
+                _ => SaleRefundMethod::Debt,
+            };
+            let actor = if rng.below(3) == 0 { &cashier } else { &owner };
+            match returns::create(&mut db, actor, ret(&inv, &[(i, qty)], method)) {
+                Ok((r, _)) => {
+                    returned += 1;
+                    return_ids.push(r.id);
+                }
+                Err(e) if ok_err(&e) => failed += 1,
+                Err(e) => panic!("lỗi lạ khi trả: {e:?}"),
+            }
+        } else if op < 17 && !return_ids.is_empty() {
+            let id = return_ids[rng.below(return_ids.len() as u64) as usize].clone();
+            match returns::cancel(&mut db, &owner, &id) {
+                Ok(_) => ret_cancelled += 1,
+                Err(e) if ok_err(&e) => failed += 1,
+                Err(e) => panic!("lỗi lạ khi huỷ phiếu trả: {e:?}"),
+            }
+        } else {
+            let id = invoice_ids[rng.below(invoice_ids.len() as u64) as usize].clone();
+            match invoices::cancel(&mut db, &owner, &id, "kiểm tra") {
+                Ok(_) => inv_cancelled += 1,
+                Err(e) if ok_err(&e) => failed += 1,
+                Err(e) => panic!("lỗi lạ khi huỷ hoá đơn: {e:?}"),
+            }
+        }
+    }
+    assert!(sold >= 100, "bán {sold}");
+    assert!(returned >= 30, "trả {returned}");
+    assert!(ret_cancelled >= 5, "huỷ phiếu trả {ret_cancelled}");
+    assert!(inv_cancelled >= 10, "huỷ hoá đơn {inv_cancelled}");
+    assert!(failed > 0);
+    assert_balanced(&db, &owner);
+
+    // Công nợ: Σ sổ nợ == số dư từng khách.
+    for c in &customers {
+        let sum: i64 = db
+            .conn()
+            .query_row(
+                "SELECT COALESCE(SUM(delta), 0) FROM customer_debt_ledger WHERE customer_id = ?1",
+                [c],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sum, debt_of(&db, c), "khách {c}");
+    }
+    // Không dòng nào trả vượt số đã mua / thành tiền / giá vốn (chỉ tính phiếu chưa huỷ).
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM invoice_lines l WHERE \
+             (SELECT COALESCE(SUM(rl.qty_milli), 0) FROM sale_return_lines rl \
+              JOIN sale_returns r ON r.id = rl.return_id \
+              WHERE rl.invoice_line_id = l.id AND r.status = 'completed') > l.qty_milli \
+             OR (SELECT COALESCE(SUM(rl.amount), 0) FROM sale_return_lines rl \
+              JOIN sale_returns r ON r.id = rl.return_id \
+              WHERE rl.invoice_line_id = l.id AND r.status = 'completed') > l.net_total \
+             OR (SELECT COALESCE(SUM(rl.cost_value), 0) FROM sale_return_lines rl \
+              JOIN sale_returns r ON r.id = rl.return_id \
+              WHERE rl.invoice_line_id = l.id AND r.status = 'completed') > l.cost_value"
+        ),
+        0
+    );
+    // Giá vốn dòng trả == Σ dòng sổ `sale_return` của nó.
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM sale_return_lines rl WHERE rl.cost_value != \
+             (SELECT COALESCE(SUM(s.value_delta), 0) FROM stock_ledger s \
+              WHERE s.kind = 'sale_return' AND s.ref_line_id = rl.id)"
+        ),
+        0
+    );
+    // Hoá đơn đã huỷ: kho và tiền đã đảo hết.
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM invoices i WHERE i.status = 'cancelled' AND ( \
+             (SELECT COALESCE(SUM(qty_delta_milli), 0) FROM stock_ledger \
+              WHERE ref_type = 'invoice' AND ref_id = i.id \
+              AND kind IN ('sale', 'sale_cancel')) != 0 \
+             OR (SELECT COALESCE(SUM(CASE kind WHEN 'receipt' THEN amount ELSE -amount END), 0) \
+              FROM cash_entries WHERE ref_type = 'invoice' AND ref_id = i.id) != 0)"
+        ),
+        0
+    );
+    // Phiếu trả đã huỷ: kho và tiền đã đảo hết.
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM sale_returns r WHERE r.status = 'cancelled' AND ( \
+             (SELECT COALESCE(SUM(qty_delta_milli), 0) FROM stock_ledger \
+              WHERE ref_type = 'sale_return' AND ref_id = r.id \
+              AND kind IN ('sale_return', 'sale_return_cancel')) != 0 \
+             OR (SELECT COALESCE(SUM(CASE kind WHEN 'receipt' THEN amount ELSE -amount END), 0) \
+              FROM cash_entries WHERE ref_type = 'sale_return' AND ref_id = r.id) != 0)"
+        ),
+        0
+    );
+}

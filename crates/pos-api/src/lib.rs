@@ -178,6 +178,11 @@ impl Modify for SecuritySchemes {
         routes::invoices::list,
         routes::invoices::get,
         routes::invoices::receipt,
+        routes::invoices::cancel,
+        routes::sale_returns::list,
+        routes::sale_returns::create,
+        routes::sale_returns::get,
+        routes::sale_returns::cancel,
         routes::purchases::list,
         routes::purchases::create,
         routes::purchases::get,
@@ -295,6 +300,14 @@ impl Modify for SecuritySchemes {
         dto::InvoicePage,
         dto::ReceiptLineDto,
         dto::ReceiptDto,
+        dto::CancelInvoiceRequest,
+        dto::SaleRefundMethodDto,
+        dto::SaleReturnLineRequest,
+        dto::CreateSaleReturnRequest,
+        dto::SaleReturnLineDto,
+        dto::SaleReturnDto,
+        dto::SaleReturnSummaryDto,
+        dto::SaleReturnPage,
         dto::PayMethodDto,
         dto::PurchaseStatusDto,
         dto::PurchaseLineDto,
@@ -385,8 +398,8 @@ async fn not_found() -> ApiError {
 pub fn build_router(state: AppState) -> Router {
     use routes::{
         auth, cash_entries, categories, customers, health, images, imports, industries, invoices,
-        products, purchase_returns, purchases, roles, sales, setup, shifts, stock, stocktakes,
-        store, supplier_debt, suppliers, users,
+        products, purchase_returns, purchases, roles, sale_returns, sales, setup, shifts, stock,
+        stocktakes, store, supplier_debt, suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -488,6 +501,16 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/invoices/{id}", get(invoices::get))
         .route("/api/v1/invoices/{id}/receipt", get(invoices::receipt))
+        .route("/api/v1/invoices/{id}/cancel", post(invoices::cancel))
+        .route(
+            "/api/v1/sale-returns",
+            get(sale_returns::list).post(sale_returns::create),
+        )
+        .route("/api/v1/sale-returns/{id}", get(sale_returns::get))
+        .route(
+            "/api/v1/sale-returns/{id}/cancel",
+            post(sale_returns::cancel),
+        )
         .route(
             "/api/v1/purchases",
             get(purchases::list).post(purchases::create),

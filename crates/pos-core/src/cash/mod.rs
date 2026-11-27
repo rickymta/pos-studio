@@ -224,7 +224,6 @@ pub(crate) fn resolve_source(ctx: &WriteCtx, s: CashSource) -> Result<Option<Str
 
 /// Ca đang mở của thiết bị actor nếu có, không thì quỹ cửa hàng. Dùng cho hoàn tiền và huỷ
 /// (S3).
-#[allow(dead_code)] // Dùng ở trả hàng / huỷ hoá đơn (Task 8).
 pub(crate) fn auto_source(ctx: &WriteCtx) -> Result<Option<String>, CoreError> {
     open_shift_id(ctx.tx, &ctx.actor.device_id)
 }

@@ -728,3 +728,213 @@ async fn checkout_over_http() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn returns_and_cancel_over_http() {
+    let app = TestApp::new();
+    let chu = app.login("chu").await;
+    let ngan = app.login("thu_ngan").await;
+    let kho = app.login("thu_kho").await;
+
+    let (status, p) = app
+        .call(
+            Method::POST,
+            "/api/v1/products",
+            Some(product_body("Nước suối", "8930000000011", true)),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    let product_id = p["id"].as_str().unwrap().to_string();
+    let unit_id = p["units"][0]["id"].as_str().unwrap().to_string();
+    {
+        let mut db = app.db.lock().unwrap();
+        let system = pos_core::auth::Actor::system(app.ids.device_id.clone());
+        pos_core::testing::post_for_test(
+            &mut db,
+            &system,
+            pos_core::inventory::ledger::Movement {
+                product_id: &product_id,
+                lot: pos_core::inventory::ledger::LotRef::None,
+                qty_delta_milli: 24_000,
+                kind: pos_core::inventory::ledger::MovementKind::Opening,
+                ref_type: "test",
+                ref_id: "opening",
+                ref_line_id: None,
+                amount: Some(168_000),
+            },
+        );
+    }
+    let (status, _) = app
+        .call(
+            Method::POST,
+            "/api/v1/shifts",
+            Some(json!({"opening_cash": 0})),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, inv) = app
+        .call(
+            Method::POST,
+            "/api/v1/invoices",
+            Some(json!({
+                "id": pos_core::ids::new_id(),
+                "lines": [{"product_id": product_id, "unit_id": unit_id, "qty_milli": 3_000}],
+                "paid_cash": 30_000,
+                "paid_transfer": 0,
+            })),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{inv}");
+    let invoice_id = inv["id"].as_str().unwrap().to_string();
+    let line_id = inv["lines"][0]["id"].as_str().unwrap().to_string();
+
+    let return_id = pos_core::ids::new_id();
+    let body = |qty: i64| {
+        json!({
+            "id": return_id,
+            "invoice_id": invoice_id,
+            "lines": [{"invoice_line_id": line_id, "qty_milli": qty}],
+            "refund_method": "cash",
+        })
+    };
+    let (status, r) = app
+        .call(
+            Method::POST,
+            "/api/v1/sale-returns",
+            Some(body(1_000)),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{r}");
+    assert_eq!(r["code"], "TH000001");
+    assert_eq!(r["replayed"], false);
+    assert_eq!(r["status"], "completed");
+    assert_eq!(r["refund_method"], "cash");
+    assert_eq!(r["total"], 10_000);
+    assert_eq!(r["invoice_code"], inv["code"]);
+    assert!(!r.to_string().contains("cost_value"), "{r}");
+    // Gửi lại cùng id (khác số lượng): 200, phiếu cũ.
+    let (status, again) = app
+        .call(
+            Method::POST,
+            "/api/v1/sale-returns",
+            Some(body(2_000)),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["code"], "TH000001");
+    assert_eq!(again["lines"][0]["qty_milli"], 1_000);
+    // Trả vượt: 400 trường của dòng.
+    let mut over = body(5_000);
+    over["id"] = json!(pos_core::ids::new_id());
+    let (status, err) = app
+        .call(
+            Method::POST,
+            "/api/v1/sale-returns",
+            Some(over),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["details"]["field"], "lines[0].qty_milli");
+    // Thủ kho không trả hàng.
+    let mut other = body(1_000);
+    other["id"] = json!(pos_core::ids::new_id());
+    let (status, err) = app
+        .call(
+            Method::POST,
+            "/api/v1/sale-returns",
+            Some(other),
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{err}");
+
+    // Chi tiết và danh sách.
+    let path = format!("/api/v1/sale-returns/{return_id}");
+    let (status, got) = app.call(Method::GET, &path, None, Some(&ngan)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert!(got["lines"][0].get("cost_value").is_none(), "{got}");
+    let (_, got) = app.call(Method::GET, &path, None, Some(&chu)).await;
+    assert_eq!(got["lines"][0]["cost_value"], 7_000);
+    let (status, page) = app
+        .call(
+            Method::GET,
+            &format!("/api/v1/sale-returns?invoice_id={invoice_id}"),
+            None,
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["code"], "TH000001");
+    assert_eq!(page["next_cursor"], serde_json::Value::Null);
+    let (status, _) = app
+        .call(
+            Method::GET,
+            "/api/v1/sale-returns/khong-co",
+            None,
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Huỷ hoá đơn khi còn phiếu trả: 400 trường status; thu ngân: 403.
+    let cancel_path = format!("/api/v1/invoices/{invoice_id}/cancel");
+    let reason = json!({"reason": "Khách đổi ý"});
+    let (status, err) = app
+        .call(Method::POST, &cancel_path, Some(reason.clone()), Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["details"]["field"], "status");
+    let (status, err) = app
+        .call(
+            Method::POST,
+            &cancel_path,
+            Some(reason.clone()),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{err}");
+    assert_eq!(err["details"]["permission"], "sale.cancel");
+    let (status, err) = app
+        .call(Method::POST, &format!("{path}/cancel"), None, Some(&ngan))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{err}");
+
+    let (status, cancelled) = app
+        .call(Method::POST, &format!("{path}/cancel"), None, Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["status"], "cancelled");
+    let (status, err) = app
+        .call(
+            Method::POST,
+            &cancel_path,
+            Some(json!({"reason": ""})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["details"]["field"], "reason");
+    let (status, done) = app
+        .call(Method::POST, &cancel_path, Some(reason), Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["status"], "cancelled");
+    assert_eq!(done["cancel_reason"], "Khách đổi ý");
+    assert_eq!(done["active_return_count"], 0);
+
+    let db = app.db.lock().unwrap();
+    let owner = pos_core::testing::actor_for(&db, &app.ids.owner_user_id);
+    assert!(
+        pos_core::inventory::ledger::verify_balances(&db, &owner)
+            .unwrap()
+            .is_empty()
+    );
+}

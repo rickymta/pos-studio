@@ -30,6 +30,10 @@ use pos_core::sales::invoices::{
     InvoiceStatus, InvoiceSummary, Receipt, ReceiptLine,
 };
 use pos_core::sales::lookup::{SaleLookup, SaleUnit, ScaleLine};
+use pos_core::sales::returns::{
+    NewSaleReturn, NewSaleReturnLine, SaleRefundMethod, SaleReturn, SaleReturnLine,
+    SaleReturnSummary,
+};
 use pos_core::sales::settings::{
     ReceiptSettings, SalesSettings, ScaleSettings, ScaleValueKind, VietQrSettings,
 };
@@ -2663,6 +2667,221 @@ impl From<Receipt> for ReceiptDto {
             show_barcode: r.show_barcode,
             transfer_qr: r.transfer_qr,
             cancelled: r.cancelled,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CancelInvoiceRequest {
+    /// Lý do huỷ, 1..=200 ký tự.
+    pub reason: String,
+}
+
+// ===== Trả hàng bán =====
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SaleRefundMethodDto {
+    Cash,
+    Transfer,
+    /// Trừ vào công nợ của khách (hoá đơn phải có khách).
+    Debt,
+}
+
+impl From<SaleRefundMethod> for SaleRefundMethodDto {
+    fn from(m: SaleRefundMethod) -> Self {
+        match m {
+            SaleRefundMethod::Cash => SaleRefundMethodDto::Cash,
+            SaleRefundMethod::Transfer => SaleRefundMethodDto::Transfer,
+            SaleRefundMethod::Debt => SaleRefundMethodDto::Debt,
+        }
+    }
+}
+
+impl From<SaleRefundMethodDto> for SaleRefundMethod {
+    fn from(m: SaleRefundMethodDto) -> Self {
+        match m {
+            SaleRefundMethodDto::Cash => SaleRefundMethod::Cash,
+            SaleRefundMethodDto::Transfer => SaleRefundMethod::Transfer,
+            SaleRefundMethodDto::Debt => SaleRefundMethod::Debt,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SaleReturnLineRequest {
+    pub invoice_line_id: String,
+    /// Theo đơn vị của dòng hoá đơn × 1000.
+    pub qty_milli: i64,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateSaleReturnRequest {
+    /// UUID v7 (chữ thường) do client sinh; gửi lại cùng `id` thì nhận lại phiếu cũ.
+    pub id: String,
+    pub invoice_id: String,
+    /// 1..=300 dòng; dòng trùng `invoice_line_id` được gộp.
+    pub lines: Vec<SaleReturnLineRequest>,
+    pub refund_method: SaleRefundMethodDto,
+    pub note: Option<String>,
+}
+
+impl From<CreateSaleReturnRequest> for NewSaleReturn {
+    fn from(r: CreateSaleReturnRequest) -> Self {
+        NewSaleReturn {
+            id: r.id,
+            invoice_id: r.invoice_id,
+            lines: r
+                .lines
+                .into_iter()
+                .map(|l| NewSaleReturnLine {
+                    invoice_line_id: l.invoice_line_id,
+                    qty_milli: l.qty_milli,
+                })
+                .collect(),
+            refund_method: r.refund_method.into(),
+            note: r.note.unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SaleReturnLineDto {
+    pub id: String,
+    pub invoice_line_id: String,
+    pub product_id: String,
+    pub product_name: String,
+    pub unit_name: String,
+    pub qty_milli: i64,
+    pub base_qty_milli: i64,
+    /// Tiền hoàn của dòng.
+    pub amount: i64,
+    /// Bị bỏ hẳn khỏi JSON nếu thiếu quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_value: Option<i64>,
+}
+
+impl From<SaleReturnLine> for SaleReturnLineDto {
+    fn from(l: SaleReturnLine) -> Self {
+        SaleReturnLineDto {
+            id: l.id,
+            invoice_line_id: l.invoice_line_id,
+            product_id: l.product_id,
+            product_name: l.product_name,
+            unit_name: l.unit_name,
+            qty_milli: l.qty_milli,
+            base_qty_milli: l.base_qty_milli,
+            amount: l.amount,
+            cost_value: l.cost_value,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SaleReturnDto {
+    pub id: String,
+    pub code: String,
+    pub status: ReturnStatusDto,
+    pub invoice_id: String,
+    pub invoice_code: String,
+    pub customer_id: Option<String>,
+    pub customer_name: Option<String>,
+    pub total: i64,
+    pub refund_method: SaleRefundMethodDto,
+    pub refund_cash: i64,
+    pub refund_transfer: i64,
+    pub refund_debt: i64,
+    /// Ca của két chi tiền hoàn; `null` = quỹ cửa hàng (hoặc hoàn vào nợ).
+    pub shift_id: Option<String>,
+    pub note: String,
+    pub lines: Vec<SaleReturnLineDto>,
+    pub created_by_name: Option<String>,
+    /// UTC ISO.
+    pub created_at: String,
+    pub cancelled_at: Option<String>,
+    /// `true` khi `POST /sale-returns` gặp lại `id` đã có (trả phiếu cũ, không ghi gì).
+    pub replayed: bool,
+}
+
+impl From<SaleReturn> for SaleReturnDto {
+    fn from(r: SaleReturn) -> Self {
+        SaleReturnDto {
+            id: r.id,
+            code: r.code,
+            status: r.status.into(),
+            invoice_id: r.invoice_id,
+            invoice_code: r.invoice_code,
+            customer_id: r.customer_id,
+            customer_name: r.customer_name,
+            total: r.total,
+            refund_method: r.refund_method.into(),
+            refund_cash: r.refund_cash,
+            refund_transfer: r.refund_transfer,
+            refund_debt: r.refund_debt,
+            shift_id: r.shift_id,
+            note: r.note,
+            lines: r.lines.into_iter().map(Into::into).collect(),
+            created_by_name: r.created_by_name,
+            created_at: r.created_at,
+            cancelled_at: r.cancelled_at,
+            replayed: false,
+        }
+    }
+}
+
+impl From<(SaleReturn, bool)> for SaleReturnDto {
+    fn from((r, replayed): (SaleReturn, bool)) -> Self {
+        SaleReturnDto {
+            replayed,
+            ..r.into()
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SaleReturnSummaryDto {
+    pub id: String,
+    pub code: String,
+    pub status: ReturnStatusDto,
+    pub invoice_id: String,
+    pub invoice_code: String,
+    pub customer_name: Option<String>,
+    pub total: i64,
+    pub refund_method: SaleRefundMethodDto,
+    pub line_count: i64,
+    /// UTC ISO.
+    pub created_at: String,
+}
+
+impl From<SaleReturnSummary> for SaleReturnSummaryDto {
+    fn from(s: SaleReturnSummary) -> Self {
+        SaleReturnSummaryDto {
+            id: s.id,
+            code: s.code,
+            status: s.status.into(),
+            invoice_id: s.invoice_id,
+            invoice_code: s.invoice_code,
+            customer_name: s.customer_name,
+            total: s.total,
+            refund_method: s.refund_method.into(),
+            line_count: s.line_count,
+            created_at: s.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SaleReturnPage {
+    pub items: Vec<SaleReturnSummaryDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+}
+
+impl From<Page<SaleReturnSummary>> for SaleReturnPage {
+    fn from(p: Page<SaleReturnSummary>) -> Self {
+        SaleReturnPage {
+            items: p.items.into_iter().map(Into::into).collect(),
+            next_cursor: p.next_cursor,
         }
     }
 }

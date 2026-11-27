@@ -1,4 +1,5 @@
-//! Hoá đơn bán hàng: thanh toán (idempotent theo `id` client), danh sách, chi tiết, dữ liệu in.
+//! Hoá đơn bán hàng: thanh toán (idempotent theo `id` client), danh sách, chi tiết, huỷ, dữ liệu
+//! in.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -10,7 +11,7 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 
 use crate::AppState;
-use crate::dto::{CheckoutRequest, InvoiceDto, InvoicePage, ReceiptDto};
+use crate::dto::{CancelInvoiceRequest, CheckoutRequest, InvoiceDto, InvoicePage, ReceiptDto};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, ApiQuery, Auth};
 
@@ -143,6 +144,36 @@ pub async fn get(
     Path(id): Path<String>,
 ) -> Result<Json<InvoiceDto>, ApiError> {
     let inv = state.db(move |db| invoices::get(db, &actor, &id)).await?;
+    Ok(Json(inv.into()))
+}
+
+/// Huỷ hoá đơn: nhập lại kho đúng phần đã xuất, lập phiếu chi đối ứng các phiếu thu, trừ lại
+/// công nợ khách. Cần quyền `sale.cancel`; `reason` dài 1..=200 ký tự. Hoá đơn còn phiếu trả
+/// chưa huỷ thì lỗi trường `status` (phải huỷ phiếu trả trước).
+#[utoipa::path(
+    post,
+    path = "/api/v1/invoices/{id}/cancel",
+    tag = "sales",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    params(("id" = String, Path, description = "ID hoá đơn")),
+    request_body = CancelInvoiceRequest,
+    responses(
+        (status = 200, body = InvoiceDto),
+        (status = 400, body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+    )
+)]
+pub async fn cancel(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+    Path(id): Path<String>,
+    ApiJson(req): ApiJson<CancelInvoiceRequest>,
+) -> Result<Json<InvoiceDto>, ApiError> {
+    let inv = state
+        .db(move |db| invoices::cancel(db, &actor, &id, &req.reason))
+        .await?;
     Ok(Json(inv.into()))
 }
 
