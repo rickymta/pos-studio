@@ -81,6 +81,13 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   /** Đã dừng (stop) hoặc máy chính từ chối hẳn (4401/4403/4404/4409). */
   let done = false;
+  /** Trạng thái báo ra gần nhất. */
+  let status: ConnectionStatus = 'connecting';
+
+  function report(next: ConnectionStatus, info: StatusInfo) {
+    status = next;
+    opts.onStatus(next, info);
+  }
 
   function clearTimers() {
     clearTimeout(silenceTimer);
@@ -114,7 +121,7 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
     const delay = backoffDelay(failures, random);
     failures += 1;
     const nextRetryAt = Date.now() + delay;
-    opts.onStatus('offline', { reason, attempt: failures, nextRetryAt });
+    report('offline', { reason, attempt: failures, nextRetryAt });
     clearTimeout(retryTimer);
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
@@ -142,7 +149,7 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
         // chờ): sự kiện trong lúc mất không được phát lại → làm mới toàn bộ (N9).
         const resync = everReady || failures > 0;
         failures = 0;
-        opts.onStatus('online', { attempt: 0 });
+        report('online', { attempt: 0 });
         if (resync) {
           opts.onEvent({
             kind: 'resync',
@@ -201,7 +208,7 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
     shutdownSeen = false;
     mismatch = null;
     // Lần đầu mở: "đang kết nối" (không khoá ghi); các lần thử lại giữ nguyên "mất kết nối".
-    if (!everReady && failures === 0) opts.onStatus('connecting', { attempt: 0 });
+    if (!everReady && failures === 0) report('connecting', { attempt: 0 });
     let s: WebSocket;
     try {
       s = new Impl(opts.url);
@@ -239,7 +246,13 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
   }
 
   const onOnline = () => retryNow();
+  // Ứng dụng trở lại màn hình (điện thoại mở khoá, chuyển app): đang mất kết nối thì thử ngay,
+  // không chờ hẹn giờ backoff (A8).
+  const onVisible = () => {
+    if (document.visibilityState === 'visible' && status !== 'online') retryNow();
+  };
   if (typeof window !== 'undefined') window.addEventListener('online', onOnline);
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
 
   connect();
 
@@ -249,6 +262,9 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
       clearTimers();
       detach(CLOSE.NORMAL);
       if (typeof window !== 'undefined') window.removeEventListener('online', onOnline);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
     },
     retryNow,
   };

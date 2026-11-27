@@ -16,6 +16,7 @@ import { apiVersion } from '@/lib/api/client';
 import { EventsBridge } from '@/lib/api/EventsBridge';
 import { useApi, useBaseUrl } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
+import { isClientMode } from '@/lib/native';
 import type { ConnectionInfo } from '@/lib/native';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
@@ -42,7 +43,8 @@ function Authed() {
 export function Gate({ conn }: { conn: Pick<ConnectionInfo, 'mode' | 'store_id'> }) {
   const api = useApi();
   const baseUrl = useBaseUrl();
-  const counter = conn.mode === 'counter';
+  // Thiết bị khách (quầy phụ, điện thoại): ghép nối, không bao giờ thấy màn thiết lập.
+  const counter = isClientMode(conn.mode);
   const hasDevice = useSession((s) => s.deviceToken !== undefined);
   const hasSession = useSession((s) => s.sessionToken !== undefined);
   const health = useQuery({

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientContext, QueryClientProvider } from '@tanstack/
 import { createContext, createElement, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { IncompatiblePage } from '@/features/connect/IncompatiblePage';
-import { clearDeviceCredentials } from '@/lib/native';
+import { clearDeviceCredentials, isClientMode } from '@/lib/native';
 import type { DeviceMode } from '@/lib/native';
 import { isWriteLocked } from '@/stores/connection';
 import { useSession } from '@/stores/session';
@@ -36,7 +36,7 @@ export interface ApiControl {
   /** Thiết bị bị thu hồi: xoá token (vỏ + session), về màn ghép nối. */
   deviceRevoked: () => void;
   /**
-   * Máy chính không nhận ra token thiết bị (`DEVICE_UNKNOWN`, WS 4404). Quầy phụ: xoá token, về
+   * Máy chính không nhận ra token thiết bị (`DEVICE_UNKNOWN`, WS 4404). Thiết bị khách: xoá token, về
    * màn ghép nối kèm lời giải thích. Máy chính: bỏ phiên và đọc lại kết nối (vỏ tự cấp lại token
    * máy chính khi token đang lưu không còn đúng, N3).
    */
@@ -104,7 +104,7 @@ export function ApiProvider({
           .finally(refreshConnection);
       },
       deviceUnknown: () => {
-        if (mode !== 'counter') {
+        if (!isClientMode(mode)) {
           useSession.getState().clearSession();
           refreshConnection();
           return;

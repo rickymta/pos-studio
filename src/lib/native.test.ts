@@ -9,11 +9,14 @@ vi.mock('@tauri-apps/api/core', () => tauri);
 import {
   canDiscover,
   canPrint,
+  canScanCamera,
   clearDeviceCredentials,
+  currentPlatform,
   deviceHostname,
   discoverServers,
   forgetServer,
   getConnection,
+  isClientMode,
   listPrinters,
   openCashDrawer,
   printReceipt,
@@ -22,6 +25,7 @@ import {
   rediscoverServer,
   saveDeviceCredentials,
   setMode,
+  wantsMobileUi,
 } from './native';
 import type { PrinterConfig, ReceiptData } from './native';
 
@@ -172,6 +176,64 @@ describe('kết nối (trình duyệt, N15)', () => {
     await expect(discoverServers(3000)).resolves.toEqual([]);
     await expect(deviceHostname()).resolves.toBe('Quầy trên trình duyệt');
     expect((await rediscoverServer()).mode).toBe('main');
+  });
+
+  it('native: canPrint/canDiscover false khi platform android; ?mode=mobile → mode null, wantsMobileUi true', async () => {
+    // Trình duyệt: ?mode=mobile hỏi chế độ như ?mode=counter, giao diện điện thoại.
+    window.history.replaceState({}, '', '/?mode=mobile');
+    const info = await getConnection();
+    expect(info).toMatchObject({ mode: null, base_url: null, platform: 'browser' });
+    expect(wantsMobileUi(info)).toBe(true);
+    expect(canScanCamera()).toBe(false);
+    window.history.replaceState({}, '', '/?mode=counter');
+    expect(wantsMobileUi(await getConnection())).toBe(false);
+    window.history.replaceState({}, '', '/');
+    expect(wantsMobileUi({ mode: 'mobile', platform: 'browser' })).toBe(true);
+    expect(wantsMobileUi({ mode: 'counter', platform: 'android' })).toBe(false);
+    expect(wantsMobileUi({ mode: null, platform: 'desktop' })).toBe(false);
+    expect(isClientMode('counter')).toBe(true);
+    expect(isClientMode('mobile')).toBe(true);
+    expect(isClientMode('main')).toBe(false);
+    expect(isClientMode(null)).toBe(false);
+
+    // Vỏ Android: không in, không mDNS (không gọi lệnh không tồn tại), có camera.
+    tauri.isTauri.mockReturnValue(true);
+    tauri.invoke.mockResolvedValue({ mode: null, base_url: null, platform: 'android' });
+    const android = await getConnection();
+    expect(currentPlatform()).toBe('android');
+    expect(wantsMobileUi(android)).toBe(true);
+    expect(canPrint()).toBe(false);
+    expect(canDiscover()).toBe(false);
+    expect(canScanCamera()).toBe(true);
+    tauri.invoke.mockClear();
+    await expect(printReceipt(receipt, config, false)).rejects.toBe('PRINT_UNAVAILABLE');
+    await expect(discoverServers(3000)).resolves.toEqual([]);
+    await rediscoverServer();
+    expect(tauri.invoke.mock.calls).toEqual([['get_connection']]);
+
+    // Vỏ desktop báo lại nền tảng.
+    tauri.invoke.mockResolvedValue({ mode: 'main', base_url: 'http://x', platform: 'desktop' });
+    await getConnection();
+    expect(canPrint()).toBe(true);
+    expect(canDiscover()).toBe(true);
+    expect(canScanCamera()).toBe(false);
+  });
+
+  it('native: forgetServer trình duyệt dùng được với mode mobile', async () => {
+    window.history.replaceState({}, '', '/?mode=mobile');
+    const mobile = await setMode('mobile', 'http://192.168.1.10:47615');
+    expect(mobile).toMatchObject({ mode: 'mobile', base_url: 'http://192.168.1.10:47615' });
+    expect(wantsMobileUi(mobile)).toBe(true);
+    await saveDeviceCredentials('tok', 'dev-3', 'store-1');
+    const forgot = await forgetServer();
+    expect(forgot.mode).toBeNull();
+    expect(localStorage.getItem('pos.devConnection')).toBeNull();
+    expect(localStorage.getItem('pos.devCredentials')).toBeNull();
+    // Vẫn mở bằng ?mode=mobile: về màn kết nối của điện thoại.
+    const after = await getConnection();
+    expect(after.mode).toBeNull();
+    expect(wantsMobileUi(after)).toBe(true);
+    expect(tauri.invoke).not.toHaveBeenCalled();
   });
 
   it('trong Tauri gọi đúng lệnh của vỏ', async () => {

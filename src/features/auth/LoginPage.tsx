@@ -5,7 +5,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { retryAfterSecs } from '@/lib/api/errors';
 import { useApi, useApiControl } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
-import { clearDeviceCredentials } from '@/lib/native';
+import { clearDeviceCredentials, isClientMode } from '@/lib/native';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
 import type { LoginOutput } from '@/stores/session';
@@ -30,7 +30,7 @@ async function releaseDevice(refreshConnection: () => void): Promise<void> {
 export function LoginPage() {
   const api = useApi();
   const control = useApiControl();
-  const counter = control.mode === 'counter';
+  const counter = isClientMode(control.mode);
   const [confirmRepair, setConfirmRepair] = useState(false);
   const deviceName = useSession((s) => s.deviceName);
   const health = useQuery({

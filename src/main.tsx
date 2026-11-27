@@ -9,22 +9,24 @@ import './index.css';
 // `pnpm seed` tạo cửa hàng không qua màn setup, nên trình duyệt chưa có token thiết bị máy chính:
 // khi chạy dev trên trình duyệt thì dùng token vite đọc từ `.devdata/device-token.txt`. Chỉ áp
 // dụng khi file có token mới (lần seed mới), để token từ màn setup sau đó không bị ghi đè.
-// Profile trình duyệt làm quầy phụ (`pos.devConnection.mode === 'counter'` hoặc đang mở bằng
-// `?mode=counter`) phải tự ghép nối, nên không nhận token của máy chính (N15).
+// Profile trình duyệt làm thiết bị khách (`pos.devConnection.mode` là `counter` / `mobile`, hoặc
+// đang mở bằng `?mode=counter` / `?mode=mobile`) phải tự ghép nối, nên không nhận token của máy
+// chính (N15).
 const DEV_TOKEN_KEY = 'pos.devDeviceToken';
-function isCounterProfile(): boolean {
-  if (new URLSearchParams(window.location.search).get('mode') === 'counter') return true;
+function isClientProfile(): boolean {
+  const asked = new URLSearchParams(window.location.search).get('mode');
+  if (asked === 'counter' || asked === 'mobile') return true;
   try {
     const conn = JSON.parse(localStorage.getItem('pos.devConnection') ?? 'null') as {
       mode?: string;
     } | null;
-    return conn?.mode === 'counter';
+    return conn?.mode === 'counter' || conn?.mode === 'mobile';
   } catch {
     return false;
   }
 }
 const devDeviceToken: string | undefined =
-  import.meta.env.DEV && !isTauri() && !isCounterProfile()
+  import.meta.env.DEV && !isTauri() && !isClientProfile()
     ? import.meta.env.VITE_DEV_DEVICE_TOKEN
     : undefined;
 if (devDeviceToken && localStorage.getItem(DEV_TOKEN_KEY) !== devDeviceToken) {

@@ -140,6 +140,34 @@ describe('createEventStream', () => {
     expect(FakeWebSocket.instances).toHaveLength(3);
   });
 
+  it('events: visibilitychange → visible khi offline thì thử kết nối ngay', () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    const { stream } = start();
+    const ws = FakeWebSocket.last();
+    ws.open();
+    ws.receive(READY);
+    // Đang online: trở lại màn hình không mở thêm kết nối.
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    ws.serverClose(1006);
+    // Ứng dụng bị ẩn: không thử.
+    visibility.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    // Trở lại màn hình khi đang mất kết nối: thử ngay, không chờ backoff.
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    stream.stop();
+    FakeWebSocket.last().serverClose(1006);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    visibility.mockRestore();
+  });
+
   it('close 4403 → onClose4403, không nối lại; 4401 → onClose4401; 4409 → onIncompatible', () => {
     const a = start();
     FakeWebSocket.last().open();

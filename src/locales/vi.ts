@@ -139,6 +139,23 @@ export const vi = {
     DEVICE_REVOKED: 'Thiết bị này đã bị thu hồi, cần ghép nối lại với máy chính',
     DEVICE_UNKNOWN: 'Máy chính không nhận ra thiết bị này, cần ghép nối lại',
     OFFLINE: 'Mất kết nối với máy chính nên chưa lưu. Thao tác lại khi đã kết nối.',
+    WRITE_UNCERTAIN:
+      'Mạng chập chờn nên chưa rõ đã lưu chưa. Đã tải lại phiếu, hãy kiểm tra trước khi thao tác lại.',
+  },
+  scanner: {
+    camera: 'Quét camera',
+    cancel: 'Huỷ',
+    close: 'Đóng',
+    aim: 'Đưa mã vạch vào giữa khung',
+    starting: 'Đang mở camera…',
+    denied:
+      'Ứng dụng chưa được dùng camera. Mở cài đặt ứng dụng để cho phép, hoặc nhập mã bằng tay.',
+    openSettings: 'Mở cài đặt ứng dụng',
+    failed: 'Không mở được camera. Hãy nhập mã bằng tay.',
+    tryAgain: 'Thử lại',
+    manualLabel: 'Mã vạch',
+    manualPlaceholder: 'Nhập hoặc quét mã vạch',
+    add: 'Thêm',
   },
   devices: {
     title: 'Thiết bị',

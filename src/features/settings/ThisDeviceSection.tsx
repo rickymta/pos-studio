@@ -6,7 +6,7 @@ import { freshPosState, POS_STORAGE_KEY, usePosStore } from '@/features/pos/posS
 import { APP_VERSION } from '@/lib/api/client';
 import { useApi, useApiControl, useBaseUrl } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
-import { forgetServer } from '@/lib/native';
+import { forgetServer, isClientMode } from '@/lib/native';
 import { toast } from '@/lib/toast';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
@@ -38,7 +38,7 @@ export function ThisDeviceSection() {
     queryFn: () => api.get<Me>('/api/v1/auth/me'),
   });
   const [confirm, setConfirm] = useState<{ tabs: boolean } | null>(null);
-  const counter = control.mode === 'counter';
+  const counter = isClientMode(control.mode);
   const device = me.data?.device;
 
   async function forget() {

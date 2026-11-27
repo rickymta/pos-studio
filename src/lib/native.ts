@@ -4,6 +4,14 @@ import { vi } from '@/locales/vi';
 
 export type DeviceMode = 'main' | 'counter' | 'mobile';
 
+/** Nơi giao diện đang chạy: vỏ desktop, vỏ Android / iOS, hay trình duyệt (dev, N15). */
+export type Platform = 'desktop' | 'android' | 'ios' | 'browser';
+
+/** Thiết bị khách của máy chính (quầy phụ, điện thoại): ghép nối, không thiết lập cửa hàng. */
+export function isClientMode(mode: DeviceMode | null | undefined): boolean {
+  return mode === 'counter' || mode === 'mobile';
+}
+
 export interface ConnectionInfo {
   mode: DeviceMode | null;
   base_url: string | null;
@@ -15,6 +23,41 @@ export interface ConnectionInfo {
   device_id?: string | null;
   /** Cửa hàng của token (quầy phụ so với `/health` để biết đúng máy chính). */
   store_id?: string | null;
+  /** Vỏ desktop / Android (A2); trình duyệt: `browser`. Vỏ không gửi thì đoán theo user agent. */
+  platform?: Platform;
+}
+
+let shellPlatform: Platform | undefined;
+
+/**
+ * Nền tảng hiện tại (A2): trình duyệt là `browser`; trong vỏ Tauri là `platform` vỏ báo ở lần
+ * `getConnection` gần nhất. Trước đó (hoặc vỏ không báo) thì đoán theo user agent.
+ */
+export function currentPlatform(): Platform {
+  if (!isTauri()) return 'browser';
+  if (shellPlatform) return shellPlatform;
+  return /android/i.test(navigator.userAgent) ? 'android' : 'desktop';
+}
+
+/** Có camera quét mã của vỏ (plugin barcode-scanner) không: chỉ bản Android. */
+export function canScanCamera(): boolean {
+  return currentPlatform() === 'android';
+}
+
+/** Chế độ mà URL trình duyệt yêu cầu hỏi (`?mode=counter` / `?mode=mobile`), nếu có. */
+function askedMode(): 'counter' | 'mobile' | null {
+  const m = new URLSearchParams(window.location.search).get('mode');
+  return m === 'counter' || m === 'mobile' ? m : null;
+}
+
+/**
+ * Dùng giao diện điện thoại không: chế độ `mobile`, hoặc chưa chọn chế độ mà đang chạy trên
+ * Android / mở bằng `?mode=mobile`. Chọn theo chế độ thiết bị, không theo độ rộng màn hình.
+ */
+export function wantsMobileUi(info: Pick<ConnectionInfo, 'mode' | 'platform'>): boolean {
+  if (info.mode === 'mobile') return true;
+  if (info.mode !== null) return false;
+  return info.platform === 'android' || (info.platform === 'browser' && askedMode() === 'mobile');
 }
 
 /** Một máy chính tìm thấy qua mDNS. */
@@ -31,7 +74,7 @@ export interface DiscoveredServer {
 // ===== Bản trình duyệt (chỉ để dev, N15) =====
 // Mỗi profile trình duyệt là một thiết bị: chế độ ở `pos.devConnection`, token ở
 // `pos.devCredentials`. Không có `pos.devConnection` thì là máy chính như trước, trừ khi URL
-// có `?mode=counter` (hiện màn chọn chế độ).
+// có `?mode=counter` (hiện màn chọn chế độ) hoặc `?mode=mobile` (màn kết nối của điện thoại).
 
 const DEV_CONNECTION_KEY = 'pos.devConnection';
 const DEV_CREDENTIALS_KEY = 'pos.devCredentials';
@@ -70,8 +113,7 @@ function devServerUrl(raw: string | undefined): string | null {
 function browserConnection(): ConnectionInfo {
   const conn = readJson<DevConnection>(DEV_CONNECTION_KEY);
   const creds = readJson<DevCredentials>(DEV_CREDENTIALS_KEY);
-  const askMode = new URLSearchParams(window.location.search).get('mode') === 'counter';
-  const mode: DeviceMode | null = conn ? conn.mode : askMode ? null : 'main';
+  const mode: DeviceMode | null = conn ? conn.mode : askedMode() ? null : 'main';
   return {
     mode,
     base_url: mode === 'main' ? devApiUrl() : mode ? (conn?.server_url ?? null) : null,
@@ -79,12 +121,19 @@ function browserConnection(): ConnectionInfo {
     device_token: creds?.device_token ?? null,
     device_id: creds?.device_id ?? null,
     store_id: creds?.store_id ?? null,
+    platform: 'browser',
   };
+}
+
+/** Ghi nhớ `platform` của vỏ cho `currentPlatform()`. */
+function remember(info: ConnectionInfo): ConnectionInfo {
+  if (isTauri()) shellPlatform = info?.platform;
+  return info;
 }
 
 export function getConnection(): Promise<ConnectionInfo> {
   if (!isTauri()) return Promise.resolve(browserConnection());
-  return invoke<ConnectionInfo>('get_connection');
+  return invoke<ConnectionInfo>('get_connection').then(remember);
 }
 
 /** Từ chối với `"INVALID_SERVER_URL"` nếu địa chỉ máy chính không hợp lệ. */
@@ -98,7 +147,7 @@ export function setMode(mode: DeviceMode, serverUrl?: string): Promise<Connectio
     localStorage.setItem(DEV_CONNECTION_KEY, JSON.stringify({ mode, server_url }));
     return Promise.resolve(browserConnection());
   }
-  return invoke<ConnectionInfo>('set_mode', { mode, serverUrl });
+  return invoke<ConnectionInfo>('set_mode', { mode, serverUrl }).then(remember);
 }
 
 /** Lưu token thiết bị: sau khi thiết lập (máy chính) và sau khi ghép nối (quầy phụ). */
@@ -128,30 +177,30 @@ export function clearDeviceCredentials(): Promise<void> {
   return invoke<void>('clear_device_credentials');
 }
 
-/** Chỉ ở quầy phụ: xoá token, địa chỉ máy chính và chế độ (về màn chọn chế độ). */
+/** Chỉ ở thiết bị khách: xoá token, địa chỉ máy chính và chế độ (về màn chọn chế độ / kết nối). */
 export function forgetServer(): Promise<ConnectionInfo> {
   if (!isTauri()) {
     localStorage.removeItem(DEV_CONNECTION_KEY);
     localStorage.removeItem(DEV_CREDENTIALS_KEY);
     return Promise.resolve({ ...browserConnection(), mode: null, base_url: null });
   }
-  return invoke<ConnectionInfo>('forget_server');
+  return invoke<ConnectionInfo>('forget_server').then(remember);
 }
 
-/** Tìm máy chính qua mDNS được không (chỉ ứng dụng desktop). */
+/** Tìm máy chính qua mDNS được không (chỉ ứng dụng desktop; Android không có mDNS, A8). */
 export function canDiscover(): boolean {
-  return isTauri();
+  return currentPlatform() === 'desktop';
 }
 
-/** Máy chính trong LAN tìm thấy trong `timeoutMs` (vỏ kẹp vào 500..10 000); trình duyệt: rỗng. */
+/** Máy chính trong LAN tìm thấy trong `timeoutMs` (vỏ kẹp vào 500..10 000); ngoài desktop: rỗng. */
 export function discoverServers(timeoutMs: number): Promise<DiscoveredServer[]> {
-  if (!isTauri()) return Promise.resolve([]);
+  if (!canDiscover()) return Promise.resolve([]);
   return invoke<DiscoveredServer[]>('discover_servers', { timeoutMs });
 }
 
-/** Quầy phụ: tìm lại máy chính cùng cửa hàng khi IP đổi (N12); trình duyệt: như cũ. */
+/** Quầy phụ: tìm lại máy chính cùng cửa hàng khi IP đổi (N12); ngoài desktop: như cũ. */
 export function rediscoverServer(): Promise<ConnectionInfo> {
-  if (!isTauri()) return Promise.resolve(browserConnection());
+  if (!canDiscover()) return getConnection();
   return invoke<ConnectionInfo>('rediscover_server');
 }
 
@@ -167,21 +216,21 @@ export type ReceiptData = components['schemas']['ReceiptDto'];
 export type PrinterConfig = components['schemas']['PrinterConfigDto'];
 export type Paper = components['schemas']['PaperDto'];
 
-/** Lý do từ chối khi gọi lệnh in ngoài ứng dụng desktop (trình duyệt). */
+/** Lý do từ chối khi gọi lệnh in ngoài ứng dụng desktop (trình duyệt, Android). */
 export const PRINT_UNAVAILABLE = 'PRINT_UNAVAILABLE';
 
 /** Mã lỗi các lệnh in từ chối. */
 export type PrintErrorCode =
   'PRINTER_UNREACHABLE' | 'PRINTER_NOT_FOUND' | 'PRINT_FAILED' | typeof PRINT_UNAVAILABLE;
 
-/** In được không: chỉ ứng dụng desktop gửi được lệnh tới máy in. */
+/** In được không: chỉ ứng dụng desktop gửi được lệnh tới máy in (Android không in, A1). */
 export function canPrint(): boolean {
-  return isTauri();
+  return currentPlatform() === 'desktop';
 }
 
 function printCommand<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  // Từ chối bằng chuỗi mã lỗi, giống lỗi của lệnh Tauri.
-  if (!isTauri()) return Promise.reject(PRINT_UNAVAILABLE);
+  // Từ chối bằng chuỗi mã lỗi, giống lỗi của lệnh Tauri (vỏ Android không có lệnh in).
+  if (!canPrint()) return Promise.reject(PRINT_UNAVAILABLE);
   return invoke<T>(cmd, args);
 }
 

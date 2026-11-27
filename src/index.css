@@ -16,3 +16,20 @@ body {
     Arial,
     sans-serif;
 }
+
+/* Đang quét bằng camera (plugin barcode-scanner, `windowed: true`): camera vẽ sau webview, nên
+   nền trang phải trong suốt và chỉ còn lớp phủ quét (`[data-scan-overlay]`) hiện ra (A5). */
+html.scanning,
+html.scanning body,
+html.scanning #root {
+  background: transparent !important;
+}
+
+html.scanning body * {
+  visibility: hidden;
+}
+
+html.scanning [data-scan-overlay],
+html.scanning [data-scan-overlay] * {
+  visibility: visible;
+}
