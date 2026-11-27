@@ -29,6 +29,7 @@ use pos_core::sales::lookup::{SaleLookup, SaleUnit, ScaleLine};
 use pos_core::sales::settings::{
     ReceiptSettings, SalesSettings, ScaleSettings, ScaleValueKind, VietQrSettings,
 };
+use pos_core::sales::vietqr::InvoiceQr;
 use pos_core::stocktake::{Stocktake, StocktakeLine, StocktakeStatus, StocktakeSummary};
 use pos_core::store::StoreInfo;
 use serde::{Deserialize, Serialize};
@@ -2230,6 +2231,46 @@ impl From<SaleLookup> for SaleLookupDto {
             expired_qty_milli: l.expired_qty_milli,
             primary_image_id: l.primary_image_id,
             scale: l.scale.map(Into::into),
+        }
+    }
+}
+
+// ===== VietQR =====
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct VietQrRequest {
+    /// UUID v7 của hoá đơn: hoá đơn đã có, hoặc `id` client sẽ gửi khi thanh toán.
+    pub invoice_id: String,
+    /// Số tiền chuyển khoản (VND), `1..=1.000.000.000.000`.
+    pub amount: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct VietQrDto {
+    pub invoice_id: String,
+    /// Mã hoá đơn (thật hoặc đã giữ trước), cũng là nội dung chuyển khoản.
+    pub code: String,
+    pub amount: i64,
+    /// Chuỗi VietQR (EMVCo) đầy đủ, gồm CRC.
+    pub payload: String,
+    /// Ảnh SVG của mã QR.
+    pub svg: String,
+    pub bank_bin: String,
+    pub account_no: String,
+    pub account_name: String,
+}
+
+impl From<InvoiceQr> for VietQrDto {
+    fn from(q: InvoiceQr) -> Self {
+        VietQrDto {
+            invoice_id: q.invoice_id,
+            code: q.code,
+            amount: q.amount,
+            payload: q.payload,
+            svg: q.svg,
+            bank_bin: q.bank_bin,
+            account_no: q.account_no,
+            account_name: q.account_name,
         }
     }
 }

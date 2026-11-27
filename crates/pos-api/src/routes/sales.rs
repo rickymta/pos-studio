@@ -1,16 +1,16 @@
-//! Bán hàng: cài đặt bán hàng, tra hàng bán.
+//! Bán hàng: cài đặt bán hàng, tra hàng bán, mã VietQR.
 
 use axum::Json;
 use axum::extract::State;
 use pos_core::auth::Permission;
 use pos_core::error::CoreError;
 use pos_core::sales::lookup::{self as sale_lookup, LookupKey};
-use pos_core::sales::settings;
+use pos_core::sales::{settings, vietqr as qr};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
 use crate::AppState;
-use crate::dto::{SaleLookupDto, SalesSettingsDto};
+use crate::dto::{SaleLookupDto, SalesSettingsDto, VietQrDto, VietQrRequest};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, ApiQuery, Auth};
 
@@ -114,4 +114,31 @@ pub async fn lookup(
         })
         .await?;
     Ok(Json(hit.into()))
+}
+
+/// Mã VietQR chuyển khoản cho một hoá đơn; cần quyền `sale.sell`. Nội dung chuyển khoản là mã
+/// hoá đơn: hoá đơn chưa có thì giữ trước một mã `HD` cho `invoice_id` (gọi lại cùng id ra cùng
+/// mã). Chưa cài VietQR trả 400 field `vietqr`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/sales/vietqr",
+    tag = "sales",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    request_body = VietQrRequest,
+    responses(
+        (status = 200, body = VietQrDto),
+        (status = 400, body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+    )
+)]
+pub async fn vietqr(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+    ApiJson(req): ApiJson<VietQrRequest>,
+) -> Result<Json<VietQrDto>, ApiError> {
+    let q = state
+        .db(move |db| qr::invoice_qr(db, &actor, &req.invoice_id, req.amount))
+        .await?;
+    Ok(Json(q.into()))
 }

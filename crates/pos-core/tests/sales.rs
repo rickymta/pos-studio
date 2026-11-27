@@ -12,6 +12,9 @@ use pos_core::sales::scale::{ScaleCode, ScaleRead, ean13_check_digit, parse_scal
 use pos_core::sales::settings::{
     self, ReceiptSettings, SalesSettings, ScaleSettings, ScaleValueKind, VietQrSettings,
 };
+use pos_core::sales::vietqr::{
+    VietQrInput, content_ascii, crc16_ccitt, invoice_qr, payload, qr_svg,
+};
 use pos_core::testing::{SeedIds, actor_for, post_for_test, seeded_db};
 
 fn field_of(e: &CoreError) -> Option<&str> {
@@ -775,4 +778,269 @@ fn lookup_under_50ms_with_20000_products() {
     let max = times[times.len() - 1];
     println!("tra hàng bán 500 lần: p50 {p50:?}, p95 {p95:?}, max {max:?}");
     assert!(p95 < Duration::from_millis(50), "p95 {p95:?}");
+}
+
+// ===== Task 6: VietQR =====
+
+/// CRC-16/CCITT-FALSE viết lại theo từng bit, độc lập với `crc16_ccitt`, để kiểm payload.
+fn crc_reference(data: &[u8]) -> u16 {
+    let mut crc: u32 = 0xFFFF;
+    for &byte in data {
+        for bit in (0..8).rev() {
+            let in_bit = (u32::from(byte) >> bit) & 1;
+            let top = (crc >> 15) & 1;
+            crc = (crc << 1) & 0xFFFF;
+            if top ^ in_bit == 1 {
+                crc ^= 0x1021;
+            }
+        }
+    }
+    crc as u16
+}
+
+fn qr_input<'a>(amount: Option<i64>, content: &'a str) -> VietQrInput<'a> {
+    VietQrInput {
+        bank_bin: "970436",
+        account_no: "0011001234567",
+        amount,
+        content,
+    }
+}
+
+#[test]
+fn crc16_ccitt_false_check_value() {
+    // Giá trị kiểm tra chuẩn của CRC-16/CCITT-FALSE.
+    assert_eq!(crc16_ccitt(b"123456789"), 0x29B1);
+    assert_eq!(crc_reference(b"123456789"), 0x29B1);
+    assert_eq!(crc16_ccitt(b""), 0xFFFF);
+    assert_eq!(crc16_ccitt(b"A"), crc_reference(b"A"));
+}
+
+#[test]
+fn payload_layout_exact() {
+    let p = payload(&qr_input(Some(137_000), "HD000123")).unwrap();
+    let body = &p[..p.len() - 4];
+    let expected = [
+        "000201",
+        "010212",
+        "3857",
+        "0010A000000727",
+        "0127",
+        "0006970436",
+        "0113",
+        "0011001234567",
+        "0208QRIBFTTA",
+        "5303704",
+        "5406137000",
+        "5802VN",
+        "6212",
+        "0808HD000123",
+        "6304",
+    ]
+    .concat();
+    assert_eq!(body, expected);
+    let crc = format!("{:04X}", crc_reference(body.as_bytes()));
+    assert_eq!(&p[p.len() - 4..], crc);
+    assert_eq!(crc16_ccitt(body.as_bytes()), crc_reference(body.as_bytes()));
+}
+
+#[test]
+fn static_payload_has_no_amount() {
+    let p = payload(&qr_input(None, "")).unwrap();
+    assert!(p.starts_with("000201010211"), "{p}");
+    assert!(!p.contains("5406"));
+    // Không có số tiền, không có nội dung: sau 5802VN là thẳng 6304.
+    assert!(p.contains("5303704"), "{p}");
+    assert!(p.contains("5802VN6304"), "{p}");
+    let body = &p[..p.len() - 4];
+    assert_eq!(
+        &p[p.len() - 4..],
+        format!("{:04X}", crc_reference(body.as_bytes()))
+    );
+}
+
+#[test]
+fn content_is_ascii_and_capped() {
+    assert_eq!(content_ascii("Hoá đơn HD000123"), "Hoa don HD000123");
+    assert_eq!(content_ascii("ĐẶNG  Thị Ánh, #12!"), "DANG Thi Anh 12");
+    // Dạng tách dấu (NFD) cũng ra cùng kết quả.
+    assert_eq!(
+        content_ascii("Ho\u{0061}\u{0301} \u{0111}\u{01A1}n"),
+        "Hoa don"
+    );
+    let long = "A".repeat(40);
+    assert_eq!(content_ascii(&long).len(), 25);
+    assert_eq!(content_ascii("   "), "");
+}
+
+#[test]
+fn payload_rejects_bad_fields() {
+    let bad_bin = VietQrInput {
+        bank_bin: "97043",
+        ..qr_input(None, "x")
+    };
+    assert_eq!(field_of(&payload(&bad_bin).unwrap_err()), Some("bank_bin"));
+    let long_acc = "1".repeat(20);
+    let bad_acc = VietQrInput {
+        account_no: &long_acc,
+        ..qr_input(None, "x")
+    };
+    assert_eq!(
+        field_of(&payload(&bad_acc).unwrap_err()),
+        Some("account_no")
+    );
+    let lower = VietQrInput {
+        account_no: "abc",
+        ..qr_input(None, "x")
+    };
+    assert_eq!(field_of(&payload(&lower).unwrap_err()), Some("account_no"));
+    assert_eq!(
+        field_of(&payload(&qr_input(Some(0), "x")).unwrap_err()),
+        Some("amount")
+    );
+}
+
+#[test]
+fn qr_svg_renders() {
+    let svg = qr_svg(&payload(&qr_input(Some(1_000), "HD000001")).unwrap());
+    assert!(svg.starts_with("<svg"), "{}", &svg[..40]);
+    assert!(svg.ends_with("</svg>"));
+    // Tối thiểu 240 × 240.
+    let width: u32 = svg
+        .split("width=\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap();
+    assert!(width >= 240, "{width}");
+}
+
+fn with_vietqr(db: &mut Db, owner: &Actor) {
+    settings::update(
+        db,
+        owner,
+        SalesSettings {
+            vietqr: Some(vietqr()),
+            ..SalesSettings::default()
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn invoice_qr_reserves_code_once() {
+    let (mut db, ids) = seeded_db();
+    let (owner, cashier) = actors(&db, &ids);
+    with_vietqr(&mut db, &owner);
+    let a = pos_core::ids::new_id();
+    let b = pos_core::ids::new_id();
+
+    let first = invoice_qr(&mut db, &cashier, &a, 137_000).unwrap();
+    assert_eq!(first.code, "HD000001");
+    assert_eq!(first.invoice_id, a);
+    assert_eq!(first.amount, 137_000);
+    assert_eq!(first.bank_bin, "970436");
+    assert_eq!(first.account_no, "0123456789");
+    assert_eq!(first.account_name, "NGUYEN VAN A");
+    assert!(first.payload.contains("0808HD000001"));
+    assert!(first.payload.contains("5406137000"));
+    assert!(first.svg.contains("<svg"));
+
+    // Gọi lại cùng id (kể cả số tiền khác): cùng mã, không tốn số.
+    let again = invoice_qr(&mut db, &cashier, &a, 140_000).unwrap();
+    assert_eq!(again.code, "HD000001");
+    assert!(again.payload.contains("5406140000"));
+    assert_eq!(
+        invoice_qr(&mut db, &cashier, &b, 5_000).unwrap().code,
+        "HD000002"
+    );
+    let reserved: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM doc_code_reservations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(reserved, 2);
+
+    // Thủ kho không bán hàng.
+    let warehouse = actor_for(&db, &ids.warehouse_user_id);
+    assert_eq!(
+        invoice_qr(&mut db, &warehouse, &a, 1).unwrap_err(),
+        CoreError::PermissionDenied {
+            permission: "sale.sell".into()
+        }
+    );
+}
+
+#[test]
+fn invoice_qr_requires_settings_and_v7() {
+    let (mut db, ids) = seeded_db();
+    let (owner, cashier) = actors(&db, &ids);
+    let id = pos_core::ids::new_id();
+    let e = invoice_qr(&mut db, &cashier, &id, 1_000).unwrap_err();
+    assert_eq!(field_of(&e), Some("vietqr"));
+
+    with_vietqr(&mut db, &owner);
+    for bad in [
+        "9b2f4c1e-3a5d-4e7f-8a9b-0c1d2e3f4a5b", // v4
+        "khong-phai-uuid",
+        "",
+    ] {
+        let e = invoice_qr(&mut db, &cashier, bad, 1_000).unwrap_err();
+        assert_eq!(field_of(&e), Some("invoice_id"), "{bad}");
+    }
+    let upper = id.to_uppercase();
+    let e = invoice_qr(&mut db, &cashier, &upper, 1_000).unwrap_err();
+    assert_eq!(field_of(&e), Some("invoice_id"));
+    for amount in [0, -1, 1_000_000_000_001] {
+        let e = invoice_qr(&mut db, &cashier, &id, amount).unwrap_err();
+        assert_eq!(field_of(&e), Some("amount"), "{amount}");
+    }
+    // Lỗi không giữ mã nào.
+    let reserved: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM doc_code_reservations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(reserved, 0);
+}
+
+#[test]
+fn invoice_qr_uses_code_of_existing_invoice() {
+    let (mut db, ids) = seeded_db();
+    let (owner, cashier) = actors(&db, &ids);
+    with_vietqr(&mut db, &owner);
+    let shift = pos_core::cash::shifts::open(
+        &mut db,
+        &cashier,
+        pos_core::cash::shifts::OpenShift {
+            opening_cash: 0,
+            note: String::new(),
+        },
+    )
+    .unwrap();
+    // Hoá đơn đã thanh toán (checkout có ở Task 7): ghi thẳng một dòng với mã thật.
+    let id = pos_core::ids::new_id();
+    db.conn()
+        .execute(
+            "INSERT INTO invoices(id, store_id, created_at, updated_at, row_version, \
+             updated_by_device, code, shift_id, device_id, total) \
+             VALUES (?1, 's', 't', 't', 'v', 'd', 'HD000077', ?2, ?3, 50000)",
+            rusqlite::params![id, shift.id, ids.device_id],
+        )
+        .unwrap();
+    let qr = invoice_qr(&mut db, &cashier, &id, 50_000).unwrap();
+    assert_eq!(qr.code, "HD000077");
+    assert!(qr.payload.contains("0808HD000077"));
+    let reserved: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM doc_code_reservations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(reserved, 0);
+    // Không tốn số HD: lần giữ mã đầu tiên vẫn ra HD000001.
+    let other = invoice_qr(&mut db, &cashier, &pos_core::ids::new_id(), 1).unwrap();
+    assert_eq!(other.code, "HD000001");
 }

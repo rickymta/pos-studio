@@ -4135,6 +4135,74 @@
         ]
       }
     },
+    "/api/v1/sales/vietqr": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Mã VietQR chuyển khoản cho một hoá đơn; cần quyền `sale.sell`. Nội dung chuyển khoản là mã\nhoá đơn: hoá đơn chưa có thì giữ trước một mã `HD` cho `invoice_id` (gọi lại cùng id ra cùng\nmã). Chưa cài VietQR trả 400 field `vietqr`.",
+        "operationId": "vietqr",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VietQrRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VietQrDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/settings/inventory": {
       "get": {
         "tags": [
@@ -10400,6 +10468,67 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "VietQrDto": {
+        "type": "object",
+        "required": [
+          "invoice_id",
+          "code",
+          "amount",
+          "payload",
+          "svg",
+          "bank_bin",
+          "account_no",
+          "account_name"
+        ],
+        "properties": {
+          "account_name": {
+            "type": "string"
+          },
+          "account_no": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bank_bin": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "Mã hoá đơn (thật hoặc đã giữ trước), cũng là nội dung chuyển khoản."
+          },
+          "invoice_id": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string",
+            "description": "Chuỗi VietQR (EMVCo) đầy đủ, gồm CRC."
+          },
+          "svg": {
+            "type": "string",
+            "description": "Ảnh SVG của mã QR."
+          }
+        }
+      },
+      "VietQrRequest": {
+        "type": "object",
+        "required": [
+          "invoice_id",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số tiền chuyển khoản (VND), `1..=1.000.000.000.000`."
+          },
+          "invoice_id": {
+            "type": "string",
+            "description": "UUID v7 của hoá đơn: hoá đơn đã có, hoặc `id` client sẽ gửi khi thanh toán."
           }
         }
       },

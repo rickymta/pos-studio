@@ -1,10 +1,11 @@
-//! Bán hàng: cài đặt bán hàng, công nợ khách, mã cân, tra hàng bán và (các task sau) VietQR,
+//! Bán hàng: cài đặt bán hàng, công nợ khách, mã cân, tra hàng bán, VietQR và (các task sau)
 //! hoá đơn, trả hàng.
 
 pub mod customer_debt;
 pub mod lookup;
 pub mod scale;
 pub mod settings;
+pub mod vietqr;
 
 use rusqlite::params;
 

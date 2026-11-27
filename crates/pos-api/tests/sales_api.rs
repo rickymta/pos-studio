@@ -414,3 +414,87 @@ async fn sale_lookup_endpoint() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["details"]["permission"], "sale.sell");
 }
+
+#[tokio::test]
+async fn vietqr_endpoint_returns_payload_and_svg() {
+    let app = TestApp::new();
+    let chu = app.login("chu").await;
+    let ngan = app.login("thu_ngan").await;
+    let id = pos_core::ids::new_id();
+    let body = json!({"invoice_id": id, "amount": 137000});
+
+    // Chưa cài VietQR.
+    let (status, err) = app
+        .call(
+            Method::POST,
+            "/api/v1/sales/vietqr",
+            Some(body.clone()),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["details"]["field"], "vietqr");
+
+    let (status, _) = app
+        .call(
+            Method::PUT,
+            "/api/v1/settings/sales",
+            Some(settings_body(5)),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, qr) = app
+        .call(
+            Method::POST,
+            "/api/v1/sales/vietqr",
+            Some(body.clone()),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{qr}");
+    assert_eq!(qr["code"], "HD000001");
+    assert_eq!(qr["invoice_id"], id.as_str());
+    assert_eq!(qr["amount"], 137000);
+    assert_eq!(qr["account_name"], "NGUYEN VAN A");
+    let payload = qr["payload"].as_str().unwrap();
+    assert!(payload.contains("HD000001"), "{payload}");
+    assert!(payload.starts_with("000201010212"));
+    let svg = qr["svg"].as_str().unwrap();
+    assert!(svg.starts_with("<svg"), "{svg:.60}");
+
+    // Gọi lại cùng id: cùng mã.
+    let (_, again) = app
+        .call(
+            Method::POST,
+            "/api/v1/sales/vietqr",
+            Some(body),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(again["code"], "HD000001");
+
+    let (status, err) = app
+        .call(
+            Method::POST,
+            "/api/v1/sales/vietqr",
+            Some(json!({"invoice_id": "9b2f4c1e-3a5d-4e7f-8a9b-0c1d2e3f4a5b", "amount": 1})),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["details"]["field"], "invoice_id");
+
+    let kho = app.login("thu_kho").await;
+    let (status, err) = app
+        .call(
+            Method::POST,
+            "/api/v1/sales/vietqr",
+            Some(json!({"invoice_id": pos_core::ids::new_id(), "amount": 1})),
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{err}");
+    assert_eq!(err["details"]["permission"], "sale.sell");
+}

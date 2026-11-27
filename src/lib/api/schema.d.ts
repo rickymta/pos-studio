@@ -771,6 +771,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/sales/vietqr': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Mã VietQR chuyển khoản cho một hoá đơn; cần quyền `sale.sell`. Nội dung chuyển khoản là mã
+     *     hoá đơn: hoá đơn chưa có thì giữ trước một mã `HD` cho `invoice_id` (gọi lại cùng id ra cùng
+     *     mã). Chưa cài VietQR trả 400 field `vietqr`.
+     */
+    post: operations['vietqr'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/settings/inventory': {
     parameters: {
       query?: never;
@@ -2425,6 +2446,29 @@ export interface components {
       role_id: string;
       role_name: string;
       username: string;
+    };
+    VietQrDto: {
+      account_name: string;
+      account_no: string;
+      /** Format: int64 */
+      amount: number;
+      bank_bin: string;
+      /** @description Mã hoá đơn (thật hoặc đã giữ trước), cũng là nội dung chuyển khoản. */
+      code: string;
+      invoice_id: string;
+      /** @description Chuỗi VietQR (EMVCo) đầy đủ, gồm CRC. */
+      payload: string;
+      /** @description Ảnh SVG của mã QR. */
+      svg: string;
+    };
+    VietQrRequest: {
+      /**
+       * Format: int64
+       * @description Số tiền chuyển khoản (VND), `1..=1.000.000.000.000`.
+       */
+      amount: number;
+      /** @description UUID v7 của hoá đơn: hoá đơn đã có, hoặc `id` client sẽ gửi khi thanh toán. */
+      invoice_id: string;
     };
     VietQrSettingsDto: {
       /** @description Tên chủ tài khoản, in hoa không dấu, tối đa 50 ký tự. */
@@ -5140,6 +5184,53 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  vietqr: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['VietQrRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['VietQrDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
         headers: {
           [name: string]: unknown;
         };
