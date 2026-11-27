@@ -804,3 +804,215 @@ fn verify_balances_hides_values_without_view_cost() {
     let bad = ledger::verify_balances(&db, &owner).unwrap();
     assert_eq!(bad[0].actual_value, Some(5_001));
 }
+
+fn sale_mv<'a>(
+    product_id: &'a str,
+    lot: LotRef,
+    qty: i64,
+    kind: MovementKind,
+    amount: Option<i64>,
+) -> Movement<'a> {
+    Movement {
+        kind,
+        ..mv(product_id, lot, qty, amount)
+    }
+}
+
+fn lot_qty(db: &Db, product_id: &str, lot_id: Option<&str>) -> i64 {
+    db.conn()
+        .query_row(
+            "SELECT qty_milli FROM stock_lots WHERE product_id = ?1 \
+             AND COALESCE(lot_id, '') = COALESCE(?2, '') AND deleted_at IS NULL",
+            rusqlite::params![product_id, lot_id],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn sale_kinds_have_stable_names() {
+    let kinds = [
+        (MovementKind::Sale, "sale"),
+        (MovementKind::SaleReturn, "sale_return"),
+        (MovementKind::SaleCancel, "sale_cancel"),
+        (MovementKind::SaleReturnCancel, "sale_return_cancel"),
+    ];
+    for (k, name) in kinds {
+        assert_eq!(k.as_str(), name);
+        assert!(k.is_sale_kind());
+    }
+    assert!(!MovementKind::Purchase.is_sale_kind());
+    assert!(!MovementKind::PurchaseReturnCancel.is_sale_kind());
+}
+
+#[test]
+fn sale_kind_goes_negative_only_on_unknown_lot() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+
+    // Hàng thường: tồn 2 chai giá 20.000 (10.000/chai), bán 3 → tồn -1, giá vốn 30.000.
+    let p = make(&mut db, &owner, "Nước ngọt", false);
+    post_for_test(&mut db, &owner, mv(&p, LotRef::None, 2_000, Some(20_000)));
+    let out = post_for_test(
+        &mut db,
+        &owner,
+        sale_mv(&p, LotRef::None, -3_000, MovementKind::Sale, None),
+    );
+    assert_eq!(out.value_delta, -30_000);
+    assert_eq!(lot_qty(&db, &p, None), -1_000);
+    assert_eq!(cost_row(&db, &p), (-1_000, -10_000, 10_000));
+    // Kind xuất khác vẫn không được vượt tồn.
+    let e = post_err(&mut db, &owner, mv(&p, LotRef::None, -1_000, None));
+    assert_eq!(field_of(&e), Some("qty_milli"));
+
+    // Hàng theo lô: lô L còn 1 hộp.
+    let q = make(&mut db, &owner, "Sữa chua", true);
+    let l = post_for_test(
+        &mut db,
+        &owner,
+        mv(&q, by_expiry("2027-03-01"), 1_000, Some(8_000)),
+    )
+    .lot_id
+    .unwrap();
+    let e = post_err(
+        &mut db,
+        &owner,
+        sale_mv(
+            &q,
+            LotRef::Existing(l.clone()),
+            -2_000,
+            MovementKind::Sale,
+            None,
+        ),
+    );
+    assert_eq!(field_of(&e), Some("qty_milli"));
+    let out = post_for_test(
+        &mut db,
+        &owner,
+        sale_mv(&q, LotRef::None, -2_000, MovementKind::Sale, None),
+    );
+    assert_eq!(out.lot_id, None);
+    assert_eq!(lot_qty(&db, &q, None), -2_000);
+    assert_eq!(lot_qty(&db, &q, Some(&l)), 1_000);
+    // Kind không phải bán hàng: hàng theo lô vẫn bắt buộc có lô.
+    let e = post_err(&mut db, &owner, mv(&q, LotRef::None, 1_000, Some(1_000)));
+    assert_eq!(field_of(&e), Some("lot"));
+    // Bán không nhận giá trị.
+    let e = post_err(
+        &mut db,
+        &owner,
+        sale_mv(&p, LotRef::None, -1_000, MovementKind::Sale, Some(10_000)),
+    );
+    assert_eq!(field_of(&e), Some("amount"));
+    assert!(ledger::verify_balances(&db, &owner).unwrap().is_empty());
+}
+
+#[test]
+fn sale_return_and_cancel_restore_exact_value_keep_last_cost() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let p = make(&mut db, &owner, "Dầu ăn", true);
+    // Nhập 10 chai giá 100.000 (10.000/chai) vào lô L.
+    let l = post_for_test(
+        &mut db,
+        &owner,
+        mv(&p, by_expiry("2027-06-30"), 10_000, Some(100_000)),
+    )
+    .lot_id
+    .unwrap();
+    let lot = || LotRef::Existing(l.clone());
+    let out = post_for_test(
+        &mut db,
+        &owner,
+        sale_mv(&p, lot(), -3_000, MovementKind::Sale, None),
+    );
+    assert_eq!(out.value_delta, -30_000);
+    // Huỷ hoá đơn: nhập lại đúng 30.000, giá nhập gần nhất giữ nguyên.
+    let out = post_for_test(
+        &mut db,
+        &owner,
+        sale_mv(&p, lot(), 3_000, MovementKind::SaleCancel, Some(30_000)),
+    );
+    assert_eq!(out.value_delta, 30_000);
+    assert_eq!(cost_row(&db, &p), (10_000, 100_000, 10_000));
+
+    // Bán 2, khách trả 2 về "lô không rõ" với giá trị gốc, rồi huỷ phiếu trả.
+    post_for_test(
+        &mut db,
+        &owner,
+        sale_mv(&p, lot(), -2_000, MovementKind::Sale, None),
+    );
+    post_for_test(
+        &mut db,
+        &owner,
+        sale_mv(
+            &p,
+            LotRef::None,
+            2_000,
+            MovementKind::SaleReturn,
+            Some(20_000),
+        ),
+    );
+    assert_eq!(cost_row(&db, &p), (10_000, 100_000, 10_000));
+    assert_eq!(lot_qty(&db, &p, None), 2_000);
+    // Huỷ phiếu trả vượt tồn của "lô không rõ" (còn 2) bị từ chối, kể cả khi tổng tồn đủ.
+    let e = post_err(
+        &mut db,
+        &owner,
+        sale_mv(
+            &p,
+            LotRef::None,
+            -3_000,
+            MovementKind::SaleReturnCancel,
+            Some(30_000),
+        ),
+    );
+    assert_eq!(field_of(&e), Some("qty_milli"));
+    let out = post_for_test(
+        &mut db,
+        &owner,
+        sale_mv(
+            &p,
+            LotRef::None,
+            -2_000,
+            MovementKind::SaleReturnCancel,
+            Some(20_000),
+        ),
+    );
+    assert_eq!(out.value_delta, -20_000);
+    assert_eq!(cost_row(&db, &p), (8_000, 80_000, 10_000));
+    // Nhập lại bằng kind bán hàng bắt buộc có giá trị.
+    let e = post_err(
+        &mut db,
+        &owner,
+        sale_mv(&p, lot(), 1_000, MovementKind::SaleReturn, None),
+    );
+    assert_eq!(field_of(&e), Some("amount"));
+    assert!(ledger::verify_balances(&db, &owner).unwrap().is_empty());
+}
+
+#[test]
+fn sale_return_keeps_last_cost_unlike_purchase() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let p = make(&mut db, &owner, "Muối", false);
+    post_for_test(&mut db, &owner, mv(&p, LotRef::None, 4_000, Some(40_000)));
+    post_for_test(
+        &mut db,
+        &owner,
+        sale_mv(&p, LotRef::None, -4_000, MovementKind::Sale, None),
+    );
+    // Trả 1 với giá trị gốc 25.000 (khác giá nhập): last_unit_cost vẫn là 10.000.
+    post_for_test(
+        &mut db,
+        &owner,
+        sale_mv(
+            &p,
+            LotRef::None,
+            1_000,
+            MovementKind::SaleReturn,
+            Some(25_000),
+        ),
+    );
+    assert_eq!(cost_row(&db, &p), (1_000, 25_000, 10_000));
+}

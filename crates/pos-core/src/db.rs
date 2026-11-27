@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use chrono::{SecondsFormat, Utc};
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::auth::Actor;
 use crate::error::CoreError;
@@ -15,6 +15,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
     (2, include_str!("../migrations/0002_product_search.sql")),
     (3, include_str!("../migrations/0003_inventory.sql")),
+    (4, include_str!("../migrations/0004_sales.sql")),
 ];
 
 /// Khoá `settings` lưu `store_id` (giá trị là chuỗi JSON).
@@ -63,21 +64,29 @@ impl WriteCtx<'_> {
 impl Db {
     pub fn open(path: &Path) -> Result<Db, CoreError> {
         let conn = Connection::open(path)?;
-        Db::init(conn, true)
+        Db::init(conn, true, None)
     }
 
     pub fn open_in_memory() -> Result<Db, CoreError> {
-        Db::init(Connection::open_in_memory()?, false)
+        Db::init(Connection::open_in_memory()?, false, None)
     }
 
-    fn init(mut conn: Connection, on_disk: bool) -> Result<Db, CoreError> {
+    /// Mở file CSDL nhưng chỉ chạy migration tới `max_version` (để test migration sau đó).
+    #[cfg(feature = "testing")]
+    #[doc(hidden)]
+    pub fn open_at_version_for_test(path: &Path, max_version: i64) -> Result<Db, CoreError> {
+        let conn = Connection::open(path)?;
+        Db::init(conn, true, Some(max_version))
+    }
+
+    fn init(mut conn: Connection, on_disk: bool, upto: Option<i64>) -> Result<Db, CoreError> {
         conn.pragma_update(None, "busy_timeout", 5000)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "synchronous", "FULL")?;
         if on_disk {
             conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))?;
         }
-        migrate(&mut conn)?;
+        migrate(&mut conn, upto)?;
         regenerate_change_log_triggers(&conn)?;
         let mut hlc = Hlc::new("local");
         let max_version: Option<String> =
@@ -201,7 +210,8 @@ fn read_store_id(conn: &Connection) -> Result<Option<String>, CoreError> {
     Ok(json.map(|j| j.trim().trim_matches('"').to_string()))
 }
 
-fn migrate(conn: &mut Connection) -> Result<(), CoreError> {
+/// Chạy các migration chưa áp dụng; `upto` giới hạn số migration cao nhất (chỉ dùng cho test).
+fn migrate(conn: &mut Connection, upto: Option<i64>) -> Result<(), CoreError> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let supported = MIGRATIONS.iter().map(|(v, _)| *v).max().unwrap_or(0);
     if current > supported {
@@ -210,11 +220,17 @@ fn migrate(conn: &mut Connection) -> Result<(), CoreError> {
             supported,
         });
     }
-    for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v > current) {
+    for (version, sql) in MIGRATIONS
+        .iter()
+        .filter(|(v, _)| *v > current && upto.is_none_or(|max| *v <= max))
+    {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
         if *version == 2 {
             backfill_supplier_search_text(&tx)?;
+        }
+        if *version == 4 {
+            force_discount_levels(&tx)?;
         }
         tx.execute(
             "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
@@ -241,6 +257,53 @@ fn backfill_supplier_search_text(conn: &Connection) -> Result<(), CoreError> {
         conn.execute(
             "UPDATE suppliers SET search_text = ?1 WHERE id = ?2",
             rusqlite::params![crate::text::normalize_search(&text), id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Ép quyền `sale.discount` có `value` NULL (chỉ có ở DB cũ, trước F3) về mức 0%: NULL từng
+/// bị hiểu là "không giới hạn". Mỗi dòng nhận `row_version` HLC mới, vượt mọi phiên bản trong
+/// `change_log`; trigger `role_permissions_cl_upd` (đã có từ lần mở trước) ghi `change_log`.
+/// Bỏ qua vai trò chủ cửa hàng dựng sẵn: setup cấp mọi quyền cho vai trò này với value NULL,
+/// vai trò bị khoá, và `build_actor` luôn cho chủ 100%.
+fn force_discount_levels(conn: &Connection) -> Result<(), CoreError> {
+    let ids: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM role_permissions WHERE permission = 'sale.discount' \
+             AND value IS NULL AND deleted_at IS NULL \
+             AND role_id NOT IN (SELECT id FROM roles WHERE code = 'owner') ORDER BY id",
+        )?;
+        stmt.query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?
+    };
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // Thiết bị ghi là máy chính (migration chỉ chạy trên máy chính).
+    let device_id: String = conn
+        .query_row(
+            "SELECT id FROM devices WHERE kind = 'main' AND deleted_at IS NULL \
+             ORDER BY created_at LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| "local".to_string());
+    let mut hlc = Hlc::new(&device_id);
+    let max_version: Option<String> =
+        conn.query_row("SELECT MAX(row_version) FROM change_log", [], |r| r.get(0))?;
+    if let Some(v) = max_version {
+        hlc.observe(&v);
+    }
+    let t = Utc::now();
+    let now = t.to_rfc3339_opts(SecondsFormat::Millis, true);
+    for id in ids {
+        let row_version = hlc.tick(t.timestamp_millis());
+        conn.execute(
+            "UPDATE role_permissions SET value = 0, updated_at = ?1, row_version = ?2, \
+             updated_by_device = ?3 WHERE id = ?4",
+            rusqlite::params![now, row_version, device_id, id],
         )?;
     }
     Ok(())

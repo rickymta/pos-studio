@@ -22,6 +22,9 @@ use pos_core::purchasing::returns::{
     PurchaseReturn, RefundMethod, ReturnLine, ReturnStatus, ReturnSummary,
 };
 use pos_core::purchasing::supplier_debt::DebtEntry;
+use pos_core::sales::settings::{
+    ReceiptSettings, SalesSettings, ScaleSettings, ScaleValueKind, VietQrSettings,
+};
 use pos_core::stocktake::{Stocktake, StocktakeLine, StocktakeStatus, StocktakeSummary};
 use pos_core::store::StoreInfo;
 use serde::{Deserialize, Serialize};
@@ -127,7 +130,7 @@ impl From<LoginOutput> for LoginResponse {
 pub struct MeResponse {
     pub user: UserDto,
     pub permissions: Vec<String>,
-    /// Mức giảm giá tối đa (%); không có = không giới hạn.
+    /// Mức giảm giá tối đa (%): 0 khi vai trò không có quyền `sale.discount`, 100 với chủ cửa hàng.
     pub discount_max_pct: Option<u8>,
 }
 
@@ -1717,6 +1720,113 @@ impl From<ImportReport> for ImportReportDto {
                     message: e.message,
                 })
                 .collect(),
+        }
+    }
+}
+
+// ===== Cài đặt bán hàng =====
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScaleValueKindDto {
+    /// Phần giá trị trên tem là khối lượng (kg).
+    Weight,
+    /// Phần giá trị trên tem là thành tiền.
+    Price,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ScaleSettingsDto {
+    pub enabled: bool,
+    /// Tiền tố mã cân, mỗi tiền tố đúng 2 chữ số và bắt đầu bằng 2.
+    pub prefixes: Vec<String>,
+    /// Số chữ số của mã PLU, từ 4 đến 6.
+    pub plu_len: u8,
+    pub value_kind: ScaleValueKindDto,
+    /// Số chữ số thập phân của phần giá trị, từ 0 đến 3.
+    pub value_decimals: u8,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct VietQrSettingsDto {
+    /// Mã BIN ngân hàng, đúng 6 chữ số.
+    pub bank_bin: String,
+    /// Số tài khoản, 1–19 ký tự chữ số hoặc chữ in hoa.
+    pub account_no: String,
+    /// Tên chủ tài khoản, in hoa không dấu, tối đa 50 ký tự.
+    pub account_name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ReceiptSettingsDto {
+    /// Dòng chữ cuối hoá đơn, tối đa 200 ký tự.
+    pub footer: String,
+    pub show_barcode: bool,
+    pub show_transfer_qr: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct SalesSettingsDto {
+    /// Cho phép bán vượt tồn (người bán còn cần quyền `sale.sell_out_of_stock`).
+    pub allow_sell_beyond_stock: bool,
+    pub scale: ScaleSettingsDto,
+    /// Không có = chưa cấu hình VietQR.
+    pub vietqr: Option<VietQrSettingsDto>,
+    pub receipt: ReceiptSettingsDto,
+}
+
+impl From<SalesSettings> for SalesSettingsDto {
+    fn from(s: SalesSettings) -> Self {
+        SalesSettingsDto {
+            allow_sell_beyond_stock: s.allow_sell_beyond_stock,
+            scale: ScaleSettingsDto {
+                enabled: s.scale.enabled,
+                prefixes: s.scale.prefixes,
+                plu_len: s.scale.plu_len,
+                value_kind: match s.scale.value_kind {
+                    ScaleValueKind::Weight => ScaleValueKindDto::Weight,
+                    ScaleValueKind::Price => ScaleValueKindDto::Price,
+                },
+                value_decimals: s.scale.value_decimals,
+            },
+            vietqr: s.vietqr.map(|q| VietQrSettingsDto {
+                bank_bin: q.bank_bin,
+                account_no: q.account_no,
+                account_name: q.account_name,
+            }),
+            receipt: ReceiptSettingsDto {
+                footer: s.receipt.footer,
+                show_barcode: s.receipt.show_barcode,
+                show_transfer_qr: s.receipt.show_transfer_qr,
+            },
+        }
+    }
+}
+
+impl From<SalesSettingsDto> for SalesSettings {
+    fn from(s: SalesSettingsDto) -> Self {
+        SalesSettings {
+            allow_sell_beyond_stock: s.allow_sell_beyond_stock,
+            scale: ScaleSettings {
+                enabled: s.scale.enabled,
+                prefixes: s.scale.prefixes,
+                plu_len: s.scale.plu_len,
+                value_kind: match s.scale.value_kind {
+                    ScaleValueKindDto::Weight => ScaleValueKind::Weight,
+                    ScaleValueKindDto::Price => ScaleValueKind::Price,
+                },
+                value_decimals: s.scale.value_decimals,
+            },
+            vietqr: s.vietqr.map(|q| VietQrSettings {
+                bank_bin: q.bank_bin,
+                account_no: q.account_no,
+                account_name: q.account_name,
+            }),
+            receipt: ReceiptSettings {
+                footer: s.receipt.footer,
+                show_barcode: s.receipt.show_barcode,
+                show_transfer_qr: s.receipt.show_transfer_qr,
+            },
         }
     }
 }

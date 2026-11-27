@@ -89,7 +89,9 @@ fn status_of(e: &CoreError) -> StatusCode {
         | CoreError::DuplicateScalePlu
         | CoreError::CategoryNotEmpty
         | CoreError::BuiltinRoleLocked
-        | CoreError::LastOwner => StatusCode::CONFLICT,
+        | CoreError::LastOwner
+        | CoreError::StockInsufficient { .. }
+        | CoreError::LotExpired { .. } => StatusCode::CONFLICT,
         CoreError::ImageTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         CoreError::LoginLocked { .. } => StatusCode::TOO_MANY_REQUESTS,
         CoreError::Database(_) | CoreError::SchemaTooNew { .. } => {
@@ -133,6 +135,29 @@ impl From<CoreError> for ApiError {
                     "product_id": product_id,
                     "product_name": product_name
                 })),
+                None,
+            ),
+            CoreError::StockInsufficient {
+                product_id,
+                product_name,
+                available_milli,
+                requested_milli,
+            } => (
+                e.message(),
+                Some(json!({
+                    "product_id": product_id,
+                    "product_name": product_name,
+                    "available_milli": available_milli,
+                    "requested_milli": requested_milli
+                })),
+                None,
+            ),
+            CoreError::LotExpired {
+                product_id,
+                product_name,
+            } => (
+                e.message(),
+                Some(json!({"product_id": product_id, "product_name": product_name})),
                 None,
             ),
             _ => (e.message(), None, None),

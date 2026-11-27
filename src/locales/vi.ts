@@ -65,6 +65,8 @@ export const vi = {
     unknown: 'Đã có lỗi xảy ra',
     LAST_OWNER: 'Phải còn ít nhất một chủ cửa hàng đang hoạt động',
     BUILTIN_ROLE_LOCKED: 'Vai trò dựng sẵn này không thể sửa hoặc xoá theo cách đó',
+    STOCK_INSUFFICIENT: 'Hàng không đủ tồn để bán',
+    LOT_EXPIRED: 'Hàng chỉ còn lô đã hết hạn',
   },
   users: {
     title: 'Người dùng',
@@ -352,6 +354,10 @@ export const vi = {
     purchase_cancel: 'Huỷ phiếu nhập',
     purchase_return_cancel: 'Huỷ trả hàng NCC',
     stocktake_adjust: 'Kiểm kho',
+    sale: 'Bán hàng',
+    sale_return: 'Khách trả hàng',
+    sale_cancel: 'Huỷ hoá đơn',
+    sale_return_cancel: 'Huỷ phiếu khách trả',
   } as Record<string, string>,
   debtKind: {
     opening: 'Nợ đầu kỳ',

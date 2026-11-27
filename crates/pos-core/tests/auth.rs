@@ -479,7 +479,7 @@ fn cashier_actor_has_role_permissions_and_discount_cap() {
 
     let out = login(&mut db, &ids, "thu_kho", T0);
     let actor = auth_code(&mut db, &ids, &out.session_token, T0).unwrap();
-    assert_eq!(actor.discount_max_pct, None);
+    assert_eq!(actor.discount_max_pct, Some(0));
 
     let out = login(&mut db, &ids, "chu", T0);
     let actor = auth_code(&mut db, &ids, &out.session_token, T0).unwrap();

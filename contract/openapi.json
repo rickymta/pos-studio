@@ -3360,6 +3360,110 @@
         ]
       }
     },
+    "/api/v1/settings/sales": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Cài đặt bán hàng (mã cân, VietQR, hoá đơn in, bán vượt tồn). Cần quyền `sale.sell` (màn bán\nhàng cần mã cân và tài khoản VietQR) hoặc `system.settings`.",
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesSettingsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Cập nhật cài đặt bán hàng; cần quyền `system.settings`.",
+        "operationId": "put_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalesSettingsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesSettingsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/settings/store": {
       "get": {
         "tags": [
@@ -6379,7 +6483,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Mức giảm giá tối đa (%); không có = không giới hạn.",
+            "description": "Mức giảm giá tối đa (%): 0 khi vai trò không có quyền `sale.discount`, 100 với chủ cửa hàng.",
             "minimum": 0
           },
           "permissions": {
@@ -7138,6 +7242,26 @@
           }
         }
       },
+      "ReceiptSettingsDto": {
+        "type": "object",
+        "required": [
+          "footer",
+          "show_barcode",
+          "show_transfer_qr"
+        ],
+        "properties": {
+          "footer": {
+            "type": "string",
+            "description": "Dòng chữ cuối hoá đơn, tối đa 200 ký tự."
+          },
+          "show_barcode": {
+            "type": "boolean"
+          },
+          "show_transfer_qr": {
+            "type": "boolean"
+          }
+        }
+      },
       "RefundMethodDto": {
         "type": "string",
         "enum": [
@@ -7359,6 +7483,81 @@
             }
           }
         }
+      },
+      "SalesSettingsDto": {
+        "type": "object",
+        "required": [
+          "allow_sell_beyond_stock",
+          "scale",
+          "receipt"
+        ],
+        "properties": {
+          "allow_sell_beyond_stock": {
+            "type": "boolean",
+            "description": "Cho phép bán vượt tồn (người bán còn cần quyền `sale.sell_out_of_stock`)."
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/ReceiptSettingsDto"
+          },
+          "scale": {
+            "$ref": "#/components/schemas/ScaleSettingsDto"
+          },
+          "vietqr": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/VietQrSettingsDto",
+                "description": "Không có = chưa cấu hình VietQR."
+              }
+            ]
+          }
+        }
+      },
+      "ScaleSettingsDto": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "prefixes",
+          "plu_len",
+          "value_kind",
+          "value_decimals"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "plu_len": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Số chữ số của mã PLU, từ 4 đến 6.",
+            "minimum": 0
+          },
+          "prefixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tiền tố mã cân, mỗi tiền tố đúng 2 chữ số và bắt đầu bằng 2."
+          },
+          "value_decimals": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Số chữ số thập phân của phần giá trị, từ 0 đến 3.",
+            "minimum": 0
+          },
+          "value_kind": {
+            "$ref": "#/components/schemas/ScaleValueKindDto"
+          }
+        }
+      },
+      "ScaleValueKindDto": {
+        "type": "string",
+        "enum": [
+          "weight",
+          "price"
+        ]
       },
       "ScanPurchaseRequest": {
         "type": "object",
@@ -8223,6 +8422,28 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "VietQrSettingsDto": {
+        "type": "object",
+        "required": [
+          "bank_bin",
+          "account_no",
+          "account_name"
+        ],
+        "properties": {
+          "account_name": {
+            "type": "string",
+            "description": "Tên chủ tài khoản, in hoa không dấu, tối đa 50 ký tự."
+          },
+          "account_no": {
+            "type": "string",
+            "description": "Số tài khoản, 1–19 ký tự chữ số hoặc chữ in hoa."
+          },
+          "bank_bin": {
+            "type": "string",
+            "description": "Mã BIN ngân hàng, đúng 6 chữ số."
           }
         }
       },

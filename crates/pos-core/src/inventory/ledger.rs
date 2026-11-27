@@ -41,6 +41,15 @@ pub enum MovementKind {
     PurchaseCancel,
     PurchaseReturnCancel,
     StocktakeAdjust,
+    /// Xuất bán. Chỉ `checkout` gọi kind này, sau khi đã tự kiểm tra quyền và cài đặt bán
+    /// vượt tồn: xuất với `LotRef::None` được làm tồn âm.
+    Sale,
+    /// Khách trả hàng: nhập lại đúng giá trị đã xuất (`restore_out`).
+    SaleReturn,
+    /// Huỷ hoá đơn: nhập lại đúng giá trị đã xuất (`restore_out`).
+    SaleCancel,
+    /// Huỷ phiếu trả hàng bán: xuất đúng giá trị đã nhập lại (`reverse_in`), không vượt tồn.
+    SaleReturnCancel,
 }
 
 impl MovementKind {
@@ -52,7 +61,40 @@ impl MovementKind {
             MovementKind::PurchaseCancel => "purchase_cancel",
             MovementKind::PurchaseReturnCancel => "purchase_return_cancel",
             MovementKind::StocktakeAdjust => "stocktake_adjust",
+            MovementKind::Sale => "sale",
+            MovementKind::SaleReturn => "sale_return",
+            MovementKind::SaleCancel => "sale_cancel",
+            MovementKind::SaleReturnCancel => "sale_return_cancel",
         }
+    }
+
+    /// `true` với 4 kind bán hàng: hàng theo lô được dùng `LotRef::None` ("lô không rõ").
+    pub fn is_sale_kind(&self) -> bool {
+        matches!(
+            self,
+            MovementKind::Sale
+                | MovementKind::SaleReturn
+                | MovementKind::SaleCancel
+                | MovementKind::SaleReturnCancel
+        )
+    }
+
+    /// Kind đảo một lần xuất: nhập lại đúng giá trị gốc, giữ nguyên `last_unit_cost`.
+    fn restores_out(&self) -> bool {
+        matches!(
+            self,
+            MovementKind::PurchaseReturnCancel
+                | MovementKind::SaleReturn
+                | MovementKind::SaleCancel
+        )
+    }
+
+    /// Kind đảo một lần nhập: xuất kèm đúng giá trị gốc (`amount`).
+    fn reverses_in(&self) -> bool {
+        matches!(
+            self,
+            MovementKind::PurchaseCancel | MovementKind::SaleReturnCancel
+        )
     }
 }
 
@@ -67,7 +109,7 @@ pub struct Movement<'a> {
     pub ref_id: &'a str,
     pub ref_line_id: Option<&'a str>,
     /// Tổng giá trị nhập (VND): bắt buộc khi nhập. Khi xuất phải là `None`, trừ `PurchaseCancel`
-    /// (đảo đúng dòng sổ gốc) có thể mang giá trị gốc cần trừ ra.
+    /// và `SaleReturnCancel` (đảo đúng dòng sổ gốc) có thể mang giá trị gốc cần trừ ra.
     pub amount: Option<i64>,
 }
 
@@ -142,10 +184,13 @@ fn resolve_lot(
     track_lot: bool,
     lot: &LotRef,
     inbound: bool,
+    kind: MovementKind,
 ) -> Result<Resolved, CoreError> {
     let found = |id: Option<String>| Resolved { id, create: None };
     match (track_lot, lot) {
         (false, LotRef::None) => Ok(found(None)),
+        // Bán hàng: hàng theo lô có thể đi vào / ra "lô không rõ" (dòng `stock_lots` lot_id NULL).
+        (true, LotRef::None) if kind.is_sale_kind() => Ok(found(None)),
         (false, _) => Err(CoreError::validation(
             "lot",
             "hàng không theo lô không được chỉ định lô",
@@ -210,8 +255,7 @@ pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
         }
         (false, None) => {}
         // Bút toán đảo của phiếu nhập: trừ đúng giá trị của dòng sổ gốc.
-        (false, Some(a))
-            if m.kind == MovementKind::PurchaseCancel && (0..=MAX_MONEY).contains(&a) => {}
+        (false, Some(a)) if m.kind.reverses_in() && (0..=MAX_MONEY).contains(&a) => {}
         (false, Some(_)) => {
             return Err(CoreError::validation("amount", "xuất kho không có giá trị"));
         }
@@ -230,7 +274,7 @@ pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
         )
         .optional()?
         .ok_or(CoreError::NotFound)?;
-    let resolved = resolve_lot(ctx, m.product_id, track_lot, &m.lot, inbound)?;
+    let resolved = resolve_lot(ctx, m.product_id, track_lot, &m.lot, inbound, m.kind)?;
 
     // Tồn của lô (hoặc của sản phẩm với hàng không theo lô).
     let lot_row: Option<(String, i64)> = if resolved.create.is_some() {
@@ -246,7 +290,10 @@ pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
             .optional()?
     };
     let lot_qty = lot_row.as_ref().map_or(0, |(_, q)| *q);
-    if !inbound && qty > lot_qty {
+    // Chỉ bán từ "lô không rõ" / hàng không theo lô mới được vượt tồn (checkout đã kiểm tra
+    // quyền và cài đặt); phần vượt tính giá vốn theo `last_unit_cost` trong `issue`.
+    let may_go_negative = m.kind == MovementKind::Sale && m.lot == LotRef::None;
+    if !inbound && !may_go_negative && qty > lot_qty {
         return Err(CoreError::validation("qty_milli", "vượt tồn"));
     }
 
@@ -285,8 +332,9 @@ pub fn post(ctx: &WriteCtx, m: &Movement) -> Result<Posted, CoreError> {
             .checked_add(amount)
             .ok_or_else(|| overflow("amount"))?;
         // `receive` nhân `amount * 1000` bằng i128 nên không tràn.
-        // Đảo của một lần xuất (huỷ phiếu trả NCC) giữ nguyên `last_unit_cost`.
-        let (ns, adj) = if m.kind == MovementKind::PurchaseReturnCancel {
+        // Đảo của một lần xuất (huỷ phiếu trả NCC, khách trả hàng, huỷ hoá đơn) giữ nguyên
+        // `last_unit_cost`.
+        let (ns, adj) = if m.kind.restores_out() {
             restore_out(state, qty, amount)
         } else {
             receive(state, qty, amount)

@@ -20,7 +20,8 @@ pub struct Actor {
     pub user_id: Option<String>,
     pub device_id: String,
     pub permissions: HashSet<Permission>,
-    /// Mức giảm giá tối đa (%); `None` = không giới hạn.
+    /// Mức giảm giá tối đa (%). Actor của user luôn là `Some(_)` (0 khi không có
+    /// `sale.discount`); `None` chỉ dùng cho `Actor::system` = 100%.
     pub discount_max_pct: Option<u8>,
 }
 

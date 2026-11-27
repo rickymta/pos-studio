@@ -11,6 +11,7 @@ pub mod ids;
 pub mod import;
 pub mod inventory;
 pub mod purchasing;
+pub mod sales;
 pub mod stocktake;
 pub mod store;
 #[cfg(feature = "testing")]

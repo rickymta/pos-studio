@@ -10,6 +10,7 @@ pub mod products;
 pub mod purchase_returns;
 pub mod purchases;
 pub mod roles;
+pub mod sales;
 pub mod setup;
 pub mod stock;
 pub mod stocktakes;

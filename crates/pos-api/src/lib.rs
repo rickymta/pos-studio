@@ -140,6 +140,8 @@ impl Modify for SecuritySchemes {
         routes::stock::verify,
         routes::stock::get_settings,
         routes::stock::put_settings,
+        routes::sales::get_settings,
+        routes::sales::put_settings,
         routes::purchases::list,
         routes::purchases::create,
         routes::purchases::get,
@@ -223,6 +225,11 @@ impl Modify for SecuritySchemes {
         dto::ExpiringLotDto,
         dto::BalanceMismatchDto,
         dto::InventorySettingsDto,
+        dto::ScaleValueKindDto,
+        dto::ScaleSettingsDto,
+        dto::VietQrSettingsDto,
+        dto::ReceiptSettingsDto,
+        dto::SalesSettingsDto,
         dto::PayMethodDto,
         dto::PurchaseStatusDto,
         dto::PurchaseLineDto,
@@ -303,7 +310,7 @@ async fn not_found() -> ApiError {
 pub fn build_router(state: AppState) -> Router {
     use routes::{
         auth, categories, health, images, imports, industries, products, purchase_returns,
-        purchases, roles, setup, stock, stocktakes, store, supplier_debt, suppliers, users,
+        purchases, roles, sales, setup, stock, stocktakes, store, supplier_debt, suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -380,6 +387,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/settings/inventory",
             get(stock::get_settings).put(stock::put_settings),
+        )
+        .route(
+            "/api/v1/settings/sales",
+            get(sales::get_settings).put(sales::put_settings),
         )
         .route(
             "/api/v1/purchases",

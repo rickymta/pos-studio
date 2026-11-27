@@ -42,6 +42,24 @@ pub enum CoreError {
     ImageInvalid,
     #[error("Ảnh quá lớn (tối đa 10 MB).")]
     ImageTooLarge,
+    /// Bán vượt tồn khi không được phép (spec mục 8). Số lượng theo phần nghìn đơn vị cơ bản.
+    #[error(
+        "Hàng \"{product_name}\" không đủ tồn (còn {}, cần {}).",
+        fmt_milli(.available_milli),
+        fmt_milli(.requested_milli)
+    )]
+    StockInsufficient {
+        product_id: String,
+        product_name: String,
+        available_milli: i64,
+        requested_milli: i64,
+    },
+    /// Hàng chỉ còn lô đã hết hạn trong khi cài đặt chặn bán hàng hết hạn (spec mục 8).
+    #[error("Hàng \"{product_name}\" chỉ còn lô đã hết hạn.")]
+    LotExpired {
+        product_id: String,
+        product_name: String,
+    },
     #[error("Dữ liệu được tạo bởi phiên bản mới hơn, hãy cập nhật ứng dụng")]
     SchemaTooNew { found: i64, supported: i64 },
     #[error("Lỗi cơ sở dữ liệu: {0}")]
@@ -69,6 +87,8 @@ impl CoreError {
             CoreError::LastOwner => "LAST_OWNER",
             CoreError::ImageInvalid => "IMAGE_INVALID",
             CoreError::ImageTooLarge => "IMAGE_TOO_LARGE",
+            CoreError::StockInsufficient { .. } => "STOCK_INSUFFICIENT",
+            CoreError::LotExpired { .. } => "LOT_EXPIRED",
             CoreError::SchemaTooNew { .. } => "SCHEMA_TOO_NEW",
             CoreError::Database(_) => "DATABASE",
         }
@@ -84,6 +104,21 @@ impl CoreError {
             field: field.to_string(),
             reason: reason.to_string(),
         }
+    }
+}
+
+/// Số lượng phần nghìn ra chuỗi kiểu Việt Nam, bỏ số 0 thừa: `7000` → `7`, `1500` → `1,5`,
+/// `-250` → `-0,25`.
+fn fmt_milli(milli: &i64) -> String {
+    let milli = *milli;
+    let sign = if milli < 0 { "-" } else { "" };
+    let abs = milli.unsigned_abs();
+    let (int, frac) = (abs / 1000, abs % 1000);
+    if frac == 0 {
+        format!("{sign}{int}")
+    } else {
+        let frac = format!("{frac:03}");
+        format!("{sign}{int},{}", frac.trim_end_matches('0'))
     }
 }
 

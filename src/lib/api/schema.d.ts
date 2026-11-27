@@ -660,6 +660,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/settings/sales': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Cài đặt bán hàng (mã cân, VietQR, hoá đơn in, bán vượt tồn). Cần quyền `sale.sell` (màn bán
+     *     hàng cần mã cân và tài khoản VietQR) hoặc `system.settings`.
+     */
+    get: operations['get_settings'];
+    /** Cập nhật cài đặt bán hàng; cần quyền `system.settings`. */
+    put: operations['put_settings'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/settings/store': {
     parameters: {
       query?: never;
@@ -1348,7 +1369,7 @@ export interface components {
     MeResponse: {
       /**
        * Format: int32
-       * @description Mức giảm giá tối đa (%); không có = không giới hạn.
+       * @description Mức giảm giá tối đa (%): 0 khi vai trò không có quyền `sale.discount`, 100 với chủ cửa hàng.
        */
       discount_max_pct?: number | null;
       permissions: string[];
@@ -1575,6 +1596,12 @@ export interface components {
        */
       total?: number | null;
     };
+    ReceiptSettingsDto: {
+      /** @description Dòng chữ cuối hoá đơn, tối đa 200 ký tự. */
+      footer: string;
+      show_barcode: boolean;
+      show_transfer_qr: boolean;
+    };
     /** @enum {string} */
     RefundMethodDto: 'debt' | 'cash' | 'transfer';
     /** @description Thân của `PUT /products/{id}/images/order`. */
@@ -1643,6 +1670,31 @@ export interface components {
       name: string;
       permissions: components['schemas']['PermissionGrantDto'][];
     };
+    SalesSettingsDto: {
+      /** @description Cho phép bán vượt tồn (người bán còn cần quyền `sale.sell_out_of_stock`). */
+      allow_sell_beyond_stock: boolean;
+      receipt: components['schemas']['ReceiptSettingsDto'];
+      scale: components['schemas']['ScaleSettingsDto'];
+      vietqr?: null | components['schemas']['VietQrSettingsDto'];
+    };
+    ScaleSettingsDto: {
+      enabled: boolean;
+      /**
+       * Format: int32
+       * @description Số chữ số của mã PLU, từ 4 đến 6.
+       */
+      plu_len: number;
+      /** @description Tiền tố mã cân, mỗi tiền tố đúng 2 chữ số và bắt đầu bằng 2. */
+      prefixes: string[];
+      /**
+       * Format: int32
+       * @description Số chữ số thập phân của phần giá trị, từ 0 đến 3.
+       */
+      value_decimals: number;
+      value_kind: components['schemas']['ScaleValueKindDto'];
+    };
+    /** @enum {string} */
+    ScaleValueKindDto: 'weight' | 'price';
     ScanPurchaseRequest: {
       barcode: string;
       /** Format: int64 */
@@ -1909,6 +1961,14 @@ export interface components {
       role_id: string;
       role_name: string;
       username: string;
+    };
+    VietQrSettingsDto: {
+      /** @description Tên chủ tài khoản, in hoa không dấu, tối đa 50 ký tự. */
+      account_name: string;
+      /** @description Số tài khoản, 1–19 ký tự chữ số hoặc chữ in hoa. */
+      account_no: string;
+      /** @description Mã BIN ngân hàng, đúng 6 chữ số. */
+      bank_bin: string;
     };
     /**
      * Format: binary
@@ -4138,6 +4198,80 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['InventorySettingsDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  get_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SalesSettingsDto'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  put_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SalesSettingsDto'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SalesSettingsDto'];
         };
       };
       400: {

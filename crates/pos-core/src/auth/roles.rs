@@ -150,8 +150,10 @@ pub(crate) fn require_role_scope(
     require_grant_scope(conn, actor, &load_grants(conn, role_id)?)
 }
 
-/// Dựng `Actor` từ vai trò của user (dùng chung cho `authenticate` và `testing::actor_for`). Chủ cửa hàng có mức giảm giá tối đa 100%;
-/// vai trò khác lấy từ `value` của quyền `sale.discount` (`None` nếu không có quyền đó).
+/// Dựng `Actor` từ vai trò của user (dùng chung cho `authenticate` và `testing::actor_for`).
+/// Chủ cửa hàng có mức giảm giá tối đa 100%; vai trò khác lấy từ `value` của quyền
+/// `sale.discount`, và là 0% khi không có quyền đó hoặc `value` NULL (dữ liệu cũ). Vì vậy
+/// actor của user luôn có `discount_max_pct = Some(_)`.
 pub(crate) fn build_actor(
     conn: &Connection,
     user_id: &str,
@@ -160,19 +162,19 @@ pub(crate) fn build_actor(
 ) -> Result<Actor, CoreError> {
     let grants = load_grants(conn, role_id)?;
     let discount_max_pct = if is_owner_role(conn, role_id)? {
-        Some(100)
+        100
     } else {
         grants
             .iter()
             .find(|g| g.permission == Permission::SaleDiscount)
             .and_then(|g| g.value)
-            .map(|v| v.clamp(0, 100) as u8)
+            .map_or(0, |v| v.clamp(0, 100) as u8)
     };
     Ok(Actor {
         user_id: Some(user_id.to_string()),
         device_id: device_id.to_string(),
         permissions: grants.iter().map(|g| g.permission).collect(),
-        discount_max_pct,
+        discount_max_pct: Some(discount_max_pct),
     })
 }
 

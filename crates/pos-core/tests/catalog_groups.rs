@@ -260,7 +260,10 @@ fn migration_0002_backfills_supplier_search_text() {
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute_batch(
-            "DROP TABLE cash_entries; DROP TABLE stocktake_lines; DROP TABLE stocktakes; \n             DROP TABLE purchase_return_lines; DROP TABLE purchase_returns; DROP TABLE purchase_order_lines; \n             DROP TABLE purchase_orders; DROP TABLE supplier_debt_ledger; DROP TABLE product_cost; \n             DROP TABLE stock_lots; DROP TABLE stock_ledger; DROP TABLE lots; \n             DROP TABLE product_search; DROP TRIGGER suppliers_cl_upd; DROP INDEX products_search_text_idx; \
+            "DROP TABLE sale_return_lines; DROP TABLE sale_returns; DROP TABLE invoice_line_lots; \
+             DROP TABLE invoice_lines; DROP TABLE invoices; DROP TABLE shifts; \
+             DROP TABLE customer_debt_ledger; DROP TABLE customers; DROP TABLE doc_code_reservations; \
+             DROP TABLE cash_entries; DROP TABLE stocktake_lines; DROP TABLE stocktakes; \n             DROP TABLE purchase_return_lines; DROP TABLE purchase_returns; DROP TABLE purchase_order_lines; \n             DROP TABLE purchase_orders; DROP TABLE supplier_debt_ledger; DROP TABLE product_cost; \n             DROP TABLE stock_lots; DROP TABLE stock_ledger; DROP TABLE lots; \n             DROP TABLE product_search; DROP TRIGGER suppliers_cl_upd; DROP INDEX products_search_text_idx; \
              ALTER TABLE suppliers DROP COLUMN search_text; \
              DELETE FROM schema_migrations WHERE version >= 2; PRAGMA user_version = 1;",
         )
@@ -275,7 +278,7 @@ fn migration_0002_backfills_supplier_search_text() {
         assert_eq!(before, 1);
     }
     let db = pos_core::db::Db::open(&path).unwrap();
-    assert_eq!(db.schema_version(), 3);
+    assert_eq!(db.schema_version(), 4);
     let text: String = db
         .conn()
         .query_row("SELECT search_text FROM suppliers", [], |r| r.get(0))
