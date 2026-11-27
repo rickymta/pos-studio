@@ -1,5 +1,6 @@
 //! DTO của API (JSON) và chuyển đổi từ kiểu của `pos-core`.
 
+use pos_core::auth::devices::{DeviceInfo, DeviceKind, Paired, PairingCode};
 use pos_core::auth::roles::{PermissionGrant, RoleInfo};
 use pos_core::auth::session::LoginOutput;
 use pos_core::auth::setup::SetupOutput;
@@ -53,6 +54,10 @@ pub struct HealthResponse {
     /// Tên cửa hàng; chỉ có khi đã thiết lập.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub store_name: Option<String>,
+    /// Mã cửa hàng (không bí mật); chỉ có khi đã thiết lập. Quầy phụ dùng để kiểm "đúng cửa
+    /// hàng" trước khi ghép nối và sau khi máy chính đổi IP.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -146,6 +151,162 @@ pub struct MeResponse {
     pub permissions: Vec<String>,
     /// Mức giảm giá tối đa (%): 0 khi vai trò không có quyền `sale.discount`, 100 với chủ cửa hàng.
     pub discount_max_pct: Option<u8>,
+    /// Thiết bị của phiên hiện tại.
+    pub device: DeviceSummaryDto,
+}
+
+/// Loại thiết bị: `main` (máy chính), `counter` (quầy phụ), `mobile` (điện thoại).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKindDto {
+    Main,
+    Counter,
+    Mobile,
+}
+
+impl From<DeviceKind> for DeviceKindDto {
+    fn from(k: DeviceKind) -> Self {
+        match k {
+            DeviceKind::Main => DeviceKindDto::Main,
+            DeviceKind::Counter => DeviceKindDto::Counter,
+            DeviceKind::Mobile => DeviceKindDto::Mobile,
+        }
+    }
+}
+
+impl From<DeviceKindDto> for DeviceKind {
+    fn from(k: DeviceKindDto) -> Self {
+        match k {
+            DeviceKindDto::Main => DeviceKind::Main,
+            DeviceKindDto::Counter => DeviceKind::Counter,
+            DeviceKindDto::Mobile => DeviceKind::Mobile,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeviceSummaryDto {
+    pub id: String,
+    pub name: String,
+    pub kind: DeviceKindDto,
+}
+
+impl From<DeviceInfo> for DeviceSummaryDto {
+    fn from(d: DeviceInfo) -> Self {
+        DeviceSummaryDto {
+            id: d.id,
+            name: d.name,
+            kind: d.kind.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeviceDto {
+    pub id: String,
+    pub name: String,
+    pub kind: DeviceKindDto,
+    pub created_at: String,
+    /// Lúc ghép nối (máy chính: lúc thiết lập / cấp lại token).
+    pub paired_at: String,
+    /// Có giá trị khi thiết bị đã bị thu hồi.
+    pub revoked_at: Option<String>,
+    pub last_seen_at: Option<String>,
+    pub last_ip: Option<String>,
+    /// Bản ứng dụng thiết bị báo lần cuối.
+    pub app_version: Option<String>,
+    /// Đang có kết nối sự kiện (WebSocket) mở tới máy chính.
+    pub online: bool,
+    /// Là thiết bị đang gửi request.
+    pub is_current: bool,
+}
+
+impl DeviceDto {
+    pub fn new(d: DeviceInfo, current_device_id: &str, online: bool) -> DeviceDto {
+        DeviceDto {
+            is_current: d.id == current_device_id,
+            online,
+            id: d.id,
+            name: d.name,
+            kind: d.kind.into(),
+            created_at: d.created_at,
+            paired_at: d.paired_at,
+            revoked_at: d.revoked_at,
+            last_seen_at: d.last_seen_at,
+            last_ip: d.last_ip,
+            app_version: d.app_version,
+        }
+    }
+}
+
+/// Tạo mã ghép nối; có `replace_device_id` thì là mã ghép lại vào thiết bị đó (giữ `device_id`).
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct PairingCodeRequest {
+    #[serde(default)]
+    pub replace_device_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PairingCodeDto {
+    /// 6 chữ số; hết hạn sau 5 phút, sai 5 lần thì bị huỷ.
+    pub code: String,
+    pub expires_at: String,
+    pub replace_device_id: Option<String>,
+    /// Các địa chỉ `ip:cổng` trong LAN của máy chính để nhập trên quầy phụ.
+    pub addresses: Vec<String>,
+}
+
+impl PairingCodeDto {
+    pub fn new(c: PairingCode, addresses: Vec<String>) -> PairingCodeDto {
+        PairingCodeDto {
+            code: c.code,
+            expires_at: c.expires_at,
+            replace_device_id: c.replace_device_id,
+            addresses,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct PairRequest {
+    /// Mã 6 chữ số hiện trên máy chính.
+    pub code: String,
+    /// Tên thiết bị, 1–50 ký tự.
+    pub name: String,
+    /// `counter` hoặc `mobile` (không ghép được `main`).
+    pub kind: DeviceKindDto,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PairResponse {
+    pub device_id: String,
+    /// Token thiết bị, chỉ trả về một lần.
+    pub device_token: String,
+    pub store_id: String,
+    pub store_name: String,
+    pub name: String,
+    pub kind: DeviceKindDto,
+    /// `true` khi ghép lại vào thiết bị cũ (giữ `device_id`).
+    pub replaced: bool,
+}
+
+impl From<Paired> for PairResponse {
+    fn from(p: Paired) -> Self {
+        PairResponse {
+            device_id: p.device_id,
+            device_token: p.device_token,
+            store_id: p.store_id,
+            store_name: p.store_name,
+            name: p.name,
+            kind: p.kind.into(),
+            replaced: p.replaced,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RenameDeviceRequest {
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

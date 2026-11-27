@@ -1,5 +1,5 @@
 //! Máy chủ POS Studio chạy độc lập:
-//! `pos-server --data-dir <dir> [--port 47615] [--print-openapi]
+//! `pos-server --data-dir <dir> [--port 47615] [--print-openapi] [--print-pairing-code]
 //! [--seed-demo [--force] [--perf-products <n>]]`.
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use pos_api::{ServerConfig, now_ms, openapi, serve};
+use pos_core::auth::Actor;
+use pos_core::auth::devices::{DeviceKind, issue_pairing_code, list_devices};
 use pos_core::auth::roles::list_roles;
 use pos_core::auth::session::{Credential, authenticate, login, logout};
 use pos_core::auth::setup::{SetupInput, setup_store};
@@ -16,7 +18,7 @@ use pos_core::import::{ImportReport, commit_bytes, load_sample, perf_xlsx};
 
 const DEFAULT_PORT: u16 = 47615;
 const USAGE: &str = "Cách dùng: pos-server --data-dir <dir> [--port 47615] [--print-openapi] \
-                     [--seed-demo [--force] [--perf-products <n>]]";
+                     [--print-pairing-code] [--seed-demo [--force] [--perf-products <n>]]";
 
 /// Mật khẩu dev của các tài khoản demo do `--seed-demo` tạo.
 const DEMO_PASSWORD: &str = "matkhau123";
@@ -26,6 +28,8 @@ struct Args {
     data_dir: Option<PathBuf>,
     port: u16,
     print_openapi: bool,
+    /// In một mã ghép nối mới khi khởi động (chỉ để dev / e2e).
+    print_pairing_code: bool,
     seed_demo: bool,
     force: bool,
     /// Số hàng thử hiệu năng nạp thêm sau dữ liệu mẫu (`--perf-products`), tối đa 20.000.
@@ -37,6 +41,7 @@ fn parse_args() -> Result<Args, String> {
         data_dir: None,
         port: DEFAULT_PORT,
         print_openapi: false,
+        print_pairing_code: false,
         seed_demo: false,
         force: false,
         perf_products: None,
@@ -55,6 +60,7 @@ fn parse_args() -> Result<Args, String> {
                     .map_err(|_| "--port phải là số từ 0 đến 65535")?;
             }
             "--print-openapi" => args.print_openapi = true,
+            "--print-pairing-code" => args.print_pairing_code = true,
             "--seed-demo" => args.seed_demo = true,
             "--force" => args.force = true,
             "--perf-products" => {
@@ -76,6 +82,9 @@ fn parse_args() -> Result<Args, String> {
     }
     if args.perf_products.is_some() && !args.seed_demo {
         return Err("--perf-products chỉ dùng cùng --seed-demo".into());
+    }
+    if args.print_pairing_code && args.seed_demo {
+        return Err("--print-pairing-code không dùng cùng --seed-demo".into());
     }
     Ok(args)
 }
@@ -213,6 +222,24 @@ fn populate_demo(
     Ok(report)
 }
 
+/// Tạo một mã ghép nối mới bằng actor hệ thống của máy chính (chỉ để dev / e2e: ghép quầy phụ
+/// mà không cần mở trang Thiết bị). Mở DB riêng rồi đóng ngay, trước khi server mở DB.
+fn issue_dev_pairing_code(dir: &Path) -> Result<String, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("không tạo được thư mục dữ liệu: {e}"))?;
+    let mut db = Db::open(&dir.join("pos.db")).map_err(|e| format!("không mở được CSDL: {e}"))?;
+    let main = list_devices(&db, &Actor::system(String::new()))
+        .map_err(|e| format!("không đọc được thiết bị: {e}"))?
+        .into_iter()
+        .find(|d| d.kind == DeviceKind::Main)
+        .ok_or("cửa hàng chưa được thiết lập")?;
+    let code = issue_pairing_code(&mut db, &Actor::system(main.id), None, now_ms())
+        .map_err(|e| format!("không tạo được mã: {e}"))?;
+    Ok(format!(
+        "Mã ghép nối: {} (hết hạn {})",
+        code.code, code.expires_at
+    ))
+}
+
 /// Lỗi kèm tối đa 20 dòng lỗi đầu nếu file nhập `what` không nạp được.
 fn check_report(what: &str, report: &ImportReport) -> Result<(), String> {
     if !report.ok {
@@ -295,6 +322,9 @@ async fn main() -> ExitCode {
             }
         };
     }
+    let pairing = args
+        .print_pairing_code
+        .then(|| issue_dev_pairing_code(&data_dir));
     let bind = SocketAddr::from((Ipv4Addr::UNSPECIFIED, args.port));
     let handle = match serve(ServerConfig { data_dir, bind }).await {
         Ok(h) => h,
@@ -304,6 +334,11 @@ async fn main() -> ExitCode {
         }
     };
     eprintln!("pos-server đang chạy tại http://{}", handle.local_addr);
+    match pairing {
+        Some(Ok(line)) => println!("{line}"),
+        Some(Err(e)) => eprintln!("không in được mã ghép nối: {e}"),
+        None => {}
+    }
     if let Err(e) = tokio::signal::ctrl_c().await {
         // Không có console (chạy nền/dịch vụ): không tắt, chạy tới khi bị kết thúc.
         eprintln!("không lắng nghe được Ctrl+C: {e}");

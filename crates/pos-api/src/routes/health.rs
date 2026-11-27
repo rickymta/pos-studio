@@ -24,6 +24,7 @@ pub async fn health(State(state): State<AppState>) -> Result<Json<HealthResponse
                 app_version: env!("CARGO_PKG_VERSION").to_string(),
                 setup_required: !done,
                 store_name: done.then(|| get_store_info(db).name),
+                store_id: db.store_id(),
             })
         })
         .await?;

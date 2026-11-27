@@ -13,7 +13,11 @@ const PUBLIC: &[(&str, &str)] = &[
 ];
 
 /// Route chỉ cần header phiên bản (không cần thiết bị / phiên).
-const NO_SESSION: &[&str] = &["/api/v1/setup", "/api/v1/auth/login"];
+const NO_SESSION: &[&str] = &[
+    "/api/v1/setup",
+    "/api/v1/auth/login",
+    "/api/v1/devices/pair",
+];
 
 const DUMMY_ID: &str = "0190a5e0-7b3c-7000-8000-000000000000";
 

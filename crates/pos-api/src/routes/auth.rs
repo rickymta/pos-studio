@@ -1,6 +1,7 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
+use pos_core::auth::devices::device_info;
 use pos_core::auth::session::{Credential, login_begin, login_finish, logout as core_logout};
 use pos_core::auth::users::get_user;
 use pos_core::error::CoreError;
@@ -69,7 +70,7 @@ pub async fn logout(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Thông tin người dùng hiện tại và quyền của họ.
+/// Thông tin người dùng hiện tại, quyền của họ và thiết bị của phiên.
 #[utoipa::path(
     get,
     path = "/api/v1/auth/me",
@@ -87,10 +88,12 @@ pub async fn me(
             let user = get_user(db, &user_id)?.into();
             let mut perms: Vec<_> = actor.permissions.iter().copied().collect();
             perms.sort();
+            let device = device_info(db, &actor.device_id)?.into();
             Ok(MeResponse {
                 user,
                 permissions: permission_keys(perms),
                 discount_max_pct: actor.discount_max_pct,
+                device,
             })
         })
         .await?;

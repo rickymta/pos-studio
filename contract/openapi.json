@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "POS Studio API",
-    "description": "API của máy chính POS Studio. Mọi request (trừ /health) phải gửi header X-Pos-Api-Version: 1.",
+    "description": "API của máy chính POS Studio. Mọi request (trừ /health) phải gửi header X-Pos-Api-Version: 1 (sai thì 409 API_VERSION_MISMATCH); nên gửi kèm X-Pos-App-Version (bản ứng dụng client). Khi máy chính đang tắt, mọi route có thể trả 503 SERVER_SHUTTING_DOWN.",
     "contact": {
       "name": "POS Studio contributors"
     },
@@ -116,7 +116,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Thông tin người dùng hiện tại và quyền của họ.",
+        "summary": "Thông tin người dùng hiện tại, quyền của họ và thiết bị của phiên.",
         "operationId": "me",
         "responses": {
           "200": {
@@ -1241,6 +1241,400 @@
           },
           "400": {
             "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/devices": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Mọi thiết bị (kể cả đã thu hồi): máy chính đầu tiên. Cần quyền `system.devices`.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/devices/pair": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Ghép nối thiết bị mới bằng mã 6 số; chỉ cần header phiên bản (thiết bị chưa có token).\nMỗi lần sai mã được đếm, sai 5 lần thì mã bị huỷ. Token thiết bị chỉ trả về một lần.",
+        "operationId": "pair",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED (field code / name / kind)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Thiết bị được ghép lại không còn",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SETUP_REQUIRED hoặc API_VERSION_MISMATCH",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": []
+          }
+        ]
+      }
+    },
+    "/api/v1/devices/pairing-codes": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Tạo mã ghép nối 6 số (huỷ mã cũ; hết hạn sau 5 phút). Có `replace_device_id` thì thiết bị\nghép bằng mã này nhận lại đúng `device_id` cũ. Cần quyền `system.devices`.",
+        "operationId": "create_pairing_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairingCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingCodeDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/devices/pairing-codes/current": {
+      "delete": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Huỷ mã ghép nối đang hiệu lực (nếu có). Cần quyền `system.devices`.",
+        "operationId": "cancel_pairing",
+        "responses": {
+          "204": {
+            "description": "Đã huỷ mã"
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/devices/{id}": {
+      "patch": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Đổi tên thiết bị (1–50 ký tự). Cần quyền `system.devices`.",
+        "operationId": "rename",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID thiết bị",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/devices/{id}/revoke": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Thu hồi thiết bị: xoá mọi phiên của nó, request kế tiếp của nó nhận 401 `DEVICE_REVOKED`.\nKhông thu hồi được máy chính hay thiết bị đang dùng. Cần quyền `system.devices`.",
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID thiết bị",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED (field id)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8729,6 +9123,98 @@
           }
         }
       },
+      "DeviceDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "created_at",
+          "paired_at",
+          "online",
+          "is_current"
+        ],
+        "properties": {
+          "app_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bản ứng dụng thiết bị báo lần cuối."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_current": {
+            "type": "boolean",
+            "description": "Là thiết bị đang gửi request."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DeviceKindDto"
+          },
+          "last_ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "Đang có kết nối sự kiện (WebSocket) mở tới máy chính."
+          },
+          "paired_at": {
+            "type": "string",
+            "description": "Lúc ghép nối (máy chính: lúc thiết lập / cấp lại token)."
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Có giá trị khi thiết bị đã bị thu hồi."
+          }
+        }
+      },
+      "DeviceKindDto": {
+        "type": "string",
+        "description": "Loại thiết bị: `main` (máy chính), `counter` (quầy phụ), `mobile` (điện thoại).",
+        "enum": [
+          "main",
+          "counter",
+          "mobile"
+        ]
+      },
+      "DeviceSummaryDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DeviceKindDto"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "DiscountInputDto": {
         "type": "object",
         "description": "Giảm giá: `amount` là số tiền (VND), `percent` là phần trăm nguyên `0..=100`.",
@@ -8763,7 +9249,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "Mã lỗi ổn định, ví dụ `PERMISSION_DENIED`."
+            "description": "Mã lỗi ổn định, ví dụ `PERMISSION_DENIED`. Ngoài các mã nghiệp vụ, mọi route có thể trả\n`API_VERSION_MISMATCH` (409, `details.server`, `details.server_app_version`) và\n`SERVER_SHUTTING_DOWN` (503, máy chính đang tắt; thử lại sau)."
           },
           "details": {
             "description": "Thông tin thêm tuỳ mã lỗi (ví dụ `retry_after_secs`, `field`)."
@@ -8847,6 +9333,13 @@
           "setup_required": {
             "type": "boolean",
             "description": "`true` khi cửa hàng chưa được thiết lập."
+          },
+          "store_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Mã cửa hàng (không bí mật); chỉ có khi đã thiết lập. Quầy phụ dùng để kiểm \"đúng cửa\nhàng\" trước khi ghép nối và sau khi máy chính đổi IP."
           },
           "store_name": {
             "type": [
@@ -9654,9 +10147,14 @@
         "type": "object",
         "required": [
           "user",
-          "permissions"
+          "permissions",
+          "device"
         ],
         "properties": {
+          "device": {
+            "$ref": "#/components/schemas/DeviceSummaryDto",
+            "description": "Thiết bị của phiên hiện tại."
+          },
           "discount_max_pct": {
             "type": [
               "integer",
@@ -9693,6 +10191,107 @@
             "type": "integer",
             "format": "int64",
             "description": "Tiền đầu ca trong két (VND, >= 0)."
+          }
+        }
+      },
+      "PairRequest": {
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Mã 6 chữ số hiện trên máy chính."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DeviceKindDto",
+            "description": "`counter` hoặc `mobile` (không ghép được `main`)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Tên thiết bị, 1–50 ký tự."
+          }
+        }
+      },
+      "PairResponse": {
+        "type": "object",
+        "required": [
+          "device_id",
+          "device_token",
+          "store_id",
+          "store_name",
+          "name",
+          "kind",
+          "replaced"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string"
+          },
+          "device_token": {
+            "type": "string",
+            "description": "Token thiết bị, chỉ trả về một lần."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DeviceKindDto"
+          },
+          "name": {
+            "type": "string"
+          },
+          "replaced": {
+            "type": "boolean",
+            "description": "`true` khi ghép lại vào thiết bị cũ (giữ `device_id`)."
+          },
+          "store_id": {
+            "type": "string"
+          },
+          "store_name": {
+            "type": "string"
+          }
+        }
+      },
+      "PairingCodeDto": {
+        "type": "object",
+        "required": [
+          "code",
+          "expires_at",
+          "addresses"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Các địa chỉ `ip:cổng` trong LAN của máy chính để nhập trên quầy phụ."
+          },
+          "code": {
+            "type": "string",
+            "description": "6 chữ số; hết hạn sau 5 phút, sai 5 lần thì bị huỷ."
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "replace_device_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PairingCodeRequest": {
+        "type": "object",
+        "description": "Tạo mã ghép nối; có `replace_device_id` thì là mã ghép lại vào thiết bị đó (giữ `device_id`).",
+        "properties": {
+          "replace_device_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -10667,6 +11266,17 @@
           "cash",
           "transfer"
         ]
+      },
+      "RenameDeviceRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "ReorderImagesRequest": {
         "type": "object",

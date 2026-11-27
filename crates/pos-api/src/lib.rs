@@ -134,7 +134,7 @@ impl Modify for SecuritySchemes {
     info(
         title = "POS Studio API",
         version = "1",
-        description = "API của máy chính POS Studio. Mọi request (trừ /health) phải gửi header X-Pos-Api-Version: 1."
+        description = "API của máy chính POS Studio. Mọi request (trừ /health) phải gửi header X-Pos-Api-Version: 1 (sai thì 409 API_VERSION_MISMATCH); nên gửi kèm X-Pos-App-Version (bản ứng dụng client). Khi máy chính đang tắt, mọi route có thể trả 503 SERVER_SHUTTING_DOWN."
     ),
     paths(
         routes::health::health,
@@ -142,6 +142,12 @@ impl Modify for SecuritySchemes {
         routes::auth::login,
         routes::auth::logout,
         routes::auth::me,
+        routes::devices::create_pairing_code,
+        routes::devices::cancel_pairing,
+        routes::devices::pair,
+        routes::devices::list,
+        routes::devices::rename,
+        routes::devices::revoke,
         routes::users::list,
         routes::users::create,
         routes::users::update,
@@ -252,6 +258,14 @@ impl Modify for SecuritySchemes {
         dto::LoginRequest,
         dto::LoginResponse,
         dto::MeResponse,
+        dto::DeviceKindDto,
+        dto::DeviceSummaryDto,
+        dto::DeviceDto,
+        dto::PairingCodeRequest,
+        dto::PairingCodeDto,
+        dto::PairRequest,
+        dto::PairResponse,
+        dto::RenameDeviceRequest,
         dto::UserDto,
         dto::CreateUserRequest,
         dto::UpdateUserRequest,
@@ -411,6 +425,7 @@ fn cors() -> CorsLayer {
         .allow_headers([
             HeaderName::from_static(extract::VERSION_HEADER),
             HeaderName::from_static(extract::DEVICE_HEADER),
+            HeaderName::from_static(extract::APP_VERSION_HEADER),
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
         ])
@@ -423,9 +438,9 @@ async fn not_found() -> ApiError {
 
 pub fn build_router(state: AppState) -> Router {
     use routes::{
-        auth, cash_entries, categories, customers, health, images, imports, industries, invoices,
-        products, purchase_returns, purchases, roles, sale_returns, sales, setup, shifts, stock,
-        stocktakes, store, supplier_debt, suppliers, users,
+        auth, cash_entries, categories, customers, devices, health, images, imports, industries,
+        invoices, products, purchase_returns, purchases, roles, sale_returns, sales, setup, shifts,
+        stock, stocktakes, store, supplier_debt, suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -433,6 +448,18 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/me", get(auth::me))
+        .route("/api/v1/devices", get(devices::list))
+        .route(
+            "/api/v1/devices/pairing-codes",
+            post(devices::create_pairing_code),
+        )
+        .route(
+            "/api/v1/devices/pairing-codes/current",
+            axum::routing::delete(devices::cancel_pairing),
+        )
+        .route("/api/v1/devices/pair", post(devices::pair))
+        .route("/api/v1/devices/{id}", patch(devices::rename))
+        .route("/api/v1/devices/{id}/revoke", post(devices::revoke))
         .route("/api/v1/users", get(users::list).post(users::create))
         .route("/api/v1/users/{id}", patch(users::update))
         .route("/api/v1/users/{id}/password", put(users::set_password))

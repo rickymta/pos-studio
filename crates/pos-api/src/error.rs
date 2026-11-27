@@ -12,13 +12,15 @@ use crate::API_VERSION;
 
 /// Mã lỗi riêng của tầng API (không có trong `CoreError`).
 pub const API_VERSION_MISMATCH: &str = "API_VERSION_MISMATCH";
-/// Server đang tắt (503); client thử lại sau.
+/// Server đang tắt (503, mọi route); client thử lại sau.
 pub const SERVER_SHUTTING_DOWN: &str = "SERVER_SHUTTING_DOWN";
 
 /// Thân phản hồi lỗi chung của mọi endpoint.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorBody {
-    /// Mã lỗi ổn định, ví dụ `PERMISSION_DENIED`.
+    /// Mã lỗi ổn định, ví dụ `PERMISSION_DENIED`. Ngoài các mã nghiệp vụ, mọi route có thể trả
+    /// `API_VERSION_MISMATCH` (409, `details.server`, `details.server_app_version`) và
+    /// `SERVER_SHUTTING_DOWN` (503, máy chính đang tắt; thử lại sau).
     pub code: String,
     /// Thông báo tiếng Việt cho người dùng.
     pub message: String,
@@ -57,7 +59,12 @@ impl ApiError {
             API_VERSION_MISMATCH,
             "Phiên bản ứng dụng không khớp với máy chính. Hãy cập nhật ứng dụng.",
         );
-        e.0.details = Some(json!({"server": API_VERSION}));
+        // `server` giữ cho client cũ; `server_app_version` để màn "không tương thích" nói rõ
+        // cần cập nhật thiết bị này hay máy chính trước (N13).
+        e.0.details = Some(json!({
+            "server": API_VERSION,
+            "server_app_version": env!("CARGO_PKG_VERSION"),
+        }));
         e
     }
 

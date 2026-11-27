@@ -1,0 +1,183 @@
+//! Thiết bị: mã ghép nối, ghép nối (không cần đăng nhập), danh sách, đổi tên, thu hồi.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use pos_core::auth::devices::{
+    self, PairInput, cancel_pairing_code, issue_pairing_code, list_devices, rename_device,
+    revoke_device,
+};
+
+use crate::dto::{
+    DeviceDto, PairRequest, PairResponse, PairingCodeDto, PairingCodeRequest, RenameDeviceRequest,
+};
+use crate::error::{ApiError, ErrorBody};
+use crate::extract::{ApiJson, Auth, VersionOnly};
+use crate::{AppState, now_ms};
+
+/// Tạo mã ghép nối 6 số (huỷ mã cũ; hết hạn sau 5 phút). Có `replace_device_id` thì thiết bị
+/// ghép bằng mã này nhận lại đúng `device_id` cũ. Cần quyền `system.devices`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/devices/pairing-codes",
+    tag = "devices",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    request_body = PairingCodeRequest,
+    responses(
+        (status = 200, body = PairingCodeDto),
+        (status = 400, body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+    )
+)]
+pub async fn create_pairing_code(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+    ApiJson(req): ApiJson<PairingCodeRequest>,
+) -> Result<Json<PairingCodeDto>, ApiError> {
+    let code = state
+        .db(move |db| issue_pairing_code(db, &actor, req.replace_device_id.as_deref(), now_ms()))
+        .await?;
+    // Địa chỉ LAN của máy chính: Task mDNS / LAN điền sau.
+    Ok(Json(PairingCodeDto::new(code, Vec::new())))
+}
+
+/// Huỷ mã ghép nối đang hiệu lực (nếu có). Cần quyền `system.devices`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/devices/pairing-codes/current",
+    tag = "devices",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    responses(
+        (status = 204, description = "Đã huỷ mã"),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+    )
+)]
+pub async fn cancel_pairing(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+) -> Result<StatusCode, ApiError> {
+    state.db(move |db| cancel_pairing_code(db, &actor)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Ghép nối thiết bị mới bằng mã 6 số; chỉ cần header phiên bản (thiết bị chưa có token).
+/// Mỗi lần sai mã được đếm, sai 5 lần thì mã bị huỷ. Token thiết bị chỉ trả về một lần.
+#[utoipa::path(
+    post,
+    path = "/api/v1/devices/pair",
+    tag = "devices",
+    security(("api_version" = [])),
+    request_body = PairRequest,
+    responses(
+        (status = 200, body = PairResponse),
+        (status = 400, description = "VALIDATION_FAILED (field code / name / kind)", body = ErrorBody),
+        (status = 404, description = "Thiết bị được ghép lại không còn", body = ErrorBody),
+        (status = 409, description = "SETUP_REQUIRED hoặc API_VERSION_MISMATCH", body = ErrorBody),
+    )
+)]
+pub async fn pair(
+    State(state): State<AppState>,
+    _v: VersionOnly,
+    ApiJson(req): ApiJson<PairRequest>,
+) -> Result<Json<PairResponse>, ApiError> {
+    // Bước đếm lần sai và bước ghi nằm trong cùng một lần giữ khoá DB, để hai request đoán mã
+    // song song không đếm lẫn nhau.
+    let paired = state
+        .db(move |db| {
+            devices::pair(
+                db,
+                PairInput {
+                    code: req.code,
+                    name: req.name,
+                    kind: req.kind.into(),
+                },
+                now_ms(),
+            )
+        })
+        .await?;
+    Ok(Json(paired.into()))
+}
+
+/// Mọi thiết bị (kể cả đã thu hồi): máy chính đầu tiên. Cần quyền `system.devices`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/devices",
+    tag = "devices",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    responses(
+        (status = 200, body = Vec<DeviceDto>),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+    )
+)]
+pub async fn list(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+) -> Result<Json<Vec<DeviceDto>>, ApiError> {
+    let current = actor.device_id.clone();
+    let rows = state.db(move |db| list_devices(db, &actor)).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|d| DeviceDto::new(d, &current, false))
+            .collect(),
+    ))
+}
+
+/// Đổi tên thiết bị (1–50 ký tự). Cần quyền `system.devices`.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/devices/{id}",
+    tag = "devices",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    params(("id" = String, Path, description = "ID thiết bị")),
+    request_body = RenameDeviceRequest,
+    responses(
+        (status = 200, body = DeviceDto),
+        (status = 400, body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+    )
+)]
+pub async fn rename(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+    Path(id): Path<String>,
+    ApiJson(req): ApiJson<RenameDeviceRequest>,
+) -> Result<Json<DeviceDto>, ApiError> {
+    let current = actor.device_id.clone();
+    let d = state
+        .db(move |db| rename_device(db, &actor, &id, &req.name))
+        .await?;
+    Ok(Json(DeviceDto::new(d, &current, false)))
+}
+
+/// Thu hồi thiết bị: xoá mọi phiên của nó, request kế tiếp của nó nhận 401 `DEVICE_REVOKED`.
+/// Không thu hồi được máy chính hay thiết bị đang dùng. Cần quyền `system.devices`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/devices/{id}/revoke",
+    tag = "devices",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    params(("id" = String, Path, description = "ID thiết bị")),
+    responses(
+        (status = 200, body = DeviceDto),
+        (status = 400, description = "VALIDATION_FAILED (field id)", body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+    )
+)]
+pub async fn revoke(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+    Path(id): Path<String>,
+) -> Result<Json<DeviceDto>, ApiError> {
+    let current = actor.device_id.clone();
+    let d = state
+        .db(move |db| revoke_device(db, &actor, &id, now_ms()))
+        .await?;
+    Ok(Json(DeviceDto::new(d, &current, false)))
+}

@@ -48,7 +48,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Thông tin người dùng hiện tại và quyền của họ. */
+    /** Thông tin người dùng hiện tại, quyền của họ và thiết bị của phiên. */
     get: operations['me'];
     put?: never;
     post?: never;
@@ -214,6 +214,117 @@ export interface paths {
      *     không kiểm tra hay ghi gì.
      */
     post: operations['collect'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/devices': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Mọi thiết bị (kể cả đã thu hồi): máy chính đầu tiên. Cần quyền `system.devices`. */
+    get: operations['list'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/devices/pair': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Ghép nối thiết bị mới bằng mã 6 số; chỉ cần header phiên bản (thiết bị chưa có token).
+     *     Mỗi lần sai mã được đếm, sai 5 lần thì mã bị huỷ. Token thiết bị chỉ trả về một lần.
+     */
+    post: operations['pair'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/devices/pairing-codes': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Tạo mã ghép nối 6 số (huỷ mã cũ; hết hạn sau 5 phút). Có `replace_device_id` thì thiết bị
+     *     ghép bằng mã này nhận lại đúng `device_id` cũ. Cần quyền `system.devices`.
+     */
+    post: operations['create_pairing_code'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/devices/pairing-codes/current': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Huỷ mã ghép nối đang hiệu lực (nếu có). Cần quyền `system.devices`. */
+    delete: operations['cancel_pairing'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/devices/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Đổi tên thiết bị (1–50 ký tự). Cần quyền `system.devices`. */
+    patch: operations['rename'];
+    trace?: never;
+  };
+  '/api/v1/devices/{id}/revoke': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Thu hồi thiết bị: xoá mọi phiên của nó, request kế tiếp của nó nhận 401 `DEVICE_REVOKED`.
+     *     Không thu hồi được máy chính hay thiết bị đang dùng. Cần quyền `system.devices`.
+     */
+    post: operations['revoke'];
     delete?: never;
     options?: never;
     head?: never;
@@ -1783,6 +1894,34 @@ export interface components {
       /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
       next_cursor?: string | null;
     };
+    DeviceDto: {
+      /** @description Bản ứng dụng thiết bị báo lần cuối. */
+      app_version?: string | null;
+      created_at: string;
+      id: string;
+      /** @description Là thiết bị đang gửi request. */
+      is_current: boolean;
+      kind: components['schemas']['DeviceKindDto'];
+      last_ip?: string | null;
+      last_seen_at?: string | null;
+      name: string;
+      /** @description Đang có kết nối sự kiện (WebSocket) mở tới máy chính. */
+      online: boolean;
+      /** @description Lúc ghép nối (máy chính: lúc thiết lập / cấp lại token). */
+      paired_at: string;
+      /** @description Có giá trị khi thiết bị đã bị thu hồi. */
+      revoked_at?: string | null;
+    };
+    /**
+     * @description Loại thiết bị: `main` (máy chính), `counter` (quầy phụ), `mobile` (điện thoại).
+     * @enum {string}
+     */
+    DeviceKindDto: 'main' | 'counter' | 'mobile';
+    DeviceSummaryDto: {
+      id: string;
+      kind: components['schemas']['DeviceKindDto'];
+      name: string;
+    };
     /** @description Giảm giá: `amount` là số tiền (VND), `percent` là phần trăm nguyên `0..=100`. */
     DiscountInputDto: {
       kind: components['schemas']['DiscountKindDto'];
@@ -1793,7 +1932,11 @@ export interface components {
     DiscountKindDto: 'amount' | 'percent';
     /** @description Thân phản hồi lỗi chung của mọi endpoint. */
     ErrorBody: {
-      /** @description Mã lỗi ổn định, ví dụ `PERMISSION_DENIED`. */
+      /**
+       * @description Mã lỗi ổn định, ví dụ `PERMISSION_DENIED`. Ngoài các mã nghiệp vụ, mọi route có thể trả
+       *     `API_VERSION_MISMATCH` (409, `details.server`, `details.server_app_version`) và
+       *     `SERVER_SHUTTING_DOWN` (503, máy chính đang tắt; thử lại sau).
+       */
       code: string;
       /** @description Thông tin thêm tuỳ mã lỗi (ví dụ `retry_after_secs`, `field`). */
       details?: unknown;
@@ -1823,6 +1966,11 @@ export interface components {
       app_version: string;
       /** @description `true` khi cửa hàng chưa được thiết lập. */
       setup_required: boolean;
+      /**
+       * @description Mã cửa hàng (không bí mật); chỉ có khi đã thiết lập. Quầy phụ dùng để kiểm "đúng cửa
+       *     hàng" trước khi ghép nối và sau khi máy chính đổi IP.
+       */
+      store_id?: string | null;
       /** @description Tên cửa hàng; chỉ có khi đã thiết lập. */
       store_name?: string | null;
     };
@@ -2115,6 +2263,8 @@ export interface components {
       source: components['schemas']['CashSourceDto'];
     };
     MeResponse: {
+      /** @description Thiết bị của phiên hiện tại. */
+      device: components['schemas']['DeviceSummaryDto'];
       /**
        * Format: int32
        * @description Mức giảm giá tối đa (%): 0 khi vai trò không có quyền `sale.discount`, 100 với chủ cửa hàng.
@@ -2130,6 +2280,37 @@ export interface components {
        * @description Tiền đầu ca trong két (VND, >= 0).
        */
       opening_cash: number;
+    };
+    PairRequest: {
+      /** @description Mã 6 chữ số hiện trên máy chính. */
+      code: string;
+      /** @description `counter` hoặc `mobile` (không ghép được `main`). */
+      kind: components['schemas']['DeviceKindDto'];
+      /** @description Tên thiết bị, 1–50 ký tự. */
+      name: string;
+    };
+    PairResponse: {
+      device_id: string;
+      /** @description Token thiết bị, chỉ trả về một lần. */
+      device_token: string;
+      kind: components['schemas']['DeviceKindDto'];
+      name: string;
+      /** @description `true` khi ghép lại vào thiết bị cũ (giữ `device_id`). */
+      replaced: boolean;
+      store_id: string;
+      store_name: string;
+    };
+    PairingCodeDto: {
+      /** @description Các địa chỉ `ip:cổng` trong LAN của máy chính để nhập trên quầy phụ. */
+      addresses: string[];
+      /** @description 6 chữ số; hết hạn sau 5 phút, sai 5 lần thì bị huỷ. */
+      code: string;
+      expires_at: string;
+      replace_device_id?: string | null;
+    };
+    /** @description Tạo mã ghép nối; có `replace_device_id` thì là mã ghép lại vào thiết bị đó (giữ `device_id`). */
+    PairingCodeRequest: {
+      replace_device_id?: string | null;
     };
     /** @enum {string} */
     PaperDto: 'mm58' | 'mm80';
@@ -2426,6 +2607,9 @@ export interface components {
     };
     /** @enum {string} */
     RefundMethodDto: 'debt' | 'cash' | 'transfer';
+    RenameDeviceRequest: {
+      name: string;
+    };
     /** @description Thân của `PUT /products/{id}/images/order`. */
     ReorderImagesRequest: {
       /** @description Đủ mọi id ảnh của sản phẩm; ảnh đứng đầu là ảnh đại diện. */
@@ -3816,6 +4000,285 @@ export interface operations {
           'application/json': components['schemas']['CashEntryDto'];
         };
       };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  list: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DeviceDto'][];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  pair: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PairRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PairResponse'];
+        };
+      };
+      /** @description VALIDATION_FAILED (field code / name / kind) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Thiết bị được ghép lại không còn */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SETUP_REQUIRED hoặc API_VERSION_MISMATCH */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  create_pairing_code: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PairingCodeRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PairingCodeDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  cancel_pairing: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Đã huỷ mã */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  rename: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description ID thiết bị */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RenameDeviceRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DeviceDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  revoke: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description ID thiết bị */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DeviceDto'];
+        };
+      };
+      /** @description VALIDATION_FAILED (field id) */
       400: {
         headers: {
           [name: string]: unknown;

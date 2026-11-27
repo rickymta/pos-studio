@@ -16,6 +16,8 @@ use crate::{API_VERSION, AppState, now_ms};
 
 pub const VERSION_HEADER: &str = "x-pos-api-version";
 pub const DEVICE_HEADER: &str = "x-device-token";
+/// Bản ứng dụng của client (tuỳ chọn, vd. `0.1.0`); chỉ để ghi hiện diện / chẩn đoán (N13).
+pub const APP_VERSION_HEADER: &str = "x-pos-app-version";
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
@@ -47,7 +49,7 @@ pub fn bearer_token(headers: &HeaderMap) -> Result<String, ApiError> {
         .ok_or_else(|| CoreError::Unauthenticated.into())
 }
 
-/// Chỉ cần header phiên bản (dùng cho `POST /setup`).
+/// Chỉ cần header phiên bản (dùng cho `POST /setup`, `POST /devices/pair`).
 pub struct VersionOnly;
 
 impl FromRequestParts<AppState> for VersionOnly {
