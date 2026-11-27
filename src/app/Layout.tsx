@@ -24,16 +24,17 @@ import { useSession } from '@/stores/session';
 type Health = components['schemas']['HealthResponse'];
 type Me = components['schemas']['MeResponse'];
 
-const items = [
+/** `perm` là mảng: có một trong các quyền là hiện mục. */
+const items: { to: string; label: string; icon: typeof Package; perm: string | string[] }[] = [
   { to: '/products', label: vi.nav.products, icon: Package, perm: 'product.view' },
   { to: '/categories', label: vi.nav.categories, icon: Tags, perm: 'product.view' },
   { to: '/suppliers', label: vi.nav.suppliers, icon: Truck, perm: 'partner.view' },
   { to: '/purchases', label: vi.nav.purchases, icon: PackagePlus, perm: 'purchase.create' },
   {
-    to: '/purchase-returns/new',
+    to: '/purchase-returns',
     label: vi.nav.purchaseReturns,
     icon: Undo2,
-    perm: 'purchase.return',
+    perm: ['purchase.return', 'purchase.complete'],
   },
   { to: '/stocktakes', label: vi.nav.stocktakes, icon: ClipboardCheck, perm: 'stocktake.count' },
   { to: '/stock', label: vi.nav.stock, icon: Warehouse, perm: 'product.view' },
@@ -48,7 +49,7 @@ export function Layout() {
   const user = useSession((s) => s.user);
   const visible = useSession((s) =>
     items
-      .filter((i) => s.can(i.perm))
+      .filter((i) => (typeof i.perm === 'string' ? [i.perm] : i.perm).some((p) => s.can(p)))
       .map((i) => i.to)
       .join('|'),
   );

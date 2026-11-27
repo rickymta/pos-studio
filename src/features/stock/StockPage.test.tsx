@@ -63,6 +63,8 @@ const expiring = [
     expiry_date: '2026-11-21',
     qty_milli: 6000,
     days_left: -5,
+    base_unit: 'hũ',
+    display_units: [{ name: 'hũ', factor_milli: 1000 }],
   },
   {
     product_id: 'p4',
@@ -71,8 +73,10 @@ const expiring = [
     lot_id: 'lot2',
     lot_no: null,
     expiry_date: '2026-12-06',
-    qty_milli: 12000,
+    qty_milli: 30000,
     days_left: 10,
+    base_unit: 'gói',
+    display_units: [{ name: 'thùng', factor_milli: 24000 }],
   },
 ];
 
@@ -158,6 +162,9 @@ describe('StockPage', () => {
     expect(within(expired).getByText(t.daysLeft(-5))).toBeTruthy();
     expect(within(soon).getByText(t.daysLeft(10))).toBeTruthy();
     expect(within(expired).getByText('21/11/2026')).toBeTruthy();
+    // Số lượng theo đơn vị lớn kèm lẻ, như tab Tồn kho.
+    expect(within(expired).getByText('6 hũ')).toBeTruthy();
+    expect(within(soon).getByText('1 thùng 6 gói')).toBeTruthy();
     expect(calls.find((c) => c.path === '/api/v1/stock/expiring')?.query.include_expired).toBe(
       'true',
     );

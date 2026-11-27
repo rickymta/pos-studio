@@ -5938,13 +5938,25 @@
           "lot_id",
           "expiry_date",
           "qty_milli",
-          "days_left"
+          "days_left",
+          "base_unit",
+          "display_units"
         ],
         "properties": {
+          "base_unit": {
+            "type": "string"
+          },
           "days_left": {
             "type": "integer",
             "format": "int64",
             "description": "Số ngày đến hạn; âm nếu đã hết hạn."
+          },
+          "display_units": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnitFactorDto"
+            },
+            "description": "Đơn vị bán hoặc nhập được, hệ số giảm dần."
           },
           "expiry_date": {
             "type": "string"

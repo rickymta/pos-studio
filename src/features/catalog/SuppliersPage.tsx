@@ -10,6 +10,7 @@ import { Modal } from '@/components/Modal';
 import { MoneyInput } from '@/components/NumberInputs';
 import { btnPrimary, btnSecondary, inputCls, inputErrCls } from '@/components/styles';
 import type { PayMethod } from '@/features/purchasing/purchaseModel';
+import { docLink } from '@/features/stock/stockModel';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { ApiError, errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
@@ -296,31 +297,34 @@ function DebtHistory({ supplierId }: { supplierId: string }) {
           </tr>
         </thead>
         <tbody>
-          {rows.map((d) => (
-            <tr key={d.id} className="border-b border-slate-100">
-              <td className="px-2 py-1.5">{formatDateTime(d.created_at)}</td>
-              <td className="px-2 py-1.5">
-                <div>{vi.debtKind[d.kind] ?? d.kind}</div>
-                {d.note && <div className="text-xs text-slate-500">{d.note}</div>}
-              </td>
-              <td className="px-2 py-1.5 font-mono text-xs">
-                {d.ref_code &&
-                  (d.ref_type === 'purchase_order' && d.ref_id ? (
-                    <Link to={`/purchases/${d.ref_id}`} className="text-blue-700 hover:underline">
-                      {d.ref_code}
-                    </Link>
-                  ) : (
-                    d.ref_code
-                  ))}
-              </td>
-              <td
-                className={`px-2 py-1.5 text-right ${d.delta < 0 ? 'text-emerald-700' : 'text-red-600'}`}
-              >
-                {`${d.delta > 0 ? '+' : ''}${formatVnd(d.delta)}`}
-              </td>
-              <td className="px-2 py-1.5 text-right font-medium">{formatVnd(d.balance_after)}</td>
-            </tr>
-          ))}
+          {rows.map((d) => {
+            const to = docLink(d.ref_type, d.ref_id);
+            return (
+              <tr key={d.id} className="border-b border-slate-100">
+                <td className="px-2 py-1.5">{formatDateTime(d.created_at)}</td>
+                <td className="px-2 py-1.5">
+                  <div>{vi.debtKind[d.kind] ?? d.kind}</div>
+                  {d.note && <div className="text-xs text-slate-500">{d.note}</div>}
+                </td>
+                <td className="px-2 py-1.5 font-mono text-xs">
+                  {d.ref_code &&
+                    (to ? (
+                      <Link to={to} className="text-blue-700 hover:underline">
+                        {d.ref_code}
+                      </Link>
+                    ) : (
+                      d.ref_code
+                    ))}
+                </td>
+                <td
+                  className={`px-2 py-1.5 text-right ${d.delta < 0 ? 'text-emerald-700' : 'text-red-600'}`}
+                >
+                  {`${d.delta > 0 ? '+' : ''}${formatVnd(d.delta)}`}
+                </td>
+                <td className="px-2 py-1.5 text-right font-medium">{formatVnd(d.balance_after)}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
       {list.isPending && <p className="p-3 text-slate-500">{vi.catalog.common.loading}</p>}

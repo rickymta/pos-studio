@@ -209,12 +209,8 @@ function PurchaseReturnContent() {
       const r = await api.post<PurchaseReturn>('/api/v1/purchase-returns', body);
       toast.success(t.created(r.code));
       invalidateInventory(qc);
-      if (orderId && canOpenOrder) void navigate(`/purchases/${orderId}`);
-      else {
-        setLines([]);
-        setNote('');
-        setShowErrors(false);
-      }
+      qc.setQueryData(['purchase-return', r.id], r);
+      void navigate(`/purchase-returns/${r.id}`);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -243,11 +239,20 @@ function PurchaseReturnContent() {
   return (
     <div className="flex h-full flex-col gap-3 p-4">
       <div className="flex flex-wrap items-center gap-3">
-        {orderId && canOpenOrder && (
+        {orderId && canOpenOrder ? (
           <Link
             to={`/purchases/${orderId}`}
             aria-label={t.backToOrder(order.data?.code ?? '')}
             title={t.backToOrder(order.data?.code ?? '')}
+            className="rounded p-1.5 text-slate-500 hover:bg-slate-100"
+          >
+            <ArrowLeft size={16} />
+          </Link>
+        ) : (
+          <Link
+            to="/purchase-returns"
+            aria-label={vi.purchasing.returnDetail.back}
+            title={vi.purchasing.returnDetail.back}
             className="rounded p-1.5 text-slate-500 hover:bg-slate-100"
           >
             <ArrowLeft size={16} />

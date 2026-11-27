@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { ApiProvider } from '@/lib/api/hooks';
 import { vi as t } from '@/locales/vi';
 import { useSession } from '@/stores/session';
@@ -100,9 +100,16 @@ function fakeApi() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+function Where() {
+  return <div data-testid="where">{useLocation().pathname}</div>;
+}
+
 function renderPage() {
   const router = createMemoryRouter(
-    [{ path: '/purchase-returns/new', element: <PurchaseReturnPage /> }],
+    [
+      { path: '/purchase-returns/new', element: <PurchaseReturnPage /> },
+      { path: '/purchase-returns/:id', element: <Where /> },
+    ],
     { initialEntries: ['/purchase-returns/new?supplier=s1'] },
   );
   render(
@@ -151,6 +158,8 @@ describe('PurchaseReturnPage', () => {
         },
       ]),
     );
+    // Tạo xong chuyển sang trang chi tiết phiếu trả mới.
+    expect((await screen.findByTestId('where')).textContent).toBe('/purchase-returns/r1');
   });
 
   it('thiếu product.view_cost: ẩn giá, không gửi unit_price để máy chính tự lấy giá', async () => {

@@ -865,6 +865,9 @@ pub struct ExpiringLotDto {
     pub qty_milli: i64,
     /// Số ngày đến hạn; âm nếu đã hết hạn.
     pub days_left: i64,
+    pub base_unit: String,
+    /// Đơn vị bán hoặc nhập được, hệ số giảm dần.
+    pub display_units: Vec<UnitFactorDto>,
 }
 
 impl From<ExpiringLot> for ExpiringLotDto {
@@ -878,6 +881,15 @@ impl From<ExpiringLot> for ExpiringLotDto {
             expiry_date: l.expiry_date,
             qty_milli: l.qty_milli,
             days_left: l.days_left,
+            base_unit: l.base_unit,
+            display_units: l
+                .display_units
+                .into_iter()
+                .map(|u| UnitFactorDto {
+                    name: u.name,
+                    factor_milli: u.factor_milli,
+                })
+                .collect(),
         }
     }
 }

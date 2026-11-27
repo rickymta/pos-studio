@@ -17,6 +17,8 @@ const INVENTORY_KEYS = [
   'stock-ledger',
   'purchases',
   'purchase',
+  'purchase-returns',
+  'purchase-return',
 ];
 
 export function invalidateInventory(qc: QueryClient): void {

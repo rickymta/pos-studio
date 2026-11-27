@@ -141,24 +141,32 @@ pub fn list_stock(db: &Db, actor: &Actor, query: StockQuery) -> Result<Page<Stoc
         None
     };
 
-    let mut unit_stmt = conn.prepare(
-        "SELECT name, factor_milli FROM product_units WHERE product_id = ?1 \
-         AND deleted_at IS NULL AND (for_sale = 1 OR for_purchase = 1) \
-         ORDER BY factor_milli DESC, sort, id",
-    )?;
+    let mut unit_stmt = conn.prepare(DISPLAY_UNITS_SQL)?;
     let mut items = Vec::with_capacity(rows.len());
     for (mut row, _) in rows {
-        row.display_units = unit_stmt
-            .query_map([&row.product_id], |r| {
-                Ok(UnitFactor {
-                    name: r.get(0)?,
-                    factor_milli: r.get(1)?,
-                })
-            })?
-            .collect::<Result<_, _>>()?;
+        row.display_units = display_units(&mut unit_stmt, &row.product_id)?;
         items.push(row);
     }
     Ok(Page { items, next_cursor })
+}
+
+const DISPLAY_UNITS_SQL: &str = "SELECT name, factor_milli FROM product_units \
+     WHERE product_id = ?1 AND deleted_at IS NULL AND (for_sale = 1 OR for_purchase = 1) \
+     ORDER BY factor_milli DESC, sort, id";
+
+/// Đơn vị bán hoặc nhập được của một sản phẩm, hệ số giảm dần (câu lệnh `DISPLAY_UNITS_SQL`).
+fn display_units(
+    stmt: &mut rusqlite::Statement<'_>,
+    product_id: &str,
+) -> Result<Vec<UnitFactor>, CoreError> {
+    Ok(stmt
+        .query_map([product_id], |r| {
+            Ok(UnitFactor {
+                name: r.get(0)?,
+                factor_milli: r.get(1)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,6 +361,9 @@ pub struct ExpiringLot {
     pub expiry_date: String,
     pub qty_milli: i64,
     pub days_left: i64,
+    pub base_unit: String,
+    /// Đơn vị bán hoặc nhập được, hệ số giảm dần (như `StockRow::display_units`).
+    pub display_units: Vec<UnitFactor>,
 }
 
 /// Lô còn tồn sắp hết hạn trong `within_days` ngày (và đã hết hạn nếu `include_expired`),
@@ -385,7 +396,7 @@ pub fn expiring_on(
         None => settings::get(db).expiry_warning_days,
     };
     let mut stmt = db.conn().prepare(
-        "SELECT p.id, p.sku, p.name, l.id, l.lot_no, l.expiry_date, sl.qty_milli \
+        "SELECT p.id, p.sku, p.name, l.id, l.lot_no, l.expiry_date, sl.qty_milli, p.base_unit \
          FROM stock_lots sl \
          JOIN lots l ON l.id = sl.lot_id AND l.deleted_at IS NULL \
          JOIN products p ON p.id = sl.product_id AND p.deleted_at IS NULL \
@@ -401,11 +412,13 @@ pub fn expiring_on(
             r.get::<_, Option<String>>(4)?,
             r.get::<_, String>(5)?,
             r.get::<_, i64>(6)?,
+            r.get::<_, String>(7)?,
         ))
     })?;
+    let mut unit_stmt = db.conn().prepare(DISPLAY_UNITS_SQL)?;
     let mut out = Vec::new();
     for row in rows {
-        let (product_id, sku, name, lot_id, lot_no, expiry_date, qty_milli) = row?;
+        let (product_id, sku, name, lot_id, lot_no, expiry_date, qty_milli, base_unit) = row?;
         let Ok(date) = NaiveDate::parse_from_str(&expiry_date, "%Y-%m-%d") else {
             continue;
         };
@@ -413,6 +426,7 @@ pub fn expiring_on(
         if days_left > within || (days_left < 0 && !query.include_expired) {
             continue;
         }
+        let display_units = display_units(&mut unit_stmt, &product_id)?;
         out.push(ExpiringLot {
             product_id,
             sku,
@@ -422,6 +436,8 @@ pub fn expiring_on(
             expiry_date,
             qty_milli,
             days_left,
+            base_unit,
+            display_units,
         });
     }
     Ok(out)

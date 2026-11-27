@@ -20,6 +20,8 @@ export function unitsOf(row: Pick<StockRow, 'base_unit' | 'display_units'>): Qty
 export function docLink(refType?: string | null, refId?: string | null): string | null {
   if (!refId) return null;
   if (refType === 'purchase_order') return `/purchases/${refId}`;
+  // Cả phiếu trả lẫn huỷ phiếu trả đều ghi `ref_type = 'purchase_return'`, `ref_id` = id phiếu trả.
+  if (refType === 'purchase_return') return `/purchase-returns/${refId}`;
   if (refType === 'stocktake') return `/stocktakes/${refId}`;
   return null;
 }

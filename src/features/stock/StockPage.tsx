@@ -271,7 +271,7 @@ function ExpiryTab({ onOpen }: { onOpen: (id: string) => void }) {
                 <td className="px-3 py-2">{l.name}</td>
                 <td className="px-3 py-2">{l.lot_no || t.lots.noLotNo}</td>
                 <td className="px-3 py-2">{formatDay(l.expiry_date)}</td>
-                <td className="px-3 py-2 text-right">{formatQty(l.qty_milli, '').trim()}</td>
+                <td className="px-3 py-2 text-right">{formatStockQty(l.qty_milli, unitsOf(l))}</td>
                 <td className="px-3 py-2 font-medium">{vi.daysLeft(l.days_left)}</td>
               </tr>
             );

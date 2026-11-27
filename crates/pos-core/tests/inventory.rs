@@ -443,6 +443,16 @@ fn expiring_uses_setting_and_marks_expired() {
         list.iter().map(|l| l.days_left).collect::<Vec<_>>(),
         vec![10]
     );
+    // Kèm đơn vị để giao diện hiển thị số lượng như tab Tồn kho.
+    assert_eq!(list[0].base_unit, "chai");
+    assert_eq!(
+        list[0]
+            .display_units
+            .iter()
+            .map(|u| (u.name.as_str(), u.factor_milli))
+            .collect::<Vec<_>>(),
+        vec![("chai", 1000)]
+    );
     let list = expiring_on(
         &db,
         &owner,
