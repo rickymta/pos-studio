@@ -448,11 +448,21 @@ async fn revoke_pushes_device_revoked_and_closes_ws() {
     assert_eq!(expect_close(&mut ws_b).await, 4403);
     assert!(started.elapsed() < Duration::from_secs(1));
 
-    // A: chỉ device.changed, không bị đóng.
+    // A: chỉ device.changed của B (B online lúc nối, thu hồi, B offline), không bị đóng.
     let changed = expect_kind(&mut ws_a, "device.changed").await;
     assert_eq!(changed["ids"], json!([s.b.0]));
-    let quiet = tokio::time::timeout(Duration::from_millis(500), ws_a.next()).await;
-    assert!(quiet.is_err(), "A không được nhận thêm gì: {quiet:?}");
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+    while let Ok(m) = tokio::time::timeout_at(deadline, ws_a.next()).await {
+        match m {
+            Some(Ok(Message::Text(t))) => {
+                let v: Value = serde_json::from_str(t.as_str()).unwrap();
+                assert_eq!(v["kind"], "device.changed", "{v}");
+                assert_eq!(v["ids"], json!([s.b.0]), "{v}");
+            }
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+            other => panic!("A không được bị đóng: {other:?}"),
+        }
+    }
 
     // B không còn online (gỡ khỏi hub ngay sau khi đóng).
     let deadline = Instant::now() + Duration::from_secs(1);
@@ -562,6 +572,49 @@ async fn unanswered_pings_drop_connection() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     drop(ws);
+    s.handle.shutdown_and_wait(Duration::from_secs(5)).await;
+}
+
+/// Hiện diện không có trong `change_log`: hub phát `device.changed` khi thiết bị có kết nối đầu
+/// tiên / đóng kết nối cuối cùng, để trang Thiết bị cập nhật "Đang kết nối".
+#[tokio::test]
+async fn presence_changes_emit_device_changed() {
+    let s = start().await;
+    let chu_b = s.login(&s.b.1, "chu").await;
+    let ngan_a = s.login(&s.a.1, "thu_ngan").await;
+    let (mut ws_b, _) = s.open(&s.b.1, &chu_b).await;
+
+    // A nối: B nhận device.changed{[A]}; A không nhận tin hiện diện của chính nó.
+    let (mut ws_a, _) = s.open(&s.a.1, &ngan_a).await;
+    let ev = expect_kind(&mut ws_b, "device.changed").await;
+    assert_eq!(ev["ids"], json!([s.a.0.as_str()]), "{ev}");
+    assert_eq!(ev["origin_device_id"], s.a.0.as_str());
+    match tokio::time::timeout(Duration::from_millis(300), ws_a.next()).await {
+        Err(_) => {}
+        Ok(m) => panic!("A không được nhận tin nào, nhận {m:?}"),
+    }
+
+    // Kết nối thứ hai của A: không phát lại (A vẫn online).
+    let (mut ws_a2, _) = s.open(&s.a.1, &ngan_a).await;
+    let _ = ws_a2.close(None).await;
+    drop(ws_a2);
+    // A còn một kết nối: không có device.changed.
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
+    while let Ok(Some(Ok(m))) = tokio::time::timeout_at(deadline, ws_b.next()).await {
+        if let Message::Text(t) = m {
+            let v: Value = serde_json::from_str(t.as_str()).unwrap();
+            assert_ne!(v["kind"], "device.changed", "A vẫn online: {v}");
+        }
+    }
+    // Đóng kết nối cuối → B nhận device.changed{[A]}.
+    let _ = ws_a.close(None).await;
+    drop(ws_a);
+    let ev = expect_kind(&mut ws_b, "device.changed").await;
+    assert_eq!(ev["ids"], json!([s.a.0.as_str()]), "{ev}");
+    let chu = s.login(&s.ids.device_token, "chu").await;
+    let devices = s.devices(&chu).await;
+    let a = devices.iter().find(|d| d["id"] == s.a.0.as_str()).unwrap();
+    assert_eq!(a["online"], false, "{a}");
     s.handle.shutdown_and_wait(Duration::from_secs(5)).await;
 }
 

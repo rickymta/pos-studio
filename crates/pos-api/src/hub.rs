@@ -2,6 +2,10 @@
 //! mỗi closure, N5) cho mọi kết nối, giữ danh sách kết nối đang mở (thiết bị online, N19), kiểm
 //! lại phiên / thiết bị của từng kết nối và đóng mọi kết nối khi server tắt (N18).
 //!
+//! Hiện diện (online) không nằm trong DB nên không có trong `change_log`: hub tự phát
+//! `device.changed {ids:[thiết bị]}` khi một thiết bị có kết nối đã xác thực đầu tiên hoặc đóng
+//! kết nối cuối cùng, để trang Thiết bị cập nhật "Đang kết nối" (không gộp; client tự gộp 150 ms).
+//!
 //! Tác vụ kiểm lại chỉ chạy khi có kết nối đã xác thực (dựng lúc kết nối đầu tiên, tự thoát khi
 //! không còn kết nối), để `AppState` không bị giữ lại sau khi server dừng.
 
@@ -51,6 +55,8 @@ impl Default for HubConfig {
 pub(crate) struct Wire {
     /// Chỉ có với `device.revoked`: tin chỉ gửi cho các thiết bị này (rồi đóng 4403).
     pub revoked: Option<Vec<String>>,
+    /// Không gửi cho kết nối này (tin hiện diện của chính nó).
+    pub except: Option<u64>,
     pub json: String,
 }
 
@@ -161,6 +167,7 @@ impl EventHub {
             let json = self.control_json(EventKindDto::Resync, Vec::new());
             let _ = self.tx.send(Arc::new(Wire {
                 revoked: None,
+                except: None,
                 json,
             }));
         }
@@ -186,7 +193,11 @@ impl EventHub {
             };
             let json = serde_json::to_string(&dto).unwrap_or_default();
             // Không có ai nghe thì `send` lỗi: bỏ qua.
-            let _ = self.tx.send(Arc::new(Wire { revoked, json }));
+            let _ = self.tx.send(Arc::new(Wire {
+                revoked,
+                except: None,
+                json,
+            }));
         }
         if revalidate {
             self.revalidate_soon();
@@ -200,6 +211,25 @@ impl EventHub {
     /// hub tắt.
     pub async fn store_changed(&self) {
         self.store_changed.notified().await;
+    }
+
+    /// Thiết bị `device_id` vừa online / offline: `device.changed` cho mọi kết nối trừ `except`.
+    /// Không kích hoạt kiểm lại phiên (không có gì trong DB đổi).
+    fn publish_presence(&self, device_id: &str, except: Option<u64>) {
+        let json = serde_json::to_string(&EventDto {
+            kind: EventKindDto::DeviceChanged,
+            ids: vec![device_id.to_string()],
+            truncated: false,
+            seq: self.last_seq(),
+            origin_device_id: Some(device_id.to_string()),
+            at: now_iso(),
+        })
+        .unwrap_or_default();
+        let _ = self.tx.send(Arc::new(Wire {
+            revoked: None,
+            except,
+            json,
+        }));
     }
 
     /// JSON của một tin điều khiển (`heartbeat`, `resync`, `server.shutdown`, ...).
@@ -292,26 +322,51 @@ impl EventHub {
         })
     }
 
-    /// Đánh dấu kết nối `id` đã xác thực. Trả `true` khi người gọi phải dựng tác vụ kiểm lại
-    /// (chưa có tác vụ nào chạy).
+    /// Đánh dấu kết nối `id` đã xác thực (kết nối đầu tiên của thiết bị thì phát `device.changed`
+    /// cho các kết nối khác). Trả `true` khi người gọi phải dựng tác vụ kiểm lại (chưa có tác vụ
+    /// nào chạy).
     pub(crate) fn authenticated(&self, id: u64, device_id: String, session_hash: String) -> bool {
         let mut reg = self.lock();
+        let first = !reg
+            .conns
+            .values()
+            .any(|c| c.device_id.as_deref() == Some(device_id.as_str()));
+        let mut came_online = None;
         if let Some(c) = reg.conns.get_mut(&id) {
+            if first {
+                came_online = Some(device_id.clone());
+            }
             c.device_id = Some(device_id);
             c.session_hash = Some(session_hash);
         }
-        if reg.closed || reg.worker_running {
-            return false;
+        let closed = reg.closed;
+        let spawn = !closed && !reg.worker_running;
+        if spawn {
+            reg.worker_running = true;
         }
-        reg.worker_running = true;
-        true
+        drop(reg);
+        if let Some(d) = came_online.filter(|_| !closed) {
+            self.publish_presence(&d, Some(id));
+        }
+        spawn
     }
 
     pub(crate) fn unregister(&self, id: u64) {
         let mut reg = self.lock();
-        reg.conns.remove(&id);
+        let removed = reg.conns.remove(&id);
         let empty = reg.conns.is_empty();
+        // Kết nối đã xác thực cuối cùng của thiết bị vừa đóng: thiết bị offline.
+        let went_offline = removed.and_then(|c| c.device_id).filter(|d| {
+            !reg.closed
+                && !reg
+                    .conns
+                    .values()
+                    .any(|c| c.device_id.as_deref() == Some(d.as_str()))
+        });
         drop(reg);
+        if let Some(d) = went_offline {
+            self.publish_presence(&d, None);
+        }
         if empty {
             self.emptied.notify_waiters();
             // Tác vụ kiểm lại thức dậy để tự thoát.

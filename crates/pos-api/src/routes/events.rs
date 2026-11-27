@@ -332,6 +332,9 @@ impl Connection {
                 }
                 m = reg.events.recv() => match m {
                     Ok(wire) => {
+                        if wire.except == Some(reg.id) {
+                            continue;
+                        }
                         if let Some(revoked) = &wire.revoked {
                             // `device.revoked` chỉ cho đúng thiết bị bị thu hồi.
                             if revoked.iter().any(|d| d == &device_id) {
