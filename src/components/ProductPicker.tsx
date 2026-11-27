@@ -24,7 +24,7 @@ interface ProductPickerProps {
   onPick: (hit: PickHit) => void;
   /** `sale`: màn bán hàng; mã gõ tay + Enter cũng chuyển thẳng cho `onScan` (mã cân không có
    *  trong bảng mã vạch). */
-  mode: 'purchase' | 'stocktake' | 'sale';
+  mode: 'purchase' | 'stocktake' | 'sale' | 'lookup';
   /**
    * Có thì mã quét được chuyển thẳng cho nơi gọi (vd. `POST .../scans`), không tự tra mã.
    * Trả `false` (có thể qua Promise) nghĩa là mã không có: ô tìm báo "không tìm thấy" hoặc chọn
@@ -35,6 +35,13 @@ interface ProductPickerProps {
   disabled?: boolean;
   inputRef?: Ref<HTMLInputElement>;
   className?: string;
+  /** `lg`: ô và dòng gợi ý cao hơn cho màn cảm ứng (điện thoại). Mặc định `md`. */
+  size?: 'md' | 'lg';
+  /**
+   * Nghe máy quét giả lập bàn phím (mặc định có). Tắt khi màn đã có bộ nghe riêng (vd. `ScanBar`
+   * của điện thoại), để một lần quét không bị xử lý hai lần.
+   */
+  scanner?: boolean;
 }
 
 const LIMIT = 20;
@@ -49,7 +56,10 @@ export function ProductPicker({
   disabled,
   inputRef,
   className,
+  size = 'md',
+  scanner = true,
 }: ProductPickerProps) {
+  const lg = size === 'lg';
   const api = useApi();
   const listId = useId();
   const [text, setText] = useState('');
@@ -122,7 +132,7 @@ export function ProductPicker({
       reset();
       void lookup(code);
     },
-    { enabled: !disabled },
+    { enabled: !disabled && scanner },
   );
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
@@ -154,7 +164,10 @@ export function ProductPicker({
   const optionId = (i: number) => `${listId}-${i}`;
   return (
     <div className={`relative ${className ?? ''}`}>
-      <Search size={14} className="absolute top-2.5 left-2.5 text-slate-400" />
+      <Search
+        size={lg ? 18 : 14}
+        className={`absolute left-2.5 text-slate-400 ${lg ? 'top-3.5' : 'top-2.5'}`}
+      />
       <input
         ref={inputRef}
         type="search"
@@ -175,7 +188,7 @@ export function ProductPicker({
         onKeyDown={onKeyDown}
         onBlur={() => setOpen(false)}
         onFocus={() => setOpen(true)}
-        className={`${inputCls} pl-8`}
+        className={`${inputCls} ${lg ? 'min-h-11 rounded-lg pl-9 text-base' : 'pl-8'}`}
       />
       {shown && (
         <div className="absolute z-30 mt-1 w-full overflow-hidden rounded border border-slate-200 bg-white shadow-lg">
@@ -193,12 +206,18 @@ export function ProductPicker({
                     pick({ product_id: p.id });
                   }}
                   onMouseEnter={() => setActive(i)}
-                  className={`flex cursor-pointer items-center gap-3 px-3 py-2 ${
+                  className={`flex cursor-pointer items-center gap-3 px-3 ${lg ? 'min-h-12 py-2.5' : 'py-2'} ${
                     i === idx ? 'bg-blue-50' : ''
                   }`}
                 >
-                  <span className="w-24 shrink-0 font-mono text-xs text-slate-500">{p.sku}</span>
-                  <span className="truncate">{p.name}</span>
+                  <span
+                    className={`shrink-0 font-mono text-xs text-slate-500 ${lg ? 'w-20' : 'w-24'}`}
+                  >
+                    {p.sku}
+                  </span>
+                  <span className={lg ? 'min-w-0 flex-1 truncate text-base' : 'truncate'}>
+                    {p.name}
+                  </span>
                   <span className="ml-auto shrink-0 text-slate-400">{p.base_unit}</span>
                 </li>
               ))}

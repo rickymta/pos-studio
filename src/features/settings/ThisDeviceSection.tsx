@@ -24,8 +24,11 @@ function hasPendingTabs(): boolean {
  * Mục "Thiết bị này" trong Cài đặt: tên, loại, chế độ, địa chỉ máy chính (quầy phụ), bản ứng dụng.
  * Quầy phụ + quyền `system.devices` có "Quên máy chính" (N16): xoá token, địa chỉ, hoá đơn chờ
  * (`pos.tabs.v1`, vì chứa id hàng của cửa hàng cũ, N21) và phiên, về màn chọn chế độ.
+ *
+ * `compact`: dùng trong trang "Tài khoản và thiết bị" của điện thoại (rộng hết màn, cột nhãn hẹp,
+ * địa chỉ dài tự xuống dòng).
  */
-export function ThisDeviceSection() {
+export function ThisDeviceSection({ compact = false }: { compact?: boolean } = {}) {
   const api = useApi();
   const control = useApiControl();
   const baseUrl = useBaseUrl();
@@ -64,19 +67,22 @@ export function ThisDeviceSection() {
   ];
 
   return (
-    <div className="max-w-lg space-y-3 rounded-lg bg-white p-5 shadow-sm">
-      <dl className="grid grid-cols-[10rem_1fr] gap-y-1">
+    <div className={`space-y-3 rounded-lg bg-white shadow-sm ${compact ? 'p-4' : 'max-w-lg p-5'}`}>
+      {compact && <h2 className="font-semibold">{t.title}</h2>}
+      <dl
+        className={`grid gap-y-1 ${compact ? 'grid-cols-[8.5rem_1fr] gap-x-2' : 'grid-cols-[10rem_1fr]'}`}
+      >
         {rows.map(([k, v]) => (
           <div key={k} className="contents">
             <dt className="text-slate-500">{k}</dt>
-            <dd>{v}</dd>
+            <dd className={compact ? 'min-w-0 break-all' : undefined}>{v}</dd>
           </div>
         ))}
       </dl>
       {counter && canForget && (
         <button
           type="button"
-          className={`${btnSecondary} border-red-300 text-red-700`}
+          className={`${btnSecondary} border-red-300 text-red-700 ${compact ? 'min-h-11 w-full' : ''}`}
           onClick={() => setConfirm({ tabs: hasPendingTabs() })}
         >
           {t.forget}

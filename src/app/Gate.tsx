@@ -20,12 +20,15 @@ import { isClientMode } from '@/lib/native';
 import type { ConnectionInfo } from '@/lib/native';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
+import { createMobileRouter } from './mobileRouter';
 import { createAppRouter } from './router';
 
 type Health = components['schemas']['HealthResponse'];
 
-function Authed() {
-  const router = useMemo(() => createAppRouter(), []);
+/** Giao diện sau đăng nhập; điện thoại có router riêng, chọn theo chế độ thiết bị (A13). */
+function Authed({ mode }: { mode: ConnectionInfo['mode'] }) {
+  const mobile = mode === 'mobile';
+  const router = useMemo(() => (mobile ? createMobileRouter() : createAppRouter()), [mobile]);
   const sessionToken = useSession((s) => s.sessionToken);
   return (
     <>
@@ -95,5 +98,5 @@ export function Gate({ conn }: { conn: Pick<ConnectionInfo, 'mode' | 'store_id'>
     return <PairPage storeName={h.store_name} storeId={h.store_id} serverUrl={baseUrl} />;
   }
   if (!hasSession) return <LoginPage />;
-  return <Authed />;
+  return <Authed mode={conn.mode} />;
 }

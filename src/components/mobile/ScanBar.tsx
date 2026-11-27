@@ -23,6 +23,8 @@ export interface ScanBarProps {
   /** Thẻ hiện trong lớp phủ camera (mã vừa quét). */
   overlay?: ReactNode;
   placeholder?: string;
+  /** Chữ trên nút gửi của ô nhập tay (mặc định "Thêm"). */
+  submitLabel?: string;
 }
 
 /**
@@ -37,6 +39,7 @@ export function ScanBar({
   hint,
   overlay,
   placeholder,
+  submitLabel,
 }: ScanBarProps) {
   const [camera, setCamera] = useState(false);
   useBarcodeScanner((code) => void onCode(code, 'keyboard'), { enabled: !disabled && !camera });
@@ -59,6 +62,7 @@ export function ScanBar({
         onQr={onQr}
         disabled={disabled}
         placeholder={placeholder}
+        submitLabel={submitLabel}
       />
       {camera && (
         <CameraScanner
