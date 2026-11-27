@@ -16,6 +16,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::routing::{get, patch, post, put};
+use pos_core::auth::devices;
 use pos_core::db::Db;
 use pos_core::error::CoreError;
 use tokio::sync::oneshot;
@@ -735,6 +736,34 @@ impl ServerHandle {
             Ok(Err(e)) => eprintln!("[pos-api] không đóng được DB khi tắt: {e}"),
             Err(e) => eprintln!("[pos-api] không đóng được DB khi tắt: {e}"),
         }
+    }
+
+    /// Token thiết bị máy chính cho vỏ ứng dụng (N3), chạy **trong tiến trình** (không có route
+    /// HTTP tương ứng): chưa setup → `None`; `saved` là token máy chính còn hiệu lực → trả
+    /// nguyên; không có hoặc sai → cấp lại token cho đúng thiết bị máy chính cũ (cùng
+    /// `device_id`, nên cấu hình máy in `printer.<device_id>` và ca đang mở vẫn còn).
+    /// Trả `(device_id, device_token, store_id)`.
+    pub async fn ensure_main_token(
+        &self,
+        saved: Option<&str>,
+    ) -> Result<Option<(String, String, String)>, BoxError> {
+        let saved = saved.map(str::to_owned);
+        let found = self
+            .state
+            .db(move |db| {
+                let Some(store_id) = db.store_id() else {
+                    return Ok(None);
+                };
+                if let Some(token) = saved
+                    && let Some(device_id) = devices::main_device_for_token(db, &token)
+                {
+                    return Ok(Some((device_id, token, store_id)));
+                }
+                let (device_id, token) = devices::reissue_main_token(db, now_ms())?;
+                Ok(Some((device_id, token, store_id)))
+            })
+            .await?;
+        Ok(found)
     }
 
     /// Tay cầm DB của server đang chạy (chỉ để test).

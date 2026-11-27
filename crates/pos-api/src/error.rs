@@ -91,6 +91,14 @@ impl ApiError {
     }
 }
 
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.0.code, self.0.message)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
 fn status_of(e: &CoreError) -> StatusCode {
     match e {
         CoreError::ValidationFailed { .. } | CoreError::ImageInvalid => StatusCode::BAD_REQUEST,

@@ -498,17 +498,22 @@ pub fn reissue_main_token(db: &mut Db, now_ms: i64) -> Result<(String, String), 
 
 /// `true` khi `token` là token của thiết bị máy chính chưa thu hồi.
 pub fn check_main_token(db: &Db, token: &str) -> bool {
+    main_device_for_token(db, token).is_some()
+}
+
+/// Id thiết bị máy chính (chưa thu hồi) có token `token`; `None` khi token không phải của
+/// máy chính.
+pub fn main_device_for_token(db: &Db, token: &str) -> Option<String> {
     db.conn()
         .query_row(
-            "SELECT 1 FROM devices WHERE token_hash = ?1 AND kind = 'main' \
+            "SELECT id FROM devices WHERE token_hash = ?1 AND kind = 'main' \
              AND revoked_at IS NULL AND deleted_at IS NULL",
             [sha256_hex(token)],
-            |_| Ok(()),
+            |r| r.get(0),
         )
         .optional()
         .ok()
         .flatten()
-        .is_some()
 }
 
 /// Ghi hiện diện (bảng cục bộ `device_presence`): lần cuối thấy, IP, bản ứng dụng (cắt còn

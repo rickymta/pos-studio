@@ -435,3 +435,102 @@ async fn cors_allows_app_version_header() {
         .to_ascii_lowercase();
     assert!(allowed.contains("x-pos-app-version"), "{allowed}");
 }
+
+fn server_config(dir: &std::path::Path) -> pos_api::ServerConfig {
+    pos_api::ServerConfig {
+        data_dir: dir.to_path_buf(),
+        bind: "127.0.0.1:0".parse().unwrap(),
+        advertise: false,
+    }
+}
+
+async fn login_status(router: &axum::Router, device_token: &str) -> StatusCode {
+    send(
+        router,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(json!({"username": "chu", "password": SEED_PASSWORD})),
+        &[v1(), ("x-device-token", device_token.to_string())],
+    )
+    .await
+    .0
+}
+
+#[tokio::test]
+async fn ensure_main_token_before_setup_is_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = pos_api::serve(server_config(dir.path())).await.unwrap();
+    assert_eq!(server.ensure_main_token(None).await.unwrap(), None);
+    assert_eq!(server.ensure_main_token(Some("rác")).await.unwrap(), None);
+    server
+        .shutdown_and_wait(std::time::Duration::from_secs(2))
+        .await;
+}
+
+#[tokio::test]
+async fn ensure_main_token_keeps_valid_and_reissues_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (db, ids) = pos_core::testing::seeded_db_at(&dir.path().join("pos.db"));
+    drop(db);
+    let server = pos_api::serve(server_config(dir.path())).await.unwrap();
+    let router = server.router_for_test();
+
+    // Token đã lưu còn hợp lệ → trả nguyên, không cấp lại.
+    let kept = server
+        .ensure_main_token(Some(&ids.device_token))
+        .await
+        .unwrap()
+        .expect("đã setup");
+    assert_eq!(
+        kept,
+        (
+            ids.device_id.clone(),
+            ids.device_token.clone(),
+            ids.store_id.clone()
+        )
+    );
+    assert_eq!(
+        login_status(&router, &ids.device_token).await,
+        StatusCode::OK
+    );
+
+    // Mất token → cấp lại cho đúng thiết bị máy chính cũ; token seed hết dùng.
+    let (device_id, token, store_id) = server.ensure_main_token(None).await.unwrap().unwrap();
+    assert_eq!(device_id, ids.device_id);
+    assert_eq!(store_id, ids.store_id);
+    assert_ne!(token, ids.device_token);
+    assert_eq!(
+        login_status(&router, &ids.device_token).await,
+        StatusCode::UNAUTHORIZED,
+        "token cũ hết dùng"
+    );
+    assert_eq!(login_status(&router, &token).await, StatusCode::OK);
+
+    // Token rác → cấp token mới, vẫn cùng thiết bị.
+    let (again_id, again, _) = server
+        .ensure_main_token(Some("rác"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again_id, ids.device_id);
+    assert_ne!(again, token);
+    assert_eq!(login_status(&router, &again).await, StatusCode::OK);
+
+    // Token của quầy phụ không phải token máy chính → cấp lại token máy chính, quầy vẫn dùng được.
+    let (_, counter_token) = {
+        let db = server.db_for_test();
+        let mut guard = db.lock().unwrap();
+        pos_core::testing::add_paired_device(&mut guard, "Quầy 1")
+    };
+    let (main_id, main_token, _) = server
+        .ensure_main_token(Some(&counter_token))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(main_id, ids.device_id);
+    assert_ne!(main_token, counter_token);
+    assert_eq!(login_status(&router, &counter_token).await, StatusCode::OK);
+    server
+        .shutdown_and_wait(std::time::Duration::from_secs(2))
+        .await;
+}

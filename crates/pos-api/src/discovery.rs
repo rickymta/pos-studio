@@ -25,8 +25,8 @@ pub struct Advert {
     pub port: u16,
 }
 
-/// Một máy chính tìm thấy qua mDNS.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Một máy chính tìm thấy qua mDNS (vỏ Tauri trả nguyên cho giao diện).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct DiscoveredServer {
     pub instance: String,
     pub store_id: Option<String>,
