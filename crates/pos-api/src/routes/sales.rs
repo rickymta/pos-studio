@@ -1,14 +1,18 @@
-//! Bán hàng: cài đặt bán hàng (các task sau thêm tra hàng bán).
+//! Bán hàng: cài đặt bán hàng, tra hàng bán.
 
 use axum::Json;
 use axum::extract::State;
 use pos_core::auth::Permission;
+use pos_core::error::CoreError;
+use pos_core::sales::lookup::{self as sale_lookup, LookupKey};
 use pos_core::sales::settings;
+use serde::Deserialize;
+use utoipa::IntoParams;
 
 use crate::AppState;
-use crate::dto::SalesSettingsDto;
+use crate::dto::{SaleLookupDto, SalesSettingsDto};
 use crate::error::{ApiError, ErrorBody};
-use crate::extract::{ApiJson, Auth};
+use crate::extract::{ApiJson, ApiQuery, Auth};
 
 /// Cài đặt bán hàng (mã cân, VietQR, hoá đơn in, bán vượt tồn). Cần quyền `sale.sell` (màn bán
 /// hàng cần mã cân và tài khoản VietQR) hoặc `system.settings`.
@@ -56,4 +60,58 @@ pub async fn put_settings(
         .db(move |db| settings::update(db, &actor, req.into()))
         .await?;
     Ok(Json(s.into()))
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SaleLookupQuery {
+    /// Mã vạch hoặc mã cân (dùng `code` hoặc `product_id`, không dùng cả hai).
+    pub code: Option<String>,
+    /// ID sản phẩm (chọn từ ô tìm kiếm).
+    pub product_id: Option<String>,
+    /// Đơn vị bán, đi cùng `product_id`; vắng = đơn vị mặc định bán.
+    pub unit_id: Option<String>,
+}
+
+/// Tra hàng bán theo mã vạch, mã cân, hoặc `product_id` (+ `unit_id`); cần quyền `sale.sell`.
+/// Mã vạch thật được ưu tiên hơn mã cân. Hàng ngừng kinh doanh (field `product_id`) và đơn vị
+/// không bán (field `unit_id`) bị từ chối; mã lạ trả 404.
+#[utoipa::path(
+    get,
+    path = "/api/v1/sales/lookup",
+    tag = "sales",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    params(SaleLookupQuery),
+    responses(
+        (status = 200, body = SaleLookupDto),
+        (status = 400, body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+    )
+)]
+pub async fn lookup(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+    ApiQuery(q): ApiQuery<SaleLookupQuery>,
+) -> Result<Json<SaleLookupDto>, ApiError> {
+    let hit = state
+        .db(move |db| {
+            let key = match (q.code.as_deref(), q.product_id.as_deref()) {
+                (Some(code), None) if q.unit_id.is_none() => LookupKey::Code(code),
+                (None, Some(product_id)) => LookupKey::Product {
+                    product_id,
+                    unit_id: q.unit_id.as_deref(),
+                },
+                _ => {
+                    return Err(CoreError::validation(
+                        "code",
+                        "cần đúng một trong code hoặc product_id (unit_id chỉ đi cùng product_id)",
+                    ));
+                }
+            };
+            sale_lookup::lookup(db, &actor, key)
+        })
+        .await?;
+    Ok(Json(hit.into()))
 }

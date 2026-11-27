@@ -25,6 +25,7 @@ use pos_core::purchasing::returns::{
     PurchaseReturn, RefundMethod, ReturnLine, ReturnStatus, ReturnSummary,
 };
 use pos_core::purchasing::supplier_debt::DebtEntry;
+use pos_core::sales::lookup::{SaleLookup, SaleUnit, ScaleLine};
 use pos_core::sales::settings::{
     ReceiptSettings, SalesSettings, ScaleSettings, ScaleValueKind, VietQrSettings,
 };
@@ -2143,6 +2144,92 @@ impl From<SalesSettingsDto> for SalesSettings {
                 show_barcode: s.receipt.show_barcode,
                 show_transfer_qr: s.receipt.show_transfer_qr,
             },
+        }
+    }
+}
+
+// ===== Tra hàng bán =====
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SaleUnitDto {
+    pub unit_id: String,
+    pub name: String,
+    pub factor_milli: i64,
+    pub sale_price: i64,
+    pub is_default_sale: bool,
+}
+
+impl From<SaleUnit> for SaleUnitDto {
+    fn from(u: SaleUnit) -> Self {
+        SaleUnitDto {
+            unit_id: u.unit_id,
+            name: u.name,
+            factor_milli: u.factor_milli,
+            sale_price: u.sale_price,
+            is_default_sale: u.is_default_sale,
+        }
+    }
+}
+
+/// Phần đọc từ tem cân.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScaleLineDto {
+    /// Mã cân đã chuẩn hoá; gửi lại khi thanh toán.
+    pub code: String,
+    /// Số lượng theo đơn vị cơ bản × 1000.
+    pub qty_milli: i64,
+    /// Thành tiền in trên tem (chỉ khi tem ghi giá).
+    pub amount: Option<i64>,
+}
+
+impl From<ScaleLine> for ScaleLineDto {
+    fn from(l: ScaleLine) -> Self {
+        ScaleLineDto {
+            code: l.code,
+            qty_milli: l.qty_milli,
+            amount: l.amount,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SaleLookupDto {
+    pub product_id: String,
+    pub sku: String,
+    pub name: String,
+    pub base_unit: String,
+    pub track_lot: bool,
+    pub is_weighed: bool,
+    /// Đơn vị tìm thấy (theo mã vạch, đơn vị cơ bản của hàng cân, hoặc đơn vị mặc định bán).
+    pub unit: SaleUnitDto,
+    /// Mọi đơn vị dùng để bán.
+    pub units: Vec<SaleUnitDto>,
+    /// Tổng tồn theo đơn vị cơ bản × 1000 (có thể âm).
+    pub stock_qty_milli: i64,
+    /// Tồn bán được (trừ lô hết hạn khi cài đặt chặn bán hàng hết hạn).
+    pub sellable_qty_milli: i64,
+    pub expired_qty_milli: i64,
+    pub primary_image_id: Option<String>,
+    /// Chỉ có khi tra bằng mã cân.
+    pub scale: Option<ScaleLineDto>,
+}
+
+impl From<SaleLookup> for SaleLookupDto {
+    fn from(l: SaleLookup) -> Self {
+        SaleLookupDto {
+            product_id: l.product_id,
+            sku: l.sku,
+            name: l.name,
+            base_unit: l.base_unit,
+            track_lot: l.track_lot,
+            is_weighed: l.is_weighed,
+            unit: l.unit.into(),
+            units: l.units.into_iter().map(Into::into).collect(),
+            stock_qty_milli: l.stock_qty_milli,
+            sellable_qty_milli: l.sellable_qty_milli,
+            expired_qty_milli: l.expired_qty_milli,
+            primary_image_id: l.primary_image_id,
+            scale: l.scale.map(Into::into),
         }
     }
 }

@@ -1,5 +1,6 @@
 //! Máy chủ POS Studio chạy độc lập:
-//! `pos-server --data-dir <dir> [--port 47615] [--print-openapi] [--seed-demo [--force]]`.
+//! `pos-server --data-dir <dir> [--port 47615] [--print-openapi]
+//! [--seed-demo [--force] [--perf-products <n>]]`.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -11,11 +12,11 @@ use pos_core::auth::session::{Credential, authenticate, login, logout};
 use pos_core::auth::setup::{SetupInput, setup_store};
 use pos_core::auth::users::{NewUser, create_user};
 use pos_core::db::Db;
-use pos_core::import::{ImportReport, load_sample};
+use pos_core::import::{ImportReport, commit_bytes, load_sample, perf_xlsx};
 
 const DEFAULT_PORT: u16 = 47615;
 const USAGE: &str = "Cách dùng: pos-server --data-dir <dir> [--port 47615] [--print-openapi] \
-                     [--seed-demo [--force]]";
+                     [--seed-demo [--force] [--perf-products <n>]]";
 
 /// Mật khẩu dev của các tài khoản demo do `--seed-demo` tạo.
 const DEMO_PASSWORD: &str = "matkhau123";
@@ -27,6 +28,8 @@ struct Args {
     print_openapi: bool,
     seed_demo: bool,
     force: bool,
+    /// Số hàng thử hiệu năng nạp thêm sau dữ liệu mẫu (`--perf-products`), tối đa 20.000.
+    perf_products: Option<usize>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -36,6 +39,7 @@ fn parse_args() -> Result<Args, String> {
         print_openapi: false,
         seed_demo: false,
         force: false,
+        perf_products: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -53,11 +57,25 @@ fn parse_args() -> Result<Args, String> {
             "--print-openapi" => args.print_openapi = true,
             "--seed-demo" => args.seed_demo = true,
             "--force" => args.force = true,
+            "--perf-products" => {
+                let n: usize = it
+                    .next()
+                    .ok_or("--perf-products cần một giá trị")?
+                    .parse()
+                    .map_err(|_| "--perf-products phải là số nguyên dương")?;
+                if !(1..=20_000).contains(&n) {
+                    return Err("--perf-products từ 1 đến 20000".into());
+                }
+                args.perf_products = Some(n);
+            }
             other => return Err(format!("tham số không hợp lệ: {other}")),
         }
     }
     if args.force && !args.seed_demo {
         return Err("--force chỉ dùng cùng --seed-demo".into());
+    }
+    if args.perf_products.is_some() && !args.seed_demo {
+        return Err("--perf-products chỉ dùng cùng --seed-demo".into());
     }
     Ok(args)
 }
@@ -87,8 +105,13 @@ fn wipe_data_dir(dir: &Path) -> std::io::Result<()> {
 const DEV_DEVICE_TOKEN_FILE: &str = "device-token.txt";
 
 /// Tạo thư mục dữ liệu demo: cửa hàng "Tạp hoá Mẫu", chủ `chu`, `thu_ngan`, `thu_kho`, rồi nạp
-/// dữ liệu mẫu bằng actor của chủ.
-fn seed_demo(dir: &Path, force: bool) -> Result<ImportReport, String> {
+/// dữ liệu mẫu bằng actor của chủ; có `perf_products` thì nạp thêm chừng ấy hàng thử hiệu năng
+/// ([`perf_xlsx`]).
+fn seed_demo(
+    dir: &Path,
+    force: bool,
+    perf_products: Option<usize>,
+) -> Result<ImportReport, String> {
     let db_path = dir.join("pos.db");
     if db_path.exists() {
         if !force {
@@ -101,7 +124,7 @@ fn seed_demo(dir: &Path, force: bool) -> Result<ImportReport, String> {
     }
     std::fs::create_dir_all(dir.join("images"))
         .map_err(|e| format!("không tạo được thư mục dữ liệu: {e}"))?;
-    let result = populate_demo(dir, &db_path);
+    let result = populate_demo(dir, &db_path, perf_products);
     if result.is_err() {
         // Không để lại pos.db dở dang (lần sau phải dùng --force, máy chủ dev chạy trên CSDL thiếu).
         // CSDL đã đóng khi `populate_demo` trả về nên xoá được cả trên Windows.
@@ -110,7 +133,11 @@ fn seed_demo(dir: &Path, force: bool) -> Result<ImportReport, String> {
     result
 }
 
-fn populate_demo(dir: &Path, db_path: &Path) -> Result<ImportReport, String> {
+fn populate_demo(
+    dir: &Path,
+    db_path: &Path,
+    perf_products: Option<usize>,
+) -> Result<ImportReport, String> {
     let fail = |what: &str, e: pos_core::error::CoreError| format!("{what}: {e}");
     let mut db = Db::open(db_path).map_err(|e| fail("không mở được CSDL", e))?;
     let setup = setup_store(
@@ -170,7 +197,24 @@ fn populate_demo(dir: &Path, db_path: &Path) -> Result<ImportReport, String> {
 
     let report = load_sample(&mut db, &owner, chrono::Local::now().date_naive())
         .map_err(|e| fail("không nạp được dữ liệu mẫu", e))?;
+    check_report("dữ liệu mẫu", &report)?;
+    if let Some(n) = perf_products {
+        let perf = commit_bytes(&mut db, &owner, &perf_xlsx(n))
+            .map_err(|e| fail("không nạp được hàng thử hiệu năng", e))?;
+        check_report("hàng thử hiệu năng", &perf)?;
+        println!(
+            "Đã nạp thêm {} hàng thử hiệu năng",
+            perf.counts.products_created
+        );
+    }
     logout(&mut db, &session.session_token).map_err(|e| fail("không đăng xuất được", e))?;
+    std::fs::write(dir.join(DEV_DEVICE_TOKEN_FILE), &setup.device_token)
+        .map_err(|e| format!("không ghi được token thiết bị: {e}"))?;
+    Ok(report)
+}
+
+/// Lỗi kèm tối đa 20 dòng lỗi đầu nếu file nhập `what` không nạp được.
+fn check_report(what: &str, report: &ImportReport) -> Result<(), String> {
     if !report.ok {
         let lines: Vec<String> = report
             .errors
@@ -187,13 +231,11 @@ fn populate_demo(dir: &Path, db_path: &Path) -> Result<ImportReport, String> {
             })
             .collect();
         return Err(format!(
-            "dữ liệu mẫu có lỗi, không nạp được:\n{}",
+            "{what} có lỗi, không nạp được:\n{}",
             lines.join("\n")
         ));
     }
-    std::fs::write(dir.join(DEV_DEVICE_TOKEN_FILE), &setup.device_token)
-        .map_err(|e| format!("không ghi được token thiết bị: {e}"))?;
-    Ok(report)
+    Ok(())
 }
 
 fn print_seed_summary(dir: &Path, r: &ImportReport) {
@@ -242,7 +284,7 @@ async fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     if args.seed_demo {
-        return match seed_demo(&data_dir, args.force) {
+        return match seed_demo(&data_dir, args.force, args.perf_products) {
             Ok(report) => {
                 print_seed_summary(&data_dir, &report);
                 ExitCode::SUCCESS

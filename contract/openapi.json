@@ -4038,6 +4038,103 @@
         ]
       }
     },
+    "/api/v1/sales/lookup": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Tra hàng bán theo mã vạch, mã cân, hoặc `product_id` (+ `unit_id`); cần quyền `sale.sell`.\nMã vạch thật được ưu tiên hơn mã cân. Hàng ngừng kinh doanh (field `product_id`) và đơn vị\nkhông bán (field `unit_id`) bị từ chối; mã lạ trả 404.",
+        "operationId": "lookup",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "Mã vạch hoặc mã cân (dùng `code` hoặc `product_id`, không dùng cả hai).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "product_id",
+            "in": "query",
+            "description": "ID sản phẩm (chọn từ ô tìm kiếm).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "unit_id",
+            "in": "query",
+            "description": "Đơn vị bán, đi cùng `product_id`; vắng = đơn vị mặc định bán.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleLookupDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/settings/inventory": {
       "get": {
         "tags": [
@@ -9045,6 +9142,113 @@
           }
         }
       },
+      "SaleLookupDto": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "sku",
+          "name",
+          "base_unit",
+          "track_lot",
+          "is_weighed",
+          "unit",
+          "units",
+          "stock_qty_milli",
+          "sellable_qty_milli",
+          "expired_qty_milli"
+        ],
+        "properties": {
+          "base_unit": {
+            "type": "string"
+          },
+          "expired_qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "is_weighed": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "primary_image_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "scale": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScaleLineDto",
+                "description": "Chỉ có khi tra bằng mã cân."
+              }
+            ]
+          },
+          "sellable_qty_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tồn bán được (trừ lô hết hạn khi cài đặt chặn bán hàng hết hạn)."
+          },
+          "sku": {
+            "type": "string"
+          },
+          "stock_qty_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tổng tồn theo đơn vị cơ bản × 1000 (có thể âm)."
+          },
+          "track_lot": {
+            "type": "boolean"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/SaleUnitDto",
+            "description": "Đơn vị tìm thấy (theo mã vạch, đơn vị cơ bản của hàng cân, hoặc đơn vị mặc định bán)."
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaleUnitDto"
+            },
+            "description": "Mọi đơn vị dùng để bán."
+          }
+        }
+      },
+      "SaleUnitDto": {
+        "type": "object",
+        "required": [
+          "unit_id",
+          "name",
+          "factor_milli",
+          "sale_price",
+          "is_default_sale"
+        ],
+        "properties": {
+          "factor_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "is_default_sale": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sale_price": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unit_id": {
+            "type": "string"
+          }
+        }
+      },
       "SalesSettingsDto": {
         "type": "object",
         "required": [
@@ -9073,6 +9277,33 @@
                 "description": "Không có = chưa cấu hình VietQR."
               }
             ]
+          }
+        }
+      },
+      "ScaleLineDto": {
+        "type": "object",
+        "description": "Phần đọc từ tem cân.",
+        "required": [
+          "code",
+          "qty_milli"
+        ],
+        "properties": {
+          "amount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Thành tiền in trên tem (chỉ khi tem ghi giá)."
+          },
+          "code": {
+            "type": "string",
+            "description": "Mã cân đã chuẩn hoá; gửi lại khi thanh toán."
+          },
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số lượng theo đơn vị cơ bản × 1000."
           }
         }
       },

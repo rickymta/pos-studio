@@ -16,7 +16,7 @@ use crate::error::CoreError;
 
 pub use export::export_products_xlsx;
 pub use read::{ParsedWorkbook, parse};
-pub use sample::{load_sample, sample_xlsx};
+pub use sample::{load_sample, perf_xlsx, sample_xlsx};
 
 /// Kích thước tối đa của file nhập (10 MB).
 pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;

@@ -750,6 +750,27 @@ export interface paths {
     patch: operations['update'];
     trace?: never;
   };
+  '/api/v1/sales/lookup': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Tra hàng bán theo mã vạch, mã cân, hoặc `product_id` (+ `unit_id`); cần quyền `sale.sell`.
+     *     Mã vạch thật được ưu tiên hơn mã cân. Hàng ngừng kinh doanh (field `product_id`) và đơn vị
+     *     không bán (field `unit_id`) bị từ chối; mã lạ trả 404.
+     */
+    get: operations['lookup'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/settings/inventory': {
     parameters: {
       query?: never;
@@ -2000,12 +2021,62 @@ export interface components {
       name: string;
       permissions: components['schemas']['PermissionGrantDto'][];
     };
+    SaleLookupDto: {
+      base_unit: string;
+      /** Format: int64 */
+      expired_qty_milli: number;
+      is_weighed: boolean;
+      name: string;
+      primary_image_id?: string | null;
+      product_id: string;
+      scale?: null | components['schemas']['ScaleLineDto'];
+      /**
+       * Format: int64
+       * @description Tồn bán được (trừ lô hết hạn khi cài đặt chặn bán hàng hết hạn).
+       */
+      sellable_qty_milli: number;
+      sku: string;
+      /**
+       * Format: int64
+       * @description Tổng tồn theo đơn vị cơ bản × 1000 (có thể âm).
+       */
+      stock_qty_milli: number;
+      track_lot: boolean;
+      /** @description Đơn vị tìm thấy (theo mã vạch, đơn vị cơ bản của hàng cân, hoặc đơn vị mặc định bán). */
+      unit: components['schemas']['SaleUnitDto'];
+      /** @description Mọi đơn vị dùng để bán. */
+      units: components['schemas']['SaleUnitDto'][];
+    };
+    SaleUnitDto: {
+      /** Format: int64 */
+      factor_milli: number;
+      is_default_sale: boolean;
+      name: string;
+      /** Format: int64 */
+      sale_price: number;
+      unit_id: string;
+    };
     SalesSettingsDto: {
       /** @description Cho phép bán vượt tồn (người bán còn cần quyền `sale.sell_out_of_stock`). */
       allow_sell_beyond_stock: boolean;
       receipt: components['schemas']['ReceiptSettingsDto'];
       scale: components['schemas']['ScaleSettingsDto'];
       vietqr?: null | components['schemas']['VietQrSettingsDto'];
+    };
+    /** @description Phần đọc từ tem cân. */
+    ScaleLineDto: {
+      /**
+       * Format: int64
+       * @description Thành tiền in trên tem (chỉ khi tem ghi giá).
+       */
+      amount?: number | null;
+      /** @description Mã cân đã chuẩn hoá; gửi lại khi thanh toán. */
+      code: string;
+      /**
+       * Format: int64
+       * @description Số lượng theo đơn vị cơ bản × 1000.
+       */
+      qty_milli: number;
     };
     ScaleSettingsDto: {
       enabled: boolean;
@@ -5011,6 +5082,64 @@ export interface operations {
       };
       /** @description BUILTIN_ROLE_LOCKED */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  lookup: {
+    parameters: {
+      query?: {
+        /** @description Mã vạch hoặc mã cân (dùng `code` hoặc `product_id`, không dùng cả hai). */
+        code?: string;
+        /** @description ID sản phẩm (chọn từ ô tìm kiếm). */
+        product_id?: string;
+        /** @description Đơn vị bán, đi cùng `product_id`; vắng = đơn vị mặc định bán. */
+        unit_id?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SaleLookupDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
         headers: {
           [name: string]: unknown;
         };

@@ -172,6 +172,7 @@ impl Modify for SecuritySchemes {
         routes::stock::put_settings,
         routes::sales::get_settings,
         routes::sales::put_settings,
+        routes::sales::lookup,
         routes::purchases::list,
         routes::purchases::create,
         routes::purchases::get,
@@ -272,6 +273,9 @@ impl Modify for SecuritySchemes {
         dto::VietQrSettingsDto,
         dto::ReceiptSettingsDto,
         dto::SalesSettingsDto,
+        dto::SaleUnitDto,
+        dto::ScaleLineDto,
+        dto::SaleLookupDto,
         dto::PayMethodDto,
         dto::PurchaseStatusDto,
         dto::PurchaseLineDto,
@@ -457,6 +461,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/settings/sales",
             get(sales::get_settings).put(sales::put_settings),
         )
+        .route("/api/v1/sales/lookup", get(sales::lookup))
         .route(
             "/api/v1/purchases",
             get(purchases::list).post(purchases::create),

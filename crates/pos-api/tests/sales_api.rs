@@ -271,3 +271,146 @@ async fn customer_endpoints() {
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+fn product_body(name: &str, barcode: &str, active: bool) -> serde_json::Value {
+    json!({
+        "name": name,
+        "base_unit": "chai",
+        "active": active,
+        "units": [{
+            "name": "chai",
+            "factor_milli": 1000,
+            "sale_price": 10000,
+            "last_purchase_price": 7000,
+            "for_purchase": true,
+            "for_sale": true,
+            "is_default_purchase": true,
+            "is_default_sale": true,
+            "barcodes": [barcode],
+        }],
+    })
+}
+
+#[tokio::test]
+async fn sale_lookup_endpoint() {
+    let app = TestApp::new();
+    let chu = app.login("chu").await;
+    let ngan = app.login("thu_ngan").await;
+    let kho = app.login("thu_kho").await;
+
+    let (status, p) = app
+        .call(
+            Method::POST,
+            "/api/v1/products",
+            Some(product_body("Nước suối", "8930000000011", true)),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    let product_id = p["id"].as_str().unwrap().to_string();
+    // Ảnh chính: ghi thẳng một dòng `product_images` (luồng tải ảnh có test riêng).
+    {
+        let db = app.db.lock().unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO product_images(id, store_id, created_at, updated_at, row_version, \
+                 updated_by_device, product_id, file_name, sort) \
+                 VALUES ('img-1', 's', 't', 't', 'v', 'd', ?1, 'img-1.webp', 0)",
+                [&product_id],
+            )
+            .unwrap();
+    }
+
+    let (status, body) = app
+        .call(
+            Method::GET,
+            "/api/v1/sales/lookup?code=8930000000011",
+            None,
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["product_id"], product_id.as_str());
+    assert_eq!(body["primary_image_id"], "img-1");
+    assert_eq!(body["unit"]["name"], "chai");
+    assert_eq!(body["unit"]["sale_price"], 10000);
+    assert_eq!(body["units"].as_array().unwrap().len(), 1);
+    assert_eq!(body["stock_qty_milli"], 0);
+    assert_eq!(body["scale"], serde_json::Value::Null);
+    assert!(body.get("cost_value").is_none());
+
+    let unit_id = body["unit"]["unit_id"].as_str().unwrap().to_string();
+    let (status, by_id) = app
+        .call(
+            Method::GET,
+            &format!("/api/v1/sales/lookup?product_id={product_id}&unit_id={unit_id}"),
+            None,
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{by_id}");
+    assert_eq!(by_id["unit"]["unit_id"], unit_id.as_str());
+
+    let (status, body) = app
+        .call(
+            Method::GET,
+            "/api/v1/sales/lookup?code=8930000000099",
+            None,
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    let (status, _) = app
+        .call(
+            Method::POST,
+            "/api/v1/products",
+            Some(product_body("Bánh cũ", "8930000000028", false)),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, body) = app
+        .call(
+            Method::GET,
+            "/api/v1/sales/lookup?code=8930000000028",
+            None,
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["details"]["field"], "product_id");
+
+    // Mã cân (mặc định tiền tố 20–29) không có hàng cân PLU 00123.
+    let (status, body) = app
+        .call(
+            Method::GET,
+            "/api/v1/sales/lookup?code=2000123012346",
+            None,
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["details"]["field"], "code");
+
+    for bad in [
+        "/api/v1/sales/lookup",
+        "/api/v1/sales/lookup?code=1&product_id=2",
+        "/api/v1/sales/lookup?code=1&unit_id=2",
+    ] {
+        let (status, body) = app.call(Method::GET, bad, None, Some(&ngan)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+        assert_eq!(body["details"]["field"], "code");
+    }
+
+    let (status, body) = app
+        .call(
+            Method::GET,
+            "/api/v1/sales/lookup?code=8930000000011",
+            None,
+            Some(&kho),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["details"]["permission"], "sale.sell");
+}
