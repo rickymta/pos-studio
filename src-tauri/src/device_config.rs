@@ -78,7 +78,12 @@ pub fn validate_server_url(raw: Option<&str>) -> Result<String, &'static str> {
     }
     let (host, port) = if let Some(v6) = rest.strip_prefix('[') {
         let (host, after) = v6.split_once(']').ok_or(INVALID_SERVER_URL)?;
-        (host, after.strip_prefix(':'))
+        // Sau `]` chỉ được rỗng hoặc `:port` (chặn `http://[::1]junk`).
+        let port = match after {
+            "" => None,
+            _ => Some(after.strip_prefix(':').ok_or(INVALID_SERVER_URL)?),
+        };
+        (host, port)
     } else {
         match rest.split_once(':') {
             Some((host, port)) => (host, Some(port)),
@@ -135,6 +140,32 @@ mod tests {
         ] {
             assert_eq!(validate_server_url(bad), Err(INVALID_SERVER_URL), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn validate_server_url_rejects_junk_after_ipv6() {
+        for bad in [
+            "http://[::1]junk",
+            "http://[::1]:",
+            "http://[]",
+            "http://[]:47615",
+            "http://[::1]:0",
+            "http://[::1",
+        ] {
+            assert_eq!(
+                validate_server_url(Some(bad)),
+                Err(INVALID_SERVER_URL),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            validate_server_url(Some("http://[::1]")).as_deref(),
+            Ok("http://[::1]")
+        );
+        assert_eq!(
+            validate_server_url(Some("http://[fe80::1]:47615")).as_deref(),
+            Ok("http://[fe80::1]:47615")
+        );
     }
 
     #[test]

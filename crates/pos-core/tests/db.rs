@@ -735,3 +735,23 @@ fn shifts_allow_one_open_shift_per_device() {
     let err = insert("c", None).unwrap_err().to_string();
     assert!(err.contains("UNIQUE"), "{err}");
 }
+
+#[test]
+fn close_releases_file_and_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pos.db");
+    let mut db = Db::open(&path).unwrap();
+    let version = db.schema_version();
+    assert!(!db.is_closed());
+    db.close().unwrap();
+    assert!(db.is_closed());
+    db.close().expect("đóng lần hai không làm gì");
+    assert!(db.is_closed());
+    // File không còn bị mở (Windows không cho đổi tên file đang mở).
+    let moved = dir.path().join("pos.db.bak");
+    std::fs::rename(&path, &moved).expect("đổi tên được sau close");
+    std::fs::rename(&moved, &path).unwrap();
+    drop(db);
+    let db = Db::open(&path).unwrap();
+    assert_eq!(db.schema_version(), version);
+}

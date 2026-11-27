@@ -470,6 +470,7 @@ async fn login_verifies_without_holding_db_mutex() {
     let state = pos_api::AppState {
         db: std::sync::Arc::clone(&app.db),
         data_dir: app.data_dir.path().to_path_buf(),
+        closing: Default::default(),
     };
     let cred = Credential::Password(SEED_PASSWORD.into());
     let (token, begin_cred) = (app.ids.device_token.clone(), cred.clone());

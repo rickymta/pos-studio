@@ -28,10 +28,7 @@ pub struct TestApp {
 }
 
 pub fn router_for(db: Db) -> Router {
-    build_router(AppState {
-        db: Arc::new(Mutex::new(db)),
-        data_dir: std::env::temp_dir(),
-    })
+    build_router(AppState::new(db, std::env::temp_dir()))
 }
 
 /// Gửi một request với đúng các header cho trước; trả mã trạng thái và JSON (hoặc `Null`).
@@ -104,14 +101,12 @@ pub async fn send_from(
 impl TestApp {
     pub fn new() -> TestApp {
         let (db, ids) = seeded_db();
-        let shared = Arc::new(Mutex::new(db));
         let data_dir = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir_all(data_dir.path().join("images")).expect("images dir");
+        let state = AppState::new(db, data_dir.path().to_path_buf());
+        let shared = Arc::clone(&state.db);
         TestApp {
-            router: build_router(AppState {
-                db: Arc::clone(&shared),
-                data_dir: data_dir.path().to_path_buf(),
-            }),
+            router: build_router(state),
             data_dir,
             db: shared,
             ids,

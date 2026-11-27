@@ -7,6 +7,7 @@ pub mod routes;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -31,24 +32,44 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 pub struct AppState {
     pub db: Arc<Mutex<Db>>,
     pub data_dir: PathBuf,
+    /// Bật khi server đang tắt: request mới vào [`AppState::db`] nhận 503 `SERVER_SHUTTING_DOWN`.
+    pub closing: Arc<AtomicBool>,
 }
 
 impl AppState {
+    pub fn new(db: Db, data_dir: PathBuf) -> AppState {
+        AppState {
+            db: Arc::new(Mutex::new(db)),
+            data_dir,
+            closing: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
     /// Chạy `f` trên luồng chặn với quyền độc quyền trên DB (SQLite đồng bộ).
+    /// Server đang tắt (hoặc DB đã đóng) thì trả 503 `SERVER_SHUTTING_DOWN`, không gọi `f`.
     pub async fn db<T, F>(&self, f: F) -> Result<T, ApiError>
     where
         T: Send + 'static,
         F: FnOnce(&mut Db) -> Result<T, CoreError> + Send + 'static,
     {
+        if self.closing.load(Ordering::SeqCst) {
+            return Err(ApiError::shutting_down());
+        }
         let db = Arc::clone(&self.db);
+        let closing = Arc::clone(&self.closing);
         let joined = tokio::task::spawn_blocking(move || {
             // Mutex bị nhiễm độc chỉ khi một lần ghi đã panic; transaction đã rollback nên dùng tiếp được.
             let mut guard = db.lock().unwrap_or_else(|e| e.into_inner());
-            f(&mut guard)
+            // Request đã chờ khoá trong lúc server bắt đầu tắt: không chạm DB nữa.
+            if closing.load(Ordering::SeqCst) || guard.is_closed() {
+                return None;
+            }
+            Some(f(&mut guard))
         })
         .await;
         match joined {
-            Ok(result) => result.map_err(ApiError::from),
+            Ok(Some(result)) => result.map_err(ApiError::from),
+            Ok(None) => Err(ApiError::shutting_down()),
             Err(e) => Err(ApiError::internal(&e.to_string())),
         }
     }
@@ -598,19 +619,55 @@ pub struct ServerHandle {
     /// Gửi tín hiệu (hoặc drop) để dừng server êm.
     pub shutdown: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
+    state: AppState,
 }
 
 impl ServerHandle {
-    /// Dừng êm và đợi server xong (DB đã được nhả); quá `timeout` thì huỷ cứng tác vụ.
+    /// Dừng server và **luôn** đóng file DB trước khi trả về:
+    /// 1. bật `closing` (request mới nhận 503 `SERVER_SHUTTING_DOWN`);
+    /// 2. dừng êm, chờ tối đa `timeout`, quá thì huỷ cứng tác vụ serve;
+    /// 3. lấy khoá DB (closure đang chạy dở phải xong trước) rồi `Db::close()`. Quá thêm
+    ///    `timeout` mà chưa lấy được khoá thì ghi `SERVER_STOP_TIMEOUT` và vẫn chờ tiếp, để
+    ///    lần mở lại cùng thư mục / đổi tên `pos.db` không gặp file còn bị giữ.
     pub async fn shutdown_and_wait(self, timeout: std::time::Duration) {
         let Self {
-            shutdown, mut task, ..
+            shutdown,
+            mut task,
+            state,
+            ..
         } = self;
+        state.closing.store(true, Ordering::SeqCst);
         let _ = shutdown.send(());
         if tokio::time::timeout(timeout, &mut task).await.is_err() {
             task.abort();
             let _ = task.await;
         }
+        let db = Arc::clone(&state.db);
+        let mut closer = tokio::task::spawn_blocking(move || {
+            let mut guard = db.lock().unwrap_or_else(|e| e.into_inner());
+            guard.close()
+        });
+        let closed = match tokio::time::timeout(timeout, &mut closer).await {
+            Ok(joined) => joined,
+            Err(_) => {
+                eprintln!(
+                    "[pos-api] SERVER_STOP_TIMEOUT: một request còn giữ DB sau {} ms, chờ nó xong để đóng DB",
+                    timeout.as_millis()
+                );
+                closer.await
+            }
+        };
+        match closed {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => eprintln!("[pos-api] không đóng được DB khi tắt: {e}"),
+            Err(e) => eprintln!("[pos-api] không đóng được DB khi tắt: {e}"),
+        }
+    }
+
+    /// Tay cầm DB của server đang chạy (chỉ để test).
+    #[doc(hidden)]
+    pub fn db_for_test(&self) -> Arc<Mutex<Db>> {
+        Arc::clone(&self.state.db)
     }
 }
 
@@ -618,14 +675,11 @@ impl ServerHandle {
 pub async fn serve(config: ServerConfig) -> Result<ServerHandle, BoxError> {
     std::fs::create_dir_all(config.data_dir.join("images"))?;
     let db = Db::open(&config.data_dir.join("pos.db"))?;
-    let state = AppState {
-        db: Arc::new(Mutex::new(db)),
-        data_dir: config.data_dir,
-    };
+    let state = AppState::new(db, config.data_dir);
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     let local_addr = listener.local_addr()?;
     let (shutdown, rx) = oneshot::channel::<()>();
-    let app = build_router(state);
+    let app = build_router(state.clone());
     let task = tokio::spawn(async move {
         let served = axum::serve(
             listener,
@@ -643,5 +697,6 @@ pub async fn serve(config: ServerConfig) -> Result<ServerHandle, BoxError> {
         local_addr,
         shutdown,
         task,
+        state,
     })
 }

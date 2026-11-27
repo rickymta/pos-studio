@@ -12,6 +12,8 @@ use crate::API_VERSION;
 
 /// Mã lỗi riêng của tầng API (không có trong `CoreError`).
 pub const API_VERSION_MISMATCH: &str = "API_VERSION_MISMATCH";
+/// Server đang tắt (503); client thử lại sau.
+pub const SERVER_SHUTTING_DOWN: &str = "SERVER_SHUTTING_DOWN";
 
 /// Thân phản hồi lỗi chung của mọi endpoint.
 #[derive(Debug, Serialize, ToSchema)]
@@ -57,6 +59,14 @@ impl ApiError {
         );
         e.0.details = Some(json!({"server": API_VERSION}));
         e
+    }
+
+    pub fn shutting_down() -> ApiError {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            SERVER_SHUTTING_DOWN,
+            "Máy chính đang tắt. Vui lòng thử lại sau.",
+        )
     }
 
     pub fn not_found() -> ApiError {

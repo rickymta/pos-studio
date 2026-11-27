@@ -26,6 +26,7 @@ pub struct Db {
     hlc: Hlc,
     wall_override: Option<i64>,
     store_id: Option<String>,
+    closed: bool,
 }
 
 /// Dấu thời gian cho một dòng ghi: `now` (UTC, mili-giây), `row_version` (HLC), `device_id`.
@@ -100,7 +101,30 @@ impl Db {
             hlc,
             wall_override: None,
             store_id,
+            closed: false,
         })
+    }
+
+    /// Đóng kết nối file (nhả `pos.db`, `-wal`, `-shm`) để tắt server không giữ file.
+    /// Kết nối được thay bằng một CSDL bộ nhớ **trống** (không migration), nên mọi lệnh sau
+    /// đó đều lỗi; tầng gọi phải kiểm [`Db::is_closed`] trước. Gọi lần hai không làm gì.
+    /// SQLite báo bận khi đóng thì trả lỗi và giữ nguyên kết nối cũ.
+    pub fn close(&mut self) -> Result<(), CoreError> {
+        if self.closed {
+            return Ok(());
+        }
+        let old = std::mem::replace(&mut self.conn, Connection::open_in_memory()?);
+        if let Err((conn, e)) = old.close() {
+            self.conn = conn;
+            return Err(e.into());
+        }
+        self.closed = true;
+        Ok(())
+    }
+
+    /// `true` sau khi [`Db::close`] thành công.
+    pub fn is_closed(&self) -> bool {
+        self.closed
     }
 
     pub fn conn(&self) -> &Connection {
