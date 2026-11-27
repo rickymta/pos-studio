@@ -17,6 +17,7 @@ use pos_core::catalog::products::{Product, ProductInput, ProductUnitInput};
 use pos_core::catalog::search::{BarcodeHit, ProductListItem};
 use pos_core::catalog::suppliers::Supplier;
 use pos_core::error::CoreError;
+use pos_core::events::EventKind;
 use pos_core::import::ImportReport;
 use pos_core::inventory::ledger::BalanceMismatch;
 use pos_core::inventory::settings::InventorySettings;
@@ -307,6 +308,142 @@ impl From<Paired> for PairResponse {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RenameDeviceRequest {
     pub name: String,
+}
+
+/// Loại tin trên WebSocket `/api/v1/events`: sự kiện miền (sinh từ `change_log`) và các tin
+/// điều khiển chỉ có ở WS (`heartbeat`, `resync`, `server.shutdown`, `session.revoked`,
+/// `ready`, `error`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub enum EventKindDto {
+    #[serde(rename = "product.changed")]
+    ProductChanged,
+    #[serde(rename = "price.changed")]
+    PriceChanged,
+    #[serde(rename = "stock.changed")]
+    StockChanged,
+    #[serde(rename = "catalog.changed")]
+    CatalogChanged,
+    #[serde(rename = "supplier.changed")]
+    SupplierChanged,
+    #[serde(rename = "purchase.changed")]
+    PurchaseChanged,
+    #[serde(rename = "stocktake.changed")]
+    StocktakeChanged,
+    #[serde(rename = "invoice.changed")]
+    InvoiceChanged,
+    #[serde(rename = "sale_return.changed")]
+    SaleReturnChanged,
+    #[serde(rename = "customer.changed")]
+    CustomerChanged,
+    #[serde(rename = "shift.changed")]
+    ShiftChanged,
+    #[serde(rename = "cash.changed")]
+    CashChanged,
+    #[serde(rename = "settings.changed")]
+    SettingsChanged,
+    #[serde(rename = "user.changed")]
+    UserChanged,
+    #[serde(rename = "device.changed")]
+    DeviceChanged,
+    #[serde(rename = "device.revoked")]
+    DeviceRevoked,
+    #[serde(rename = "heartbeat")]
+    Heartbeat,
+    #[serde(rename = "resync")]
+    Resync,
+    #[serde(rename = "server.shutdown")]
+    ServerShutdown,
+    #[serde(rename = "session.revoked")]
+    SessionRevoked,
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "error")]
+    Error,
+}
+
+impl From<EventKind> for EventKindDto {
+    fn from(k: EventKind) -> Self {
+        match k {
+            EventKind::ProductChanged => EventKindDto::ProductChanged,
+            EventKind::PriceChanged => EventKindDto::PriceChanged,
+            EventKind::StockChanged => EventKindDto::StockChanged,
+            EventKind::CatalogChanged => EventKindDto::CatalogChanged,
+            EventKind::SupplierChanged => EventKindDto::SupplierChanged,
+            EventKind::PurchaseChanged => EventKindDto::PurchaseChanged,
+            EventKind::StocktakeChanged => EventKindDto::StocktakeChanged,
+            EventKind::InvoiceChanged => EventKindDto::InvoiceChanged,
+            EventKind::SaleReturnChanged => EventKindDto::SaleReturnChanged,
+            EventKind::CustomerChanged => EventKindDto::CustomerChanged,
+            EventKind::ShiftChanged => EventKindDto::ShiftChanged,
+            EventKind::CashChanged => EventKindDto::CashChanged,
+            EventKind::SettingsChanged => EventKindDto::SettingsChanged,
+            EventKind::UserChanged => EventKindDto::UserChanged,
+            EventKind::DeviceChanged => EventKindDto::DeviceChanged,
+            EventKind::DeviceRevoked => EventKindDto::DeviceRevoked,
+        }
+    }
+}
+
+/// Một tin sự kiện trên WebSocket. Không mang dữ liệu: client tự gọi lại API theo quyền của
+/// mình. Tin điều khiển (`heartbeat`, `resync`, ...) có `ids` rỗng và `origin_device_id` null.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EventDto {
+    pub kind: EventKindDto,
+    /// Id thực thể bị đổi (tối đa 200; `settings.changed` mang **khoá** cài đặt).
+    pub ids: Vec<String>,
+    /// `true` khi quá nhiều id: làm mới cả loại.
+    pub truncated: bool,
+    /// `seq` `change_log` lớn nhất của sự kiện (tin điều khiển: `seq` mới nhất máy chính biết).
+    pub seq: i64,
+    /// Thiết bị gây ra thay đổi.
+    pub origin_device_id: Option<String>,
+    /// Lúc máy chính phát tin (ISO-8601 UTC).
+    pub at: String,
+}
+
+/// Tin đầu tiên client gửi (trong 5 giây sau khi nối), mang token thiết bị và token phiên
+/// (không bao giờ đặt token trong URL).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WsHelloTypeDto {
+    Hello,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WsHelloDto {
+    #[serde(rename = "type")]
+    pub msg_type: WsHelloTypeDto,
+    pub device_token: String,
+    pub session_token: String,
+    /// Bản ứng dụng client (vd. `0.1.0`), ghi vào hiện diện thiết bị.
+    #[serde(default)]
+    pub app_version: Option<String>,
+    /// `seq` cuối client đã thấy (để dành cho M7; hiện server không phát lại).
+    #[serde(default)]
+    pub last_seq: Option<i64>,
+}
+
+/// Trả lời `hello` hợp lệ: kết nối đã được nhận, từ đây server đẩy sự kiện.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WsReadyDto {
+    /// Luôn là `ready`.
+    pub kind: EventKindDto,
+    pub device_id: String,
+    pub server_app_version: String,
+    /// `seq` `change_log` mới nhất lúc nhận kết nối.
+    pub seq: i64,
+}
+
+/// Lỗi bắt tay (hiện chỉ có `API_VERSION_MISMATCH`, đi kèm mã đóng 4409).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WsErrorDto {
+    /// Luôn là `error`.
+    pub kind: EventKindDto,
+    pub code: String,
+    pub message: String,
+    /// Với `API_VERSION_MISMATCH`: `{server, server_app_version}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

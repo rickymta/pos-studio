@@ -5,6 +5,7 @@ pub mod cash_entries;
 pub mod categories;
 pub mod customers;
 pub mod devices;
+pub mod events;
 pub mod health;
 pub mod images;
 pub mod imports;

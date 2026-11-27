@@ -3,6 +3,7 @@
 pub mod dto;
 pub mod error;
 pub mod extract;
+pub mod hub;
 pub mod routes;
 
 use std::net::SocketAddr;
@@ -22,6 +23,7 @@ use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder
 use utoipa::{Modify, OpenApi};
 
 use crate::error::ApiError;
+use crate::hub::{EventHub, HubConfig};
 
 /// Phiên bản giao thức API; client gửi qua header `X-Pos-Api-Version`.
 pub const API_VERSION: &str = "1";
@@ -34,19 +36,29 @@ pub struct AppState {
     pub data_dir: PathBuf,
     /// Bật khi server đang tắt: request mới vào [`AppState::db`] nhận 503 `SERVER_SHUTTING_DOWN`.
     pub closing: Arc<AtomicBool>,
+    /// Hub sự kiện WebSocket.
+    pub hub: Arc<EventHub>,
 }
 
 impl AppState {
     pub fn new(db: Db, data_dir: PathBuf) -> AppState {
+        AppState::with_hub(db, data_dir, HubConfig::default())
+    }
+
+    /// Như [`AppState::new`] với thông số hub cho trước (test rút ngắn heartbeat, ...).
+    pub fn with_hub(db: Db, data_dir: PathBuf, hub: HubConfig) -> AppState {
         AppState {
             db: Arc::new(Mutex::new(db)),
             data_dir,
             closing: Arc::new(AtomicBool::new(false)),
+            hub: Arc::new(EventHub::with_config(hub)),
         }
     }
 
     /// Chạy `f` trên luồng chặn với quyền độc quyền trên DB (SQLite đồng bộ).
     /// Server đang tắt (hoặc DB đã đóng) thì trả 503 `SERVER_SHUTTING_DOWN`, không gọi `f`.
+    /// Sự kiện miền của các lần ghi trong `f` (hộp thư của `Db`) được lấy ngay trong lúc giữ
+    /// khoá rồi phát lên hub sau khi nhả khoá, kể cả khi `f` lỗi sau một lần ghi đã commit.
     pub async fn db<T, F>(&self, f: F) -> Result<T, ApiError>
     where
         T: Send + 'static,
@@ -64,11 +76,17 @@ impl AppState {
             if closing.load(Ordering::SeqCst) || guard.is_closed() {
                 return None;
             }
-            Some(f(&mut guard))
+            let result = f(&mut guard);
+            let events = guard.take_events();
+            let overflowed = guard.take_overflowed();
+            Some((result, events, overflowed))
         })
         .await;
         match joined {
-            Ok(Some(result)) => result.map_err(ApiError::from),
+            Ok(Some((result, events, overflowed))) => {
+                self.hub.publish(events, overflowed);
+                result.map_err(ApiError::from)
+            }
             Ok(None) => Err(ApiError::shutting_down()),
             Err(e) => Err(ApiError::internal(&e.to_string())),
         }
@@ -148,6 +166,7 @@ impl Modify for SecuritySchemes {
         routes::devices::list,
         routes::devices::rename,
         routes::devices::revoke,
+        routes::events::events,
         routes::users::list,
         routes::users::create,
         routes::users::update,
@@ -266,6 +285,12 @@ impl Modify for SecuritySchemes {
         dto::PairRequest,
         dto::PairResponse,
         dto::RenameDeviceRequest,
+        dto::EventKindDto,
+        dto::EventDto,
+        dto::WsHelloTypeDto,
+        dto::WsHelloDto,
+        dto::WsReadyDto,
+        dto::WsErrorDto,
         dto::UserDto,
         dto::CreateUserRequest,
         dto::UpdateUserRequest,
@@ -438,9 +463,9 @@ async fn not_found() -> ApiError {
 
 pub fn build_router(state: AppState) -> Router {
     use routes::{
-        auth, cash_entries, categories, customers, devices, health, images, imports, industries,
-        invoices, products, purchase_returns, purchases, roles, sale_returns, sales, setup, shifts,
-        stock, stocktakes, store, supplier_debt, suppliers, users,
+        auth, cash_entries, categories, customers, devices, events, health, images, imports,
+        industries, invoices, products, purchase_returns, purchases, roles, sale_returns, sales,
+        setup, shifts, stock, stocktakes, store, supplier_debt, suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -460,6 +485,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/devices/pair", post(devices::pair))
         .route("/api/v1/devices/{id}", patch(devices::rename))
         .route("/api/v1/devices/{id}/revoke", post(devices::revoke))
+        .route("/api/v1/events", get(events::events))
         .route("/api/v1/users", get(users::list).post(users::create))
         .route("/api/v1/users/{id}", patch(users::update))
         .route("/api/v1/users/{id}/password", put(users::set_password))
@@ -652,8 +678,9 @@ pub struct ServerHandle {
 impl ServerHandle {
     /// Dừng server và **luôn** đóng file DB trước khi trả về:
     /// 1. bật `closing` (request mới nhận 503 `SERVER_SHUTTING_DOWN`);
-    /// 2. dừng êm, chờ tối đa `timeout`, quá thì huỷ cứng tác vụ serve;
-    /// 3. lấy khoá DB (closure đang chạy dở phải xong trước) rồi `Db::close()`. Quá thêm
+    /// 2. gửi `server.shutdown` cho mọi WebSocket và đóng chúng (1001), chờ tối đa `timeout`;
+    /// 3. dừng êm, chờ tối đa `timeout`, quá thì huỷ cứng tác vụ serve;
+    /// 4. lấy khoá DB (closure đang chạy dở phải xong trước) rồi `Db::close()`. Quá thêm
     ///    `timeout` mà chưa lấy được khoá thì ghi `SERVER_STOP_TIMEOUT` và vẫn chờ tiếp, để
     ///    lần mở lại cùng thư mục / đổi tên `pos.db` không gặp file còn bị giữ.
     pub async fn shutdown_and_wait(self, timeout: std::time::Duration) {
@@ -664,6 +691,9 @@ impl ServerHandle {
             ..
         } = self;
         state.closing.store(true, Ordering::SeqCst);
+        // WebSocket sống mãi: đóng trước, để dừng êm không phải chờ chúng.
+        state.hub.shutdown();
+        state.hub.wait_idle(timeout).await;
         let _ = shutdown.send(());
         if tokio::time::timeout(timeout, &mut task).await.is_err() {
             task.abort();
@@ -696,13 +726,35 @@ impl ServerHandle {
     pub fn db_for_test(&self) -> Arc<Mutex<Db>> {
         Arc::clone(&self.state.db)
     }
+
+    /// Router dùng chung `AppState` (DB, hub) với server đang chạy (chỉ để test gọi HTTP bằng
+    /// `oneshot` trong lúc WebSocket nối vào server thật).
+    #[doc(hidden)]
+    pub fn router_for_test(&self) -> Router {
+        build_router(self.state.clone())
+    }
+
+    /// Hub sự kiện của server đang chạy (chỉ để test).
+    #[doc(hidden)]
+    pub fn hub_for_test(&self) -> Arc<EventHub> {
+        Arc::clone(&self.state.hub)
+    }
 }
 
 /// Mở `<data_dir>/pos.db`, tạo `<data_dir>/images/`, lắng nghe và phục vụ trong nền.
 pub async fn serve(config: ServerConfig) -> Result<ServerHandle, BoxError> {
+    serve_with_hub(config, HubConfig::default()).await
+}
+
+/// Như [`serve`] với thông số hub cho trước (test rút ngắn heartbeat, kênh nhỏ, ...).
+#[doc(hidden)]
+pub async fn serve_with_hub(
+    config: ServerConfig,
+    hub: HubConfig,
+) -> Result<ServerHandle, BoxError> {
     std::fs::create_dir_all(config.data_dir.join("images"))?;
     let db = Db::open(&config.data_dir.join("pos.db"))?;
-    let state = AppState::new(db, config.data_dir);
+    let state = AppState::with_hub(db, config.data_dir, hub);
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     let local_addr = listener.local_addr()?;
     let (shutdown, rx) = oneshot::channel::<()>();

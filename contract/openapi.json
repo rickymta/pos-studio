@@ -1683,6 +1683,41 @@
         ]
       }
     },
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Kênh sự kiện WebSocket. Nâng cấp luôn được nhận; client gửi `WsHelloDto` trong 5 giây đầu,\nserver trả `WsReadyDto` rồi đẩy `EventDto` (kể cả `heartbeat` mỗi 10 giây; WS Ping mỗi 15\ngiây, 2 Ping không có Pong thì đóng). Lỗi bắt tay: tin `WsErrorDto` / `EventDto`\n(`session.revoked`, `device.revoked`) rồi đóng với mã 4400 (hello quá hạn / hỏng), 4401\n(thiết bị lạ, phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4409 (`api_version` khác),\n1001 (máy chính tắt, kèm `server.shutdown`). Client chậm nhận `resync` (làm mới toàn bộ).\nPhiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401\nhoặc `device.revoked` + 4403.",
+        "operationId": "events",
+        "parameters": [
+          {
+            "name": "api_version",
+            "in": "query",
+            "description": "Phiên bản API của client, hiện là \"1\" (khác thì đóng 4409).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Nâng cấp WebSocket"
+          },
+          "400": {
+            "description": "Không phải request nâng cấp WebSocket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/exports/products.xlsx": {
       "get": {
         "tags": [
@@ -9260,6 +9295,77 @@
           }
         }
       },
+      "EventDto": {
+        "type": "object",
+        "description": "Một tin sự kiện trên WebSocket. Không mang dữ liệu: client tự gọi lại API theo quyền của\nmình. Tin điều khiển (`heartbeat`, `resync`, ...) có `ids` rỗng và `origin_device_id` null.",
+        "required": [
+          "kind",
+          "ids",
+          "truncated",
+          "seq",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "Lúc máy chính phát tin (ISO-8601 UTC)."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Id thực thể bị đổi (tối đa 200; `settings.changed` mang **khoá** cài đặt)."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EventKindDto"
+          },
+          "origin_device_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Thiết bị gây ra thay đổi."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`seq` `change_log` lớn nhất của sự kiện (tin điều khiển: `seq` mới nhất máy chính biết)."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "`true` khi quá nhiều id: làm mới cả loại."
+          }
+        }
+      },
+      "EventKindDto": {
+        "type": "string",
+        "description": "Loại tin trên WebSocket `/api/v1/events`: sự kiện miền (sinh từ `change_log`) và các tin\nđiều khiển chỉ có ở WS (`heartbeat`, `resync`, `server.shutdown`, `session.revoked`,\n`ready`, `error`).",
+        "enum": [
+          "product.changed",
+          "price.changed",
+          "stock.changed",
+          "catalog.changed",
+          "supplier.changed",
+          "purchase.changed",
+          "stocktake.changed",
+          "invoice.changed",
+          "sale_return.changed",
+          "customer.changed",
+          "shift.changed",
+          "cash.changed",
+          "settings.changed",
+          "user.changed",
+          "device.changed",
+          "device.revoked",
+          "heartbeat",
+          "resync",
+          "server.shutdown",
+          "session.revoked",
+          "ready",
+          "error"
+        ]
+      },
       "ExpiringLotDto": {
         "type": "object",
         "required": [
@@ -13085,6 +13191,98 @@
           "bank_bin": {
             "type": "string",
             "description": "Mã BIN ngân hàng, đúng 6 chữ số."
+          }
+        }
+      },
+      "WsErrorDto": {
+        "type": "object",
+        "description": "Lỗi bắt tay (hiện chỉ có `API_VERSION_MISMATCH`, đi kèm mã đóng 4409).",
+        "required": [
+          "kind",
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "details": {
+            "description": "Với `API_VERSION_MISMATCH`: `{server, server_app_version}`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EventKindDto",
+            "description": "Luôn là `error`."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "WsHelloDto": {
+        "type": "object",
+        "required": [
+          "type",
+          "device_token",
+          "session_token"
+        ],
+        "properties": {
+          "app_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bản ứng dụng client (vd. `0.1.0`), ghi vào hiện diện thiết bị."
+          },
+          "device_token": {
+            "type": "string"
+          },
+          "last_seq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`seq` cuối client đã thấy (để dành cho M7; hiện server không phát lại)."
+          },
+          "session_token": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/WsHelloTypeDto"
+          }
+        }
+      },
+      "WsHelloTypeDto": {
+        "type": "string",
+        "description": "Tin đầu tiên client gửi (trong 5 giây sau khi nối), mang token thiết bị và token phiên\n(không bao giờ đặt token trong URL).",
+        "enum": [
+          "hello"
+        ]
+      },
+      "WsReadyDto": {
+        "type": "object",
+        "description": "Trả lời `hello` hợp lệ: kết nối đã được nhận, từ đây server đẩy sự kiện.",
+        "required": [
+          "kind",
+          "device_id",
+          "server_app_version",
+          "seq"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EventKindDto",
+            "description": "Luôn là `ready`."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`seq` `change_log` mới nhất lúc nhận kết nối."
+          },
+          "server_app_version": {
+            "type": "string"
           }
         }
       },

@@ -117,3 +117,89 @@ async fn requests_after_closing_get_503() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(body["code"], "SERVER_SHUTTING_DOWN");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_with_open_ws_is_fast() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (db, ids) = pos_core::testing::seeded_db_at(&dir.path().join("pos.db"));
+    drop(db);
+    let config = ServerConfig {
+        data_dir: dir.path().to_path_buf(),
+        bind: "127.0.0.1:0".parse().unwrap(),
+    };
+    let server = serve(config.clone()).await.unwrap();
+    let addr = server.local_addr;
+    let router = server.router_for_test();
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/v1/auth/login",
+        Some(serde_json::json!({"username": "chu", "password": pos_core::testing::SEED_PASSWORD})),
+        &[
+            ("x-pos-api-version", "1".to_string()),
+            ("x-device-token", ids.device_token.clone()),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let session = body["session_token"].as_str().unwrap().to_string();
+
+    // Hai WS đã `ready`; mỗi client đọc tới khi bị đóng, trả các kind đã nhận + mã đóng.
+    let mut clients = Vec::new();
+    for _ in 0..2 {
+        let url = format!("ws://{addr}/api/v1/events?api_version=1");
+        let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        let hello = serde_json::json!({
+            "type": "hello", "device_token": ids.device_token, "session_token": session
+        });
+        ws.send(Message::Text(hello.to_string().into()))
+            .await
+            .unwrap();
+        let Some(Ok(Message::Text(t))) = ws.next().await else {
+            panic!("chờ ready");
+        };
+        let ready: serde_json::Value = serde_json::from_str(t.as_str()).unwrap();
+        assert_eq!(ready["kind"], "ready");
+        clients.push(tokio::spawn(async move {
+            let mut kinds = Vec::new();
+            while let Some(Ok(msg)) = ws.next().await {
+                match msg {
+                    Message::Text(t) => {
+                        let v: serde_json::Value = serde_json::from_str(t.as_str()).unwrap();
+                        kinds.push(v["kind"].as_str().unwrap().to_string());
+                    }
+                    Message::Close(frame) => return (kinds, frame.map(|f| u16::from(f.code))),
+                    _ => {}
+                }
+            }
+            (kinds, None)
+        }));
+    }
+
+    let started = Instant::now();
+    server.shutdown_and_wait(Duration::from_secs(5)).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "tắt server có WS mở mất {:?}",
+        started.elapsed()
+    );
+    for c in clients {
+        let (kinds, code) = c.await.unwrap();
+        assert_eq!(kinds, vec!["server.shutdown".to_string()]);
+        assert_eq!(code, Some(1001));
+    }
+
+    // Mở lại cùng cổng, cùng thư mục; WS nối được vào server mới.
+    let again = serve(ServerConfig {
+        data_dir: config.data_dir.clone(),
+        bind: addr,
+    })
+    .await
+    .expect("mở lại cùng cổng");
+    let url = format!("ws://{addr}/api/v1/events?api_version=1");
+    assert!(tokio_tungstenite::connect_async(url).await.is_ok());
+    again.shutdown_and_wait(Duration::from_secs(5)).await;
+}

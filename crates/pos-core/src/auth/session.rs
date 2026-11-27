@@ -66,6 +66,12 @@ pub(crate) fn find_device(conn: &Connection, device_token: &str) -> Result<Strin
     }
 }
 
+/// Id thiết bị của `device_token` (chỉ đọc): không có → `UNAUTHENTICATED`, đã thu hồi →
+/// `DEVICE_REVOKED`. Dùng cho bắt tay WebSocket để phân biệt token thiết bị sai với phiên sai.
+pub fn device_for_token(db: &Db, device_token: &str) -> Result<String, CoreError> {
+    find_device(db.conn(), device_token)
+}
+
 fn touch_device(conn: &Connection, device_id: &str, now_ms: i64) -> Result<(), CoreError> {
     conn.execute(
         "INSERT INTO device_presence(device_id, last_seen_at) VALUES (?1, ?2) \
@@ -158,6 +164,13 @@ pub struct LoginChallenge {
     pin: bool,
     /// Đầu vào quá dài: từ chối luôn, không chạy argon2.
     too_long: bool,
+}
+
+impl LoginChallenge {
+    /// Thiết bị đang đăng nhập.
+    pub fn device_id(&self) -> &str {
+        &self.device_id
+    }
 }
 
 /// Pha 1 (giữ khoá DB, rẻ): tìm thiết bị, kiểm tra khoá đăng nhập, đọc hash của user.

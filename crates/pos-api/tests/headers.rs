@@ -19,6 +19,10 @@ const NO_SESSION: &[&str] = &[
     "/api/v1/devices/pair",
 ];
 
+/// Route WebSocket: luôn nhận nâng cấp, lỗi báo bằng tin nhắn + mã đóng (test riêng trong
+/// `events_ws.rs`), không theo luật header của HTTP.
+const WEBSOCKET: &[&str] = &["/api/v1/events"];
+
 const DUMMY_ID: &str = "0190a5e0-7b3c-7000-8000-000000000000";
 
 /// Mọi (method, path) trong hợp đồng, đã thay `{param}` bằng id mẫu.
@@ -28,7 +32,9 @@ fn operations() -> Vec<(Method, String, String)> {
     for (path, item) in doc["paths"].as_object().unwrap() {
         for (m, _) in item.as_object().unwrap() {
             let method = m.to_uppercase();
-            if PUBLIC.contains(&(method.as_str(), path.as_str())) {
+            if PUBLIC.contains(&(method.as_str(), path.as_str()))
+                || WEBSOCKET.contains(&path.as_str())
+            {
                 continue;
             }
             let concrete = path

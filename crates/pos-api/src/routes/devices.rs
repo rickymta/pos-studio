@@ -118,9 +118,13 @@ pub async fn list(
 ) -> Result<Json<Vec<DeviceDto>>, ApiError> {
     let current = actor.device_id.clone();
     let rows = state.db(move |db| list_devices(db, &actor)).await?;
+    let online = state.hub.online_device_ids();
     Ok(Json(
         rows.into_iter()
-            .map(|d| DeviceDto::new(d, &current, false))
+            .map(|d| {
+                let is_online = online.contains(&d.id);
+                DeviceDto::new(d, &current, is_online)
+            })
             .collect(),
     ))
 }
@@ -151,7 +155,8 @@ pub async fn rename(
     let d = state
         .db(move |db| rename_device(db, &actor, &id, &req.name))
         .await?;
-    Ok(Json(DeviceDto::new(d, &current, false)))
+    let online = state.hub.online_device_ids().contains(&d.id);
+    Ok(Json(DeviceDto::new(d, &current, online)))
 }
 
 /// Thu hồi thiết bị: xoá mọi phiên của nó, request kế tiếp của nó nhận 401 `DEVICE_REVOKED`.
@@ -179,5 +184,6 @@ pub async fn revoke(
     let d = state
         .db(move |db| revoke_device(db, &actor, &id, now_ms()))
         .await?;
+    // Kết nối WS của thiết bị bị thu hồi đóng ngay khi nhận `device.revoked`.
     Ok(Json(DeviceDto::new(d, &current, false)))
 }

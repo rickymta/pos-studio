@@ -1,7 +1,10 @@
 //! Extractor: đọc header phiên bản / thiết bị / phiên và xác thực.
 
+use std::convert::Infallible;
+use std::net::SocketAddr;
+
 use axum::Json;
-use axum::extract::{FromRequest, FromRequestParts, Request};
+use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Request};
 use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
@@ -25,6 +28,28 @@ fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty())
+}
+
+/// Giá trị `X-Pos-App-Version` (đã cắt khoảng trắng), nếu có.
+pub fn app_version_header(headers: &HeaderMap) -> Option<String> {
+    header_str(headers, APP_VERSION_HEADER).map(str::to_string)
+}
+
+/// IP của bên kết nối (từ `ConnectInfo`; IPv4 ánh xạ trong IPv6 được đổi về IPv4). `None`
+/// khi router chạy không có thông tin kết nối.
+pub struct PeerIp(pub Option<String>);
+
+impl<S: Send + Sync> FromRequestParts<S> for PeerIp {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(PeerIp(
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|c| c.0.ip().to_canonical().to_string()),
+        ))
+    }
 }
 
 fn check_version(headers: &HeaderMap) -> Result<(), ApiError> {

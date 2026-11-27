@@ -331,6 +331,32 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/events': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Kênh sự kiện WebSocket. Nâng cấp luôn được nhận; client gửi `WsHelloDto` trong 5 giây đầu,
+     *     server trả `WsReadyDto` rồi đẩy `EventDto` (kể cả `heartbeat` mỗi 10 giây; WS Ping mỗi 15
+     *     giây, 2 Ping không có Pong thì đóng). Lỗi bắt tay: tin `WsErrorDto` / `EventDto`
+     *     (`session.revoked`, `device.revoked`) rồi đóng với mã 4400 (hello quá hạn / hỏng), 4401
+     *     (thiết bị lạ, phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4409 (`api_version` khác),
+     *     1001 (máy chính tắt, kèm `server.shutdown`). Client chậm nhận `resync` (làm mới toàn bộ).
+     *     Phiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401
+     *     hoặc `device.revoked` + 4403.
+     */
+    get: operations['events'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/exports/products.xlsx': {
     parameters: {
       query?: never;
@@ -1943,6 +1969,55 @@ export interface components {
       /** @description Thông báo tiếng Việt cho người dùng. */
       message: string;
     };
+    /**
+     * @description Một tin sự kiện trên WebSocket. Không mang dữ liệu: client tự gọi lại API theo quyền của
+     *     mình. Tin điều khiển (`heartbeat`, `resync`, ...) có `ids` rỗng và `origin_device_id` null.
+     */
+    EventDto: {
+      /** @description Lúc máy chính phát tin (ISO-8601 UTC). */
+      at: string;
+      /** @description Id thực thể bị đổi (tối đa 200; `settings.changed` mang **khoá** cài đặt). */
+      ids: string[];
+      kind: components['schemas']['EventKindDto'];
+      /** @description Thiết bị gây ra thay đổi. */
+      origin_device_id?: string | null;
+      /**
+       * Format: int64
+       * @description `seq` `change_log` lớn nhất của sự kiện (tin điều khiển: `seq` mới nhất máy chính biết).
+       */
+      seq: number;
+      /** @description `true` khi quá nhiều id: làm mới cả loại. */
+      truncated: boolean;
+    };
+    /**
+     * @description Loại tin trên WebSocket `/api/v1/events`: sự kiện miền (sinh từ `change_log`) và các tin
+     *     điều khiển chỉ có ở WS (`heartbeat`, `resync`, `server.shutdown`, `session.revoked`,
+     *     `ready`, `error`).
+     * @enum {string}
+     */
+    EventKindDto:
+      | 'product.changed'
+      | 'price.changed'
+      | 'stock.changed'
+      | 'catalog.changed'
+      | 'supplier.changed'
+      | 'purchase.changed'
+      | 'stocktake.changed'
+      | 'invoice.changed'
+      | 'sale_return.changed'
+      | 'customer.changed'
+      | 'shift.changed'
+      | 'cash.changed'
+      | 'settings.changed'
+      | 'user.changed'
+      | 'device.changed'
+      | 'device.revoked'
+      | 'heartbeat'
+      | 'resync'
+      | 'server.shutdown'
+      | 'session.revoked'
+      | 'ready'
+      | 'error';
     ExpiringLotDto: {
       base_unit: string;
       /**
@@ -3191,6 +3266,45 @@ export interface components {
       /** @description Mã BIN ngân hàng, đúng 6 chữ số. */
       bank_bin: string;
     };
+    /** @description Lỗi bắt tay (hiện chỉ có `API_VERSION_MISMATCH`, đi kèm mã đóng 4409). */
+    WsErrorDto: {
+      code: string;
+      /** @description Với `API_VERSION_MISMATCH`: `{server, server_app_version}`. */
+      details?: unknown;
+      /** @description Luôn là `error`. */
+      kind: components['schemas']['EventKindDto'];
+      message: string;
+    };
+    WsHelloDto: {
+      /** @description Bản ứng dụng client (vd. `0.1.0`), ghi vào hiện diện thiết bị. */
+      app_version?: string | null;
+      device_token: string;
+      /**
+       * Format: int64
+       * @description `seq` cuối client đã thấy (để dành cho M7; hiện server không phát lại).
+       */
+      last_seq?: number | null;
+      session_token: string;
+      type: components['schemas']['WsHelloTypeDto'];
+    };
+    /**
+     * @description Tin đầu tiên client gửi (trong 5 giây sau khi nối), mang token thiết bị và token phiên
+     *     (không bao giờ đặt token trong URL).
+     * @enum {string}
+     */
+    WsHelloTypeDto: 'hello';
+    /** @description Trả lời `hello` hợp lệ: kết nối đã được nhận, từ đây server đẩy sự kiện. */
+    WsReadyDto: {
+      device_id: string;
+      /** @description Luôn là `ready`. */
+      kind: components['schemas']['EventKindDto'];
+      /**
+       * Format: int64
+       * @description `seq` `change_log` mới nhất lúc nhận kết nối.
+       */
+      seq: number;
+      server_app_version: string;
+    };
     /**
      * Format: binary
      * @description Nội dung nhị phân của một file Excel `.xlsx`.
@@ -4304,6 +4418,36 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  events: {
+    parameters: {
+      query?: {
+        /** @description Phiên bản API của client, hiện là "1" (khác thì đóng 4409). */
+        api_version?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Nâng cấp WebSocket */
+      101: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Không phải request nâng cấp WebSocket */
+      400: {
         headers: {
           [name: string]: unknown;
         };

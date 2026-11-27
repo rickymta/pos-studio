@@ -167,6 +167,11 @@ impl Db {
         std::mem::take(&mut self.outbox)
     }
 
+    /// `seq` `change_log` lớn nhất đã dịch ra sự kiện (gửi trong tin `ready` của WebSocket).
+    pub fn last_event_seq(&self) -> i64 {
+        self.seen_seq
+    }
+
     /// `true` (rồi xoá cờ) khi đã mất sự kiện kể từ lần gọi trước: hộp thư tràn hoặc đọc
     /// `change_log` lỗi. Tầng API đổi thành sự kiện `resync`.
     pub fn take_overflowed(&mut self) -> bool {
