@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientContext, QueryClientProvider } from '@tanstack/react-query';
 import { createContext, createElement, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { IncompatiblePage } from '@/features/connect/IncompatiblePage';
 import { clearDeviceCredentials } from '@/lib/native';
 import type { DeviceMode } from '@/lib/native';
-import { vi } from '@/locales/vi';
 import { isWriteLocked } from '@/stores/connection';
 import { useSession } from '@/stores/session';
-import { createApiClient } from './client';
+import { apiVersion, createApiClient } from './client';
 import type { ApiClient, VersionMismatch } from './client';
 import { ApiError } from './errors';
 
@@ -126,11 +126,16 @@ export function ApiProvider({
 
   const body =
     mismatch !== null
-      ? createElement(
-          'div',
-          { className: 'flex h-screen items-center justify-center p-8 text-center text-lg' },
-          vi.versionMismatch(mismatch.server),
-        )
+      ? createElement(IncompatiblePage, {
+          server: mismatch.server,
+          serverApp: mismatch.serverApp,
+          client: apiVersion(),
+          // Dựng lại phần bên trong: request / kênh sự kiện kế tiếp còn lệch thì lại báo.
+          onRetry: () => {
+            setMismatch(null);
+            void queryClient.invalidateQueries();
+          },
+        })
       : children;
 
   return createElement(

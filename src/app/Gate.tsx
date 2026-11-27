@@ -1,0 +1,91 @@
+import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { RouterProvider } from 'react-router';
+import { LoginPage } from '@/features/auth/LoginPage';
+import { compareApi } from '@/features/connect/connectModel';
+import { IncompatiblePage } from '@/features/connect/IncompatiblePage';
+import { PairPage } from '@/features/connect/PairPage';
+import {
+  Centered,
+  NotSetUpScreen,
+  StoreMismatchScreen,
+  UnreachableScreen,
+} from '@/features/connect/StatusScreens';
+import { SetupPage } from '@/features/setup/SetupPage';
+import { apiVersion } from '@/lib/api/client';
+import { EventsBridge } from '@/lib/api/EventsBridge';
+import { useApi, useBaseUrl } from '@/lib/api/hooks';
+import type { components } from '@/lib/api/schema';
+import type { ConnectionInfo } from '@/lib/native';
+import { vi } from '@/locales/vi';
+import { useSession } from '@/stores/session';
+import { createAppRouter } from './router';
+
+type Health = components['schemas']['HealthResponse'];
+
+function Authed() {
+  const router = useMemo(() => createAppRouter(), []);
+  const sessionToken = useSession((s) => s.sessionToken);
+  return (
+    <>
+      <EventsBridge key={sessionToken} />
+      <RouterProvider router={router} />
+    </>
+  );
+}
+
+/**
+ * Chọn màn theo `/health` và chế độ thiết bị (theo thứ tự): đang tải → không kết nối được →
+ * khác phiên bản → khác cửa hàng (quầy phụ) → chưa thiết lập (máy chính: thiết lập; quầy phụ:
+ * báo, vì `/setup` chỉ nhận từ loopback) → quầy phụ chưa ghép nối → đăng nhập → giao diện chính.
+ */
+export function Gate({ conn }: { conn: Pick<ConnectionInfo, 'mode' | 'store_id'> }) {
+  const api = useApi();
+  const baseUrl = useBaseUrl();
+  const counter = conn.mode === 'counter';
+  const hasDevice = useSession((s) => s.deviceToken !== undefined);
+  const hasSession = useSession((s) => s.sessionToken !== undefined);
+  const health = useQuery({
+    queryKey: ['health'],
+    queryFn: () => api.get<Health>('/api/v1/health'),
+  });
+  const retry = () => void health.refetch();
+
+  if (health.isPending) return <Centered>{vi.app.loading}</Centered>;
+  if (health.isError) {
+    if (counter) return <UnreachableScreen url={baseUrl} onRetry={retry} />;
+    return (
+      <Centered>
+        <div className="space-y-3">
+          <p>{vi.connection.unreachable}</p>
+          <button
+            type="button"
+            onClick={retry}
+            className="rounded bg-blue-600 px-4 py-2 text-white"
+          >
+            {vi.common.retry}
+          </button>
+        </div>
+      </Centered>
+    );
+  }
+  const h = health.data;
+  const client = apiVersion();
+  if (compareApi(client, h.api_version) !== 'ok') {
+    return (
+      <IncompatiblePage
+        server={h.api_version}
+        serverApp={h.app_version}
+        client={client}
+        onRetry={retry}
+      />
+    );
+  }
+  if (counter && conn.store_id && h.store_id && conn.store_id !== h.store_id) {
+    return <StoreMismatchScreen storeName={h.store_name} />;
+  }
+  if (h.setup_required) return counter ? <NotSetUpScreen onRetry={retry} /> : <SetupPage />;
+  if (counter && !hasDevice) return <PairPage storeName={h.store_name} serverUrl={baseUrl} />;
+  if (!hasSession) return <LoginPage />;
+  return <Authed />;
+}

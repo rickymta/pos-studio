@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { retryAfterSecs } from '@/lib/api/errors';
-import { useApi } from '@/lib/api/hooks';
+import { useApi, useApiControl } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
@@ -16,6 +16,8 @@ const input =
 
 export function LoginPage() {
   const api = useApi();
+  const counter = useApiControl().mode === 'counter';
+  const deviceName = useSession((s) => s.deviceName);
   const health = useQuery({
     queryKey: ['health'],
     queryFn: () => api.get<Health>('/api/v1/health'),
@@ -54,7 +56,16 @@ export function LoginPage() {
         onSubmit={(e) => void submit(e)}
         className="w-96 space-y-3 rounded-lg bg-white p-6 shadow"
       >
-        <h1 className="text-lg font-semibold">{health.data?.store_name ?? vi.app.name}</h1>
+        {counter ? (
+          <>
+            <h1 className="text-lg font-semibold">{deviceName ?? vi.app.name}</h1>
+            {health.data?.store_name && (
+              <p className="text-slate-500">{vi.login.mainServer(health.data.store_name)}</p>
+            )}
+          </>
+        ) : (
+          <h1 className="text-lg font-semibold">{health.data?.store_name ?? vi.app.name}</h1>
+        )}
         <h2 className="text-slate-500">{vi.login.title}</h2>
         <label className="block">
           {vi.login.username}

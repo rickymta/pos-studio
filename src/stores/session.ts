@@ -7,13 +7,16 @@ export type UserDto = components['schemas']['UserDto'];
 
 interface SessionState {
   deviceToken?: string;
+  /** Tên thiết bị này (lúc ghép nối, rồi theo `/auth/me`); màn đăng nhập quầy phụ hiện ra. */
+  deviceName?: string;
   sessionToken?: string;
   user?: UserDto;
   permissions: string[];
   discountMaxPct?: number;
   /** Thiết bị này vừa bị thu hồi (màn ghép nối hiện thêm dòng giải thích). */
   deviceRevoked: boolean;
-  setDevice: (token: string) => void;
+  /** Đặt token thiết bị; `name` không truyền thì giữ tên cũ khi token không đổi. */
+  setDevice: (token: string, name?: string) => void;
   /** Bị thu hồi: xoá token thiết bị và phiên, bật `deviceRevoked`. */
   markDeviceRevoked: () => void;
   /** Bỏ token thiết bị và phiên (quên máy chính). */
@@ -30,10 +33,16 @@ export const useSession = create<SessionState>()(
     (set, get) => ({
       permissions: [],
       deviceRevoked: false,
-      setDevice: (token) => set({ deviceToken: token, deviceRevoked: false }),
+      setDevice: (token, name) =>
+        set((s) => ({
+          deviceToken: token,
+          deviceName: name ?? (s.deviceToken === token ? s.deviceName : undefined),
+          deviceRevoked: false,
+        })),
       markDeviceRevoked: () =>
         set({
           deviceToken: undefined,
+          deviceName: undefined,
           deviceRevoked: true,
           sessionToken: undefined,
           user: undefined,
@@ -43,6 +52,7 @@ export const useSession = create<SessionState>()(
       clearDevice: () =>
         set({
           deviceToken: undefined,
+          deviceName: undefined,
           deviceRevoked: false,
           sessionToken: undefined,
           user: undefined,
@@ -61,6 +71,8 @@ export const useSession = create<SessionState>()(
         set({
           user: me.user,
           permissions: me.permissions,
+          // Phòng khi phản hồi thiếu `device`: giữ tên đã biết.
+          deviceName: me.device?.name ?? get().deviceName,
           discountMaxPct: me.discount_max_pct ?? undefined,
         }),
       clearSession: () =>
@@ -76,6 +88,7 @@ export const useSession = create<SessionState>()(
       name: 'pos.session',
       partialize: (s) => ({
         deviceToken: s.deviceToken,
+        deviceName: s.deviceName,
         deviceRevoked: s.deviceRevoked,
         sessionToken: s.sessionToken,
         user: s.user,

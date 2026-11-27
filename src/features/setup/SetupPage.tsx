@@ -1,8 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { useApi } from '@/lib/api/hooks';
+import { useApi, useApiControl } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
+import { saveDeviceCredentials } from '@/lib/native';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
 
@@ -15,6 +16,7 @@ const input =
 export function SetupPage() {
   const api = useApi();
   const queryClient = useQueryClient();
+  const control = useApiControl();
   const [storeName, setStoreName] = useState('');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -44,7 +46,12 @@ export function SetupPage() {
         device_name: vi.setup.deviceName,
       };
       const out = await api.post<SetupResponse>('/api/v1/setup', body);
-      useSession.getState().setDevice(out.device_token);
+      useSession.getState().setDevice(out.device_token, vi.setup.deviceName);
+      // Vỏ giữ token máy chính (`device.json`); phải ghi xong trước khi đọc lại kết nối, nếu không
+      // vỏ thấy thiếu token sẽ cấp token mới. Ghi hỏng thì vỏ cấp lại token cho đúng thiết bị này
+      // và `loadConnection` nạp token đó, nên không chặn người dùng.
+      await saveDeviceCredentials(out.device_token, out.device_id, out.store_id).catch(() => {});
+      control.refreshConnection();
       await queryClient.invalidateQueries({ queryKey: ['health'] });
     } catch (err) {
       setError((err instanceof Error && err.message) || vi.error.unknown);
