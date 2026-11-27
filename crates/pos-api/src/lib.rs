@@ -1,5 +1,6 @@
 //! API HTTP (axum) của POS Studio: bọc `pos-core`, sinh hợp đồng OpenAPI.
 
+pub mod discovery;
 pub mod dto;
 pub mod error;
 pub mod extract;
@@ -38,6 +39,8 @@ pub struct AppState {
     pub closing: Arc<AtomicBool>,
     /// Hub sự kiện WebSocket.
     pub hub: Arc<EventHub>,
+    /// Cổng server đang lắng nghe (`None` khi router chạy không qua [`serve`], vd. test).
+    pub port: Option<u16>,
 }
 
 impl AppState {
@@ -52,6 +55,7 @@ impl AppState {
             data_dir,
             closing: Arc::new(AtomicBool::new(false)),
             hub: Arc::new(EventHub::with_config(hub)),
+            port: None,
         }
     }
 
@@ -665,6 +669,9 @@ pub fn build_router(state: AppState) -> Router {
 pub struct ServerConfig {
     pub data_dir: PathBuf,
     pub bind: SocketAddr,
+    /// Quảng bá mDNS `_posstudio._tcp` sau khi lắng nghe (cần feature `discovery`; không có
+    /// feature thì bỏ qua). Lỗi mDNS chỉ ghi log, server vẫn chạy.
+    pub advertise: bool,
 }
 
 pub struct ServerHandle {
@@ -673,6 +680,8 @@ pub struct ServerHandle {
     pub shutdown: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
     state: AppState,
+    /// Tác vụ giữ quảng bá mDNS (gỡ quảng bá khi hub tắt).
+    advert: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl ServerHandle {
@@ -688,12 +697,19 @@ impl ServerHandle {
             shutdown,
             mut task,
             state,
+            advert,
             ..
         } = self;
         state.closing.store(true, Ordering::SeqCst);
-        // WebSocket sống mãi: đóng trước, để dừng êm không phải chờ chúng.
+        // WebSocket sống mãi: đóng trước, để dừng êm không phải chờ chúng. Hub tắt cũng làm
+        // tác vụ mDNS gỡ quảng bá.
         state.hub.shutdown();
         state.hub.wait_idle(timeout).await;
+        if let Some(mut advert) = advert
+            && tokio::time::timeout(timeout, &mut advert).await.is_err()
+        {
+            advert.abort();
+        }
         let _ = shutdown.send(());
         if tokio::time::timeout(timeout, &mut task).await.is_err() {
             task.abort();
@@ -754,9 +770,15 @@ pub async fn serve_with_hub(
 ) -> Result<ServerHandle, BoxError> {
     std::fs::create_dir_all(config.data_dir.join("images"))?;
     let db = Db::open(&config.data_dir.join("pos.db"))?;
-    let state = AppState::with_hub(db, config.data_dir, hub);
+    let mut state = AppState::with_hub(db, config.data_dir, hub);
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     let local_addr = listener.local_addr()?;
+    state.port = Some(local_addr.port());
+    let advert = if config.advertise {
+        start_advertising(&state, local_addr.port())
+    } else {
+        None
+    };
     let (shutdown, rx) = oneshot::channel::<()>();
     let app = build_router(state.clone());
     let task = tokio::spawn(async move {
@@ -777,5 +799,75 @@ pub async fn serve_with_hub(
         shutdown,
         task,
         state,
+        advert,
     })
+}
+
+/// Nội dung quảng bá mDNS lấy từ DB hiện tại.
+#[cfg_attr(not(feature = "discovery"), allow(dead_code))]
+fn current_advert(db: &Db, port: u16) -> discovery::Advert {
+    let store_id = db.store_id();
+    let store_name = store_id
+        .as_ref()
+        .map(|_| pos_core::store::get_store_info(db).name);
+    discovery::Advert {
+        store_id,
+        store_name,
+        api_version: API_VERSION.to_string(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        port,
+    }
+}
+
+/// Dựng tác vụ quảng bá mDNS: quảng bá ngay, quảng bá lại khi thông tin cửa hàng đổi (vừa
+/// thiết lập, đổi tên), gỡ quảng bá khi hub tắt. Tác vụ chỉ giữ `Weak` tới DB. Lỗi mDNS chỉ
+/// ghi log (vẫn nhập IP tay được).
+#[cfg(feature = "discovery")]
+fn start_advertising(state: &AppState, port: u16) -> Option<tokio::task::JoinHandle<()>> {
+    let advert = {
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        current_advert(&db, port)
+    };
+    let advertiser = match discovery::Advertiser::start(&advert) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("[pos-api] không quảng bá được mDNS (vẫn nhập IP tay được): {e}");
+            return None;
+        }
+    };
+    let hub = Arc::clone(&state.hub);
+    let db = Arc::downgrade(&state.db);
+    Some(tokio::spawn(async move {
+        let mut advertiser = advertiser;
+        loop {
+            hub.store_changed().await;
+            if hub.is_closed() {
+                break;
+            }
+            let Some(db) = db.upgrade() else { break };
+            let updated = tokio::task::spawn_blocking(move || {
+                let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+                (!guard.is_closed()).then(|| current_advert(&guard, port))
+            })
+            .await;
+            if let Ok(Some(a)) = updated {
+                match tokio::task::spawn_blocking(move || {
+                    advertiser.update(&a);
+                    advertiser
+                })
+                .await
+                {
+                    Ok(a) => advertiser = a,
+                    Err(_) => return,
+                }
+            }
+        }
+        let _ = tokio::task::spawn_blocking(move || advertiser.stop()).await;
+    }))
+}
+
+#[cfg(not(feature = "discovery"))]
+fn start_advertising(_state: &AppState, _port: u16) -> Option<tokio::task::JoinHandle<()>> {
+    eprintln!("[pos-api] bản dựng không có feature `discovery`: bỏ qua quảng bá mDNS");
+    None
 }

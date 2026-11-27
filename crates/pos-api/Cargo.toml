@@ -13,9 +13,16 @@ workspace = true
 name = "pos-server"
 path = "src/bin/pos-server.rs"
 
+[features]
+default = ["discovery"]
+# Quảng bá / tìm máy chính qua mDNS và liệt kê địa chỉ LAN (N11).
+discovery = ["dep:mdns-sd", "dep:if-addrs"]
+
 [dependencies]
 axum.workspace = true
 chrono.workspace = true
+if-addrs = { workspace = true, optional = true }
+mdns-sd = { workspace = true, optional = true }
 pos-core = { path = "../pos-core" }
 serde.workspace = true
 serde_json.workspace = true

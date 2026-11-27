@@ -21,6 +21,7 @@ async fn serve_again_on_same_data_dir_after_shutdown_and_wait() {
     let config = ServerConfig {
         data_dir: dir.path().to_path_buf(),
         bind,
+        advertise: false,
     };
 
     let first = serve(config.clone()).await.unwrap();
@@ -36,6 +37,7 @@ async fn shutdown_timeout_still_releases_db() {
     let config = ServerConfig {
         data_dir: dir.path().to_path_buf(),
         bind: "127.0.0.1:0".parse().unwrap(),
+        advertise: false,
     };
     let first = serve(config.clone()).await.unwrap();
     let addr = first.local_addr;
@@ -89,6 +91,7 @@ async fn shutdown_timeout_still_releases_db() {
     let second = serve(ServerConfig {
         data_dir: config.data_dir.clone(),
         bind: addr,
+        advertise: false,
     })
     .await
     .expect("mở lại cùng cổng và cùng data_dir");
@@ -129,6 +132,7 @@ async fn shutdown_with_open_ws_is_fast() {
     let config = ServerConfig {
         data_dir: dir.path().to_path_buf(),
         bind: "127.0.0.1:0".parse().unwrap(),
+        advertise: false,
     };
     let server = serve(config.clone()).await.unwrap();
     let addr = server.local_addr;
@@ -196,6 +200,7 @@ async fn shutdown_with_open_ws_is_fast() {
     let again = serve(ServerConfig {
         data_dir: config.data_dir.clone(),
         bind: addr,
+        advertise: false,
     })
     .await
     .expect("mở lại cùng cổng");

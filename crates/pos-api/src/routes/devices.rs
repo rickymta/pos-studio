@@ -38,8 +38,12 @@ pub async fn create_pairing_code(
     let code = state
         .db(move |db| issue_pairing_code(db, &actor, req.replace_device_id.as_deref(), now_ms()))
         .await?;
-    // Địa chỉ LAN của máy chính: Task mDNS / LAN điền sau.
-    Ok(Json(PairingCodeDto::new(code, Vec::new())))
+    // Địa chỉ LAN (`ip:cổng`) của máy chính để nhập trên quầy phụ.
+    let addresses = state
+        .port
+        .map(crate::discovery::lan_addresses)
+        .unwrap_or_default();
+    Ok(Json(PairingCodeDto::new(code, addresses)))
 }
 
 /// Huỷ mã ghép nối đang hiệu lực (nếu có). Cần quyền `system.devices`.

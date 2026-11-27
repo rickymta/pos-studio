@@ -1,6 +1,6 @@
 //! Máy chủ POS Studio chạy độc lập:
-//! `pos-server --data-dir <dir> [--port 47615] [--print-openapi] [--print-pairing-code]
-//! [--seed-demo [--force] [--perf-products <n>]]`.
+//! `pos-server --data-dir <dir> [--port 47615] [--mdns] [--print-openapi]
+//! [--print-pairing-code] [--seed-demo [--force] [--perf-products <n>]]`.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -17,8 +17,9 @@ use pos_core::db::Db;
 use pos_core::import::{ImportReport, commit_bytes, load_sample, perf_xlsx};
 
 const DEFAULT_PORT: u16 = 47615;
-const USAGE: &str = "Cách dùng: pos-server --data-dir <dir> [--port 47615] [--print-openapi] \
-                     [--print-pairing-code] [--seed-demo [--force] [--perf-products <n>]]";
+const USAGE: &str = "Cách dùng: pos-server --data-dir <dir> [--port 47615] [--mdns] \
+                     [--print-openapi] [--print-pairing-code] \
+                     [--seed-demo [--force] [--perf-products <n>]]";
 
 /// Mật khẩu dev của các tài khoản demo do `--seed-demo` tạo.
 const DEMO_PASSWORD: &str = "matkhau123";
@@ -30,6 +31,8 @@ struct Args {
     print_openapi: bool,
     /// In một mã ghép nối mới khi khởi động (chỉ để dev / e2e).
     print_pairing_code: bool,
+    /// Quảng bá mDNS `_posstudio._tcp` (mặc định tắt khi dev).
+    mdns: bool,
     seed_demo: bool,
     force: bool,
     /// Số hàng thử hiệu năng nạp thêm sau dữ liệu mẫu (`--perf-products`), tối đa 20.000.
@@ -42,6 +45,7 @@ fn parse_args() -> Result<Args, String> {
         port: DEFAULT_PORT,
         print_openapi: false,
         print_pairing_code: false,
+        mdns: false,
         seed_demo: false,
         force: false,
         perf_products: None,
@@ -61,6 +65,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--print-openapi" => args.print_openapi = true,
             "--print-pairing-code" => args.print_pairing_code = true,
+            "--mdns" => args.mdns = true,
             "--seed-demo" => args.seed_demo = true,
             "--force" => args.force = true,
             "--perf-products" => {
@@ -85,6 +90,9 @@ fn parse_args() -> Result<Args, String> {
     }
     if args.print_pairing_code && args.seed_demo {
         return Err("--print-pairing-code không dùng cùng --seed-demo".into());
+    }
+    if args.mdns && args.seed_demo {
+        return Err("--mdns không dùng cùng --seed-demo".into());
     }
     Ok(args)
 }
@@ -326,7 +334,12 @@ async fn main() -> ExitCode {
         .print_pairing_code
         .then(|| issue_dev_pairing_code(&data_dir));
     let bind = SocketAddr::from((Ipv4Addr::UNSPECIFIED, args.port));
-    let handle = match serve(ServerConfig { data_dir, bind }).await {
+    let config = ServerConfig {
+        data_dir,
+        bind,
+        advertise: args.mdns,
+    };
+    let handle = match serve(config).await {
         Ok(h) => h,
         Err(e) => {
             eprintln!("không khởi động được server: {e}");
@@ -334,6 +347,13 @@ async fn main() -> ExitCode {
         }
     };
     eprintln!("pos-server đang chạy tại http://{}", handle.local_addr);
+    if args.mdns {
+        let lan = pos_api::discovery::lan_addresses(handle.local_addr.port());
+        eprintln!(
+            "quảng bá mDNS _posstudio._tcp; địa chỉ LAN: {}",
+            lan.join(", ")
+        );
+    }
     match pairing {
         Some(Ok(line)) => println!("{line}"),
         Some(Err(e)) => eprintln!("không in được mã ghép nối: {e}"),

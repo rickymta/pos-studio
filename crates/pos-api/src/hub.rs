@@ -96,6 +96,8 @@ pub struct EventHub {
     wake: Notify,
     /// Báo khi danh sách kết nối trống.
     emptied: Notify,
+    /// Báo khi thông tin cửa hàng đổi (quảng bá mDNS lại) hoặc hub tắt.
+    store_changed: Notify,
 }
 
 impl Default for EventHub {
@@ -124,6 +126,7 @@ impl EventHub {
             last_seq: AtomicI64::new(0),
             wake: Notify::new(),
             emptied: Notify::new(),
+            store_changed: Notify::new(),
         }
     }
 
@@ -153,6 +156,7 @@ impl EventHub {
         }
         let at = now_iso();
         let mut revalidate = false;
+        let mut store = false;
         if overflowed {
             let json = self.control_json(EventKindDto::Resync, Vec::new());
             let _ = self.tx.send(Arc::new(Wire {
@@ -166,6 +170,11 @@ impl EventHub {
                 e.kind,
                 EventKind::UserChanged | EventKind::DeviceChanged | EventKind::DeviceRevoked
             );
+            store |= e.kind == EventKind::SettingsChanged
+                && (e.truncated
+                    || e.ids
+                        .iter()
+                        .any(|k| crate::discovery::STORE_SETTING_KEYS.contains(&k.as_str())));
             let revoked = (e.kind == EventKind::DeviceRevoked).then(|| e.ids.clone());
             let dto = EventDto {
                 kind: e.kind.into(),
@@ -182,6 +191,15 @@ impl EventHub {
         if revalidate {
             self.revalidate_soon();
         }
+        if store {
+            self.store_changed.notify_one();
+        }
+    }
+
+    /// Chờ tới khi thông tin cửa hàng đổi (`settings.changed` khoá `store_id` / `store`) hoặc
+    /// hub tắt.
+    pub async fn store_changed(&self) {
+        self.store_changed.notified().await;
     }
 
     /// JSON của một tin điều khiển (`heartbeat`, `resync`, `server.shutdown`, ...).
@@ -220,6 +238,7 @@ impl EventHub {
         }
         drop(reg);
         self.wake.notify_one();
+        self.store_changed.notify_one();
     }
 
     pub fn is_closed(&self) -> bool {

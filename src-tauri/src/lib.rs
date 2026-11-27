@@ -84,6 +84,8 @@ impl Shell {
         let config = ServerConfig {
             data_dir: self.data_dir.clone(),
             bind: SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+            // Máy chính quảng bá mDNS để quầy phụ tìm thấy (N11).
+            advertise: true,
         };
         match pos_api::serve(config).await {
             Ok(handle) => {
