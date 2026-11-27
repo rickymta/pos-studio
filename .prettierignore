@@ -1,0 +1,4 @@
+# File sinh tự động / khoá phụ thuộc: không định dạng tay (sinh lại sẽ ghi đè).
+contract/openapi.json
+pnpm-lock.yaml
+src-tauri/gen/

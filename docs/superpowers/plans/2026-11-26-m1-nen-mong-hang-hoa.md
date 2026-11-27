@@ -91,10 +91,12 @@ pos-studio/
 ### Task 1: Workspace, CSDL, ID, HLC, trigger `change_log`
 
 **Files:**
+
 - Create: `Cargo.toml`, `rustfmt.toml`, `.gitignore`, `crates/pos-core/Cargo.toml`, `crates/pos-core/src/{lib.rs,error.rs,ids.rs,hlc.rs,db.rs}`, `crates/pos-core/src/auth/{mod.rs,permission.rs}`, `crates/pos-core/migrations/0001_init.sql`
 - Test: `crates/pos-core/tests/db.rs`
 
 **Interfaces:**
+
 - Produces:
   - `pos_core::ids::new_id() -> String` (UUID v7), `pos_core::ids::now_utc() -> String`
   - `pos_core::hlc::Hlc::new(node: &str) -> Hlc`, `Hlc::tick(&mut self, wall_ms: i64) -> String`, `Hlc::observe(&mut self, remote: &str)`. Định dạng chuỗi: `{wall_ms:013}-{counter:05}-{node8}`, trong đó `node8` là 8 ký tự đầu của node; so sánh chuỗi theo từ điển phải ra đúng thứ tự thời gian.
@@ -131,11 +133,13 @@ pos-studio/
 ### Task 2: Quyền, mật khẩu, khởi tạo cửa hàng
 
 **Files:**
+
 - Create: `crates/pos-core/src/auth/{password.rs,setup.rs}`, `crates/pos-core/src/audit.rs`, `crates/pos-core/src/store.rs`, `crates/pos-core/src/testing.rs`
 - Modify: `crates/pos-core/src/auth/{mod.rs,permission.rs}`
 - Test: `crates/pos-core/tests/auth.rs`
 
 **Interfaces:**
+
 - Consumes: `Db`, `WriteCtx`, `Actor`, `new_id` (Task 1).
 - Produces:
   - Enum `Permission`, có `as_str()`, `FromStr`, `Permission::ALL: &[Permission]`. Khoá chuỗi **chính xác** như sau: `product.view, product.edit, product.delete, product.view_cost, product.edit_price, product.import, purchase.create, purchase.complete, purchase.return, purchase.edit_cost, stocktake.count, stocktake.balance, sale.sell, sale.discount, sale.sell_out_of_stock, sale.return, sale.cancel, sale.customer_debt, partner.view, partner.edit, partner.debt, cash.shift, cash.view_all_shifts, cash.entry, report.sales, report.profit, system.settings, system.users, system.devices, system.backup`.
@@ -170,10 +174,12 @@ pos-studio/
 ### Task 3: Phiên đăng nhập, người dùng, vai trò
 
 **Files:**
+
 - Create: `crates/pos-core/src/auth/{session.rs,users.rs,roles.rs}`
 - Test: `crates/pos-core/tests/auth.rs` (thêm vào)
 
 **Interfaces:**
+
 - Consumes: Task 1–2.
 - Produces:
   - `enum Credential { Password(String), Pin(String) }`.
@@ -210,11 +216,13 @@ pos-studio/
 ### Task 4: `pos-api` khung, auth API, hợp đồng OpenAPI, `pos-server`
 
 **Files:**
+
 - Create: `crates/pos-api/Cargo.toml`, `crates/pos-api/src/{lib.rs,error.rs,extract.rs,dto.rs}`, `crates/pos-api/src/routes/{mod.rs,health.rs,setup.rs,auth.rs,users.rs,roles.rs,store.rs}`, `crates/pos-api/src/bin/pos-server.rs`, `contract/openapi.json`
 - Modify: `Cargo.toml` (thêm member)
 - Test: `crates/pos-api/tests/{common/mod.rs,auth_api.rs,contract.rs}`
 
 **Interfaces:**
+
 - Consumes: toàn bộ API công khai của `pos-core` ở Task 1–3.
 - Produces:
   - `pub const API_VERSION: &str = "1"`.
@@ -258,11 +266,13 @@ pos-studio/
 ### Task 5: Ngành hàng, danh mục, nhà cung cấp (core + API)
 
 **Files:**
+
 - Create: `crates/pos-core/src/catalog/{mod.rs,industries.rs,categories.rs,suppliers.rs}`, `crates/pos-api/src/routes/{industries.rs,categories.rs,suppliers.rs}`
 - Modify: `crates/pos-api/src/routes/mod.rs`, `contract/openapi.json`
 - Test: `crates/pos-core/tests/catalog_groups.rs`, `crates/pos-api/tests/catalog_api.rs`
 
 **Interfaces:**
+
 - Consumes: Task 1–4.
 - Produces:
   - `Industry { id, name, sort }`; `industries::{list, create(name, sort?), update(id, name?, sort?), delete(id)}`. Hàm đọc cần `product.view`, hàm ghi cần `product.edit`.
@@ -292,11 +302,13 @@ pos-studio/
 ### Task 6: Sản phẩm, đơn vị tính, mã vạch, tìm kiếm (core + API)
 
 **Files:**
+
 - Create: `crates/pos-core/src/text.rs`, `crates/pos-core/src/catalog/{products.rs,search.rs}`, `crates/pos-core/migrations/0002_product_search.sql`, `crates/pos-api/src/routes/products.rs`
 - Modify: `crates/pos-core/src/catalog/suppliers.rs` (chuyển sang dùng `search_text`), `crates/pos-api/src/dto.rs`, `contract/openapi.json`
 - Test: `crates/pos-core/tests/products.rs`, `crates/pos-api/tests/catalog_api.rs`
 
 **Interfaces:**
+
 - Consumes: Task 1–5.
 - Produces:
   - `text::normalize_search(s: &str) -> String`: bỏ dấu (tách NFD, bỏ dấu kết hợp), đổi `đ/Đ` thành `d`, chữ thường, gộp khoảng trắng.
@@ -349,11 +361,13 @@ pos-studio/
 ### Task 7: Ảnh sản phẩm (core + API)
 
 **Files:**
+
 - Create: `crates/pos-core/src/catalog/images.rs`, `crates/pos-api/src/routes/images.rs`
 - Modify: `contract/openapi.json`
 - Test: `crates/pos-api/tests/images_api.rs`
 
 **Interfaces:**
+
 - Consumes: Task 6 (`Product.images`, `primary_image_id`).
 - Produces:
   - `ProductImage { id, product_id, sort, is_primary }`.
@@ -386,11 +400,13 @@ pos-studio/
 ### Task 8: Vỏ Tauri — chọn chế độ, server nhúng
 
 **Files:**
+
 - Create: `src-tauri/{Cargo.toml,build.rs,tauri.conf.json,capabilities/default.json,icons/*}`, `src-tauri/src/{main.rs,lib.rs,device_config.rs}`
 - Modify: `Cargo.toml` (thêm member)
 - Test: unit test trong `src-tauri/src/device_config.rs`
 
 **Interfaces:**
+
 - Consumes: `pos_api::{serve, ServerConfig, ServerHandle}` (Task 4).
 - Produces:
   - `DeviceConfig { mode: Option<DeviceMode>, port: u16 (mặc định 47615), server_url: Option<String> }` với `enum DeviceMode { Main, Counter, Mobile }` (serde `snake_case`). Cấu hình lưu ở `<app_config_dir>/device-config.json`. Có hai hàm `DeviceConfig::load(dir) -> DeviceConfig` (file không có hoặc hỏng thì trả mặc định, không panic) và `DeviceConfig::save(&self, dir)`.
@@ -418,10 +434,12 @@ pos-studio/
 ### Task 9: Khung frontend — API client, phiên, khởi tạo, đăng nhập
 
 **Files:**
+
 - Create: `package.json`, `vite.config.ts`, `tsconfig*.json`, `eslint.config.js`, `index.html`, `src/main.tsx`, `src/index.css`, `src/locales/vi.ts`, `src/lib/api/{client.ts,errors.ts,hooks.ts}`, `src/lib/api/schema.d.ts` (sinh), `src/lib/native.ts`, `src/lib/format.ts`, `src/stores/session.ts`, `src/app/{App.tsx,router.tsx,Layout.tsx,RequirePermission.tsx}`, `src/features/setup/SetupPage.tsx`, `src/features/auth/LoginPage.tsx`, `src/test/setup.ts`
 - Test: `src/lib/api/client.test.ts`, `src/lib/format.test.ts`, `src/stores/session.test.ts`
 
 **Interfaces:**
+
 - Consumes: hợp đồng `contract/openapi.json` (Task 4–7), lệnh Tauri `get_connection`/`set_mode` (Task 8).
 - Produces:
   - Script trong `package.json`:
@@ -453,17 +471,23 @@ pos-studio/
 
 ```ts
 // format.test.ts
-expect(formatVnd(1234000)).toBe("1.234.000đ"); expect(formatVnd(0)).toBe("0đ");
-expect(formatQty(1234, "kg")).toBe("1,234 kg"); expect(formatQty(5000, "chai")).toBe("5 chai"); expect(formatQty(350, "kg")).toBe("0,35 kg");
-expect(parseVnd("1.234.000")).toBe(1234000); expect(parseVnd("1,234,000")).toBe(1234000); expect(parseVnd("abc")).toBeNull();
-expect(formatDate("2026-11-26T08:15:30.123Z")).toMatch(/^26\/11\/2026$/);
+expect(formatVnd(1234000)).toBe('1.234.000đ');
+expect(formatVnd(0)).toBe('0đ');
+expect(formatQty(1234, 'kg')).toBe('1,234 kg');
+expect(formatQty(5000, 'chai')).toBe('5 chai');
+expect(formatQty(350, 'kg')).toBe('0,35 kg');
+expect(parseVnd('1.234.000')).toBe(1234000);
+expect(parseVnd('1,234,000')).toBe(1234000);
+expect(parseVnd('abc')).toBeNull();
+expect(formatDate('2026-11-26T08:15:30.123Z')).toMatch(/^26\/11\/2026$/);
 // client.test.ts (fetch giả bằng vi.fn)
-it("gửi header phiên bản và token")  // X-Pos-Api-Version "1", X-Device-Token, Authorization "Bearer s1"
-it("401 UNAUTHENTICATED gọi onUnauthenticated và ném ApiError")
-it("409 API_VERSION_MISMATCH gọi onVersionMismatch('2')")
-it("lỗi mạng ném ApiError code NETWORK_ERROR")
+it('gửi header phiên bản và token'); // X-Pos-Api-Version "1", X-Device-Token, Authorization "Bearer s1"
+it('401 UNAUTHENTICATED gọi onUnauthenticated và ném ApiError');
+it("409 API_VERSION_MISMATCH gọi onVersionMismatch('2')");
+it('lỗi mạng ném ApiError code NETWORK_ERROR');
 // session.test.ts
-it("clearSession giữ deviceToken"); it("can() theo permissions")
+it('clearSession giữ deviceToken');
+it('can() theo permissions');
 ```
 
 - [ ] **Step 3: Chạy test, xác nhận thất bại.** Lệnh `pnpm vitest run src/lib src/stores`, kết quả mong đợi: FAIL.
@@ -475,11 +499,13 @@ it("clearSession giữ deviceToken"); it("can() theo permissions")
 ### Task 10: Màn hình hàng hoá
 
 **Files:**
+
 - Create: `src/hooks/useBarcodeScanner.ts`, `src/features/catalog/{GroupsPage.tsx,SuppliersPage.tsx,ProductListPage.tsx,ProductForm.tsx,UnitsEditor.tsx,unitsModel.ts,ImagesTab.tsx}`
 - Modify: `src/app/router.tsx`, `src/locales/vi.ts`
 - Test: `src/hooks/useBarcodeScanner.test.ts`, `src/features/catalog/unitsModel.test.ts`, `src/features/catalog/ProductForm.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `useApi`, `useSession.can`, `format.ts` (Task 9); các endpoint của Task 5–7.
 - Produces:
   - `useBarcodeScanner(onScan: (code: string) => void, opts?: { minLength?: number /*6*/; maxGapMs?: number /*35*/; enabled?: boolean })`. Hook lắng nghe `keydown` trên `window`. Một chuỗi ký tự có khoảng cách giữa các phím ≤ `maxGapMs`, dài ≥ `minLength` và kết thúc bằng Enter thì gọi `onScan` và `preventDefault` phím Enter. Nếu chuỗi đó được gõ vào một ô input, chuỗi bị xoá khỏi ô đó. Gõ tay chậm thì không bị coi là quét.
@@ -507,16 +533,19 @@ it("clearSession giữ deviceToken"); it("can() theo permissions")
 
 ```ts
 // useBarcodeScanner.test.ts (vi.useFakeTimers, phát keydown)
-it("chuỗi nhanh + Enter gọi onScan('8935049500469')")
-it("gõ chậm (gap 120ms) không gọi onScan")
-it("chuỗi ngắn hơn minLength không gọi onScan")
+it("chuỗi nhanh + Enter gọi onScan('8935049500469')");
+it('gõ chậm (gap 120ms) không gọi onScan');
+it('chuỗi ngắn hơn minLength không gọi onScan');
 // unitsModel.test.ts
-expect(validateUnits(defaultUnits("chai"), "chai")).toEqual({});
-it("hai mặc định bán → lỗi trên trường is_default_sale"); it("thiếu đơn vị cơ bản → lỗi chung 'units'")
-it("trùng mã vạch giữa hai đơn vị → lỗi barcodes"); expect(describeFactor(24000, "chai")).toBe("= 24 chai"); expect(describeFactor(500, "kg")).toBe("= 0,5 kg")
+expect(validateUnits(defaultUnits('chai'), 'chai')).toEqual({});
+it('hai mặc định bán → lỗi trên trường is_default_sale');
+it("thiếu đơn vị cơ bản → lỗi chung 'units'");
+it('trùng mã vạch giữa hai đơn vị → lỗi barcodes');
+expect(describeFactor(24000, 'chai')).toBe('= 24 chai');
+expect(describeFactor(500, 'kg')).toBe('= 0,5 kg');
 // ProductForm.test.tsx (testing-library, API giả)
-it("ẩn cột giá nhập khi thiếu product.view_cost")
-it("hiện 'Mã đang dùng cho Coca lon' khi server trả DUPLICATE_BARCODE")
+it('ẩn cột giá nhập khi thiếu product.view_cost');
+it("hiện 'Mã đang dùng cho Coca lon' khi server trả DUPLICATE_BARCODE");
 ```
 
 - [ ] **Step 2: Chạy test, xác nhận thất bại.** Lệnh `pnpm vitest run src/hooks src/features/catalog`, kết quả mong đợi: FAIL.
@@ -529,16 +558,19 @@ it("hiện 'Mã đang dùng cho Coca lon' khi server trả DUPLICATE_BARCODE")
   - Đăng nhập `thu_ngan` (tạo ở Task 11, hoặc tạo bằng API) thì không thấy giá nhập.
 
   Kết quả mong đợi: mọi bước như mô tả, không có lỗi console.
+
 - [ ] **Step 6: Commit** — `feat(ui): màn hình nhóm hàng, nhà cung cấp, sản phẩm, đơn vị tính, ảnh`
 
 ### Task 11: Màn hình người dùng, vai trò, thông tin cửa hàng + kiểm tra tổng
 
 **Files:**
+
 - Create: `src/features/users/{UsersPage.tsx,RolesPage.tsx}`, `src/features/settings/StoreSettingsPage.tsx`
 - Modify: `src/app/router.tsx`, `src/locales/vi.ts`
 - Test: `src/features/users/RolesPage.test.tsx`
 
 **Interfaces:**
+
 - Consumes: endpoint của Task 4 (`/users`, `/roles`, `/permissions`, `/settings/store`), `useApi`, `useSession` (Task 9).
 - Produces:
   - **UsersPage:** bảng người dùng (tên, vai trò, trạng thái, có PIN). Dialog tạo / sửa người dùng (vai trò, khoá / mở), đặt lại mật khẩu, đặt / xoá PIN. Lỗi `LAST_OWNER` hiện câu "Phải còn ít nhất một chủ cửa hàng đang hoạt động".
@@ -549,8 +581,8 @@ it("hiện 'Mã đang dùng cho Coca lon' khi server trả DUPLICATE_BARCODE")
 - [ ] **Step 1: Viết test thất bại:**
 
 ```ts
-it("vai trò owner hiển thị chỉ đọc")
-it("tích sale.discount hiện ô % tối đa và gửi value khi lưu")   // body PATCH chứa {permission:"sale.discount", value: 15}
+it('vai trò owner hiển thị chỉ đọc');
+it('tích sale.discount hiện ô % tối đa và gửi value khi lưu'); // body PATCH chứa {permission:"sale.discount", value: 15}
 ```
 
 - [ ] **Step 2: Chạy test, xác nhận thất bại.** Lệnh `pnpm vitest run src/features/users`, kết quả mong đợi: FAIL.

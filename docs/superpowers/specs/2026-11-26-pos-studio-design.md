@@ -64,11 +64,11 @@ Mọi quyết định ở Phase 1 phải để Phase 2 **không phải viết l�
 
 ## 4. Các phương án đã cân nhắc
 
-| | Mô tả | Được | Mất |
-|---|---|---|---|
-| **A — Mọi giao diện đi qua HTTP/WebSocket** **[Đã chốt]** | Máy chính chạy server axum bọc lõi nghiệp vụ. Màn hình của chính máy chính (gọi `localhost`), quầy phụ và Android (gọi qua LAN) đều dùng một bộ API. Tauri chỉ lo việc gắn với thiết bị. | Một đường đi, một chỗ kiểm quyền, dễ kiểm thử. API là hợp đồng cho server Go ở Phase 2; bản web dùng lại giao diện React gần như nguyên vẹn. | Máy chính luôn mở cổng mạng; có thể phải cho phép qua tường lửa lần đầu. |
-| B — Máy chính gọi thẳng lệnh Tauri, quầy phụ qua HTTP | Chung lõi và bộ xử lý lệnh, hai đường truyền. | Cửa hàng một quầy không cần mở cổng; nhanh hơn chút. | Hai đường gọi + hai đường sự kiện phải giữ khớp; lỗi "máy chính đúng, quầy phụ sai" khó lần. |
-| C — Nghiệp vụ ở React, Rust chỉ đọc ghi SQLite | — | Viết nhanh lúc đầu. | Không có chỗ kiểm quyền cho quầy phụ; Phase 2 viết lại nghiệp vụ. **Đã loại.** |
+|                                                           | Mô tả                                                                                                                                                                                    | Được                                                                                                                                         | Mất                                                                                          |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| **A — Mọi giao diện đi qua HTTP/WebSocket** **[Đã chốt]** | Máy chính chạy server axum bọc lõi nghiệp vụ. Màn hình của chính máy chính (gọi `localhost`), quầy phụ và Android (gọi qua LAN) đều dùng một bộ API. Tauri chỉ lo việc gắn với thiết bị. | Một đường đi, một chỗ kiểm quyền, dễ kiểm thử. API là hợp đồng cho server Go ở Phase 2; bản web dùng lại giao diện React gần như nguyên vẹn. | Máy chính luôn mở cổng mạng; có thể phải cho phép qua tường lửa lần đầu.                     |
+| B — Máy chính gọi thẳng lệnh Tauri, quầy phụ qua HTTP     | Chung lõi và bộ xử lý lệnh, hai đường truyền.                                                                                                                                            | Cửa hàng một quầy không cần mở cổng; nhanh hơn chút.                                                                                         | Hai đường gọi + hai đường sự kiện phải giữ khớp; lỗi "máy chính đúng, quầy phụ sai" khó lần. |
+| C — Nghiệp vụ ở React, Rust chỉ đọc ghi SQLite            | —                                                                                                                                                                                        | Viết nhanh lúc đầu.                                                                                                                          | Không có chỗ kiểm quyền cho quầy phụ; Phase 2 viết lại nghiệp vụ. **Đã loại.**               |
 
 Các cách chia sẻ dữ liệu nhiều quầy khi chưa có server cũng đã cân nhắc: (1) một máy chính giữ SQLite **[Đã chốt]**; (2) mỗi quầy một SQLite tự đồng bộ ngang hàng — loại vì phải giải quyết xung đột tồn kho, gần như làm Phase 2 sớm; (3) chỉ một quầy — loại vì không đáp ứng nhu cầu; đặt file SQLite trên thư mục chia sẻ — loại vì dễ hỏng dữ liệu.
 
@@ -122,11 +122,11 @@ Nguyên tắc (giống dbstudio):
 
 Một bản cài, ba chế độ, chọn ở lần chạy đầu và đổi được trong Cài đặt (cần quyền chủ):
 
-| Chế độ | Nền tảng | Chạy server | Màn hình có |
-|---|---|---|---|
-| **Máy chính** | desktop | có | tất cả |
-| **Quầy phụ** | desktop | không | tất cả (theo quyền người đăng nhập) |
-| **Thiết bị di động** | Android | không | đăng nhập, nhập hàng, kiểm kho, tra cứu hàng |
+| Chế độ               | Nền tảng | Chạy server | Màn hình có                                  |
+| -------------------- | -------- | ----------- | -------------------------------------------- |
+| **Máy chính**        | desktop  | có          | tất cả                                       |
+| **Quầy phụ**         | desktop  | không       | tất cả (theo quyền người đăng nhập)          |
+| **Thiết bị di động** | Android  | không       | đăng nhập, nhập hàng, kiểm kho, tra cứu hàng |
 
 **Khởi động máy chính:** mở `pos.db` (bật WAL, `foreign_keys=ON`, `busy_timeout`), chạy migration, khởi động axum lắng nghe `0.0.0.0:<cổng>` (mặc định một cổng cố định, đổi được **[Để builder chọn số]**), quảng bá mDNS dịch vụ `_posstudio._tcp`. Giao diện React **đóng gói sẵn trong mỗi bản cài** (không do axum phục vụ); trên máy chính, giao diện đặt địa chỉ API là `http://127.0.0.1:<cổng>`. Lần chạy đầu: tạo cửa hàng (sinh `store_id`), tài khoản chủ.
 
@@ -156,16 +156,16 @@ Ngoài ba chế độ trên, một quầy phụ có thể được bật thêm v
 - **Vai trò:** dựng sẵn **Chủ cửa hàng** (mọi quyền, không xoá được), **Thu ngân**, **Thủ kho**. Chủ tạo thêm vai trò bằng cách tích chọn quyền.
 - **Danh sách quyền [Đề xuất, builder bổ sung khi cần]:**
 
-| Nhóm | Quyền |
-|---|---|
-| Hàng hoá | xem, tạo/sửa, xoá, **xem giá vốn**, **sửa giá bán**, nhập Excel |
-| Nhập kho | tạo phiếu nhập, hoàn thành phiếu nhập, trả hàng NCC, sửa giá nhập |
-| Kiểm kho | đếm, **cân bằng kho** (áp chênh lệch) |
-| Bán hàng | bán, **giảm giá** (kèm mức tối đa %), bán khi hết tồn, trả hàng, **huỷ hoá đơn**, ghi nợ khách |
-| Khách hàng / NCC | xem, tạo/sửa, thu/trả nợ |
-| Sổ quỹ / ca | mở/chốt ca của mình, xem ca của người khác, tạo phiếu thu/chi |
-| Báo cáo | xem báo cáo bán hàng, **xem báo cáo lợi nhuận** |
-| Hệ thống | cài đặt, người dùng & vai trò, thiết bị, sao lưu & khôi phục |
+| Nhóm             | Quyền                                                                                          |
+| ---------------- | ---------------------------------------------------------------------------------------------- |
+| Hàng hoá         | xem, tạo/sửa, xoá, **xem giá vốn**, **sửa giá bán**, nhập Excel                                |
+| Nhập kho         | tạo phiếu nhập, hoàn thành phiếu nhập, trả hàng NCC, sửa giá nhập                              |
+| Kiểm kho         | đếm, **cân bằng kho** (áp chênh lệch)                                                          |
+| Bán hàng         | bán, **giảm giá** (kèm mức tối đa %), bán khi hết tồn, trả hàng, **huỷ hoá đơn**, ghi nợ khách |
+| Khách hàng / NCC | xem, tạo/sửa, thu/trả nợ                                                                       |
+| Sổ quỹ / ca      | mở/chốt ca của mình, xem ca của người khác, tạo phiếu thu/chi                                  |
+| Báo cáo          | xem báo cáo bán hàng, **xem báo cáo lợi nhuận**                                                |
+| Hệ thống         | cài đặt, người dùng & vai trò, thiết bị, sao lưu & khôi phục                                   |
 
 - **Kiểm ở đâu:** `pos-api` kiểm mọi request. DTO trả về **lọc trường** theo quyền: không có quyền "xem giá vốn" thì API không trả giá vốn, không chỉ là giao diện ẩn đi.
 - **Nhật ký thao tác nhạy cảm (`audit_log`):** sửa giá bán, giảm giá vượt ngưỡng, huỷ hoá đơn, cân bằng kho, sửa / xoá hàng, đổi quyền, khôi phục sao lưu — ai, lúc nào, trên thiết bị nào, giá trị trước / sau.
@@ -192,6 +192,7 @@ Ngoài ba chế độ trên, một quầy phụ có thể được bật thêm v
 Chỉ liệt kê cột quan trọng; cột chung ở 6.1 ngầm có.
 
 **Hệ thống**
+
 - `settings(key, value_json)` — thông tin cửa hàng, máy in theo thiết bị, VietQR, định dạng mã cân, ngưỡng hạn dùng, cho phép bán khi hết tồn, chặn bán hàng hết hạn, sao lưu…
 - `users(username, display_name, password_hash, pin_hash?, role_id, active)`
 - `roles(name, is_builtin)`, `role_permissions(role_id, permission, value?)` — `value` dùng cho quyền có tham số (mức giảm giá tối đa).
@@ -200,6 +201,7 @@ Chỉ liệt kê cột quan trọng; cột chung ở 6.1 ngầm có.
 - `audit_log(...)`, `change_log(...)`, `doc_sequences(prefix, next_value)`
 
 **Hàng hoá**
+
 - `industries(name, sort)` — ngành hàng.
 - `categories(industry_id, parent_id?, name, sort)` — danh mục, có thể lồng cấp dưới một ngành.
 - `suppliers(code, name, phone, address, tax_code?, note, debt_balance)`
@@ -213,6 +215,7 @@ Chỉ liệt kê cột quan trọng; cột chung ở 6.1 ngầm có.
 - `product_images(product_id, file_name, sort)` — ảnh lưu ở thư mục dữ liệu máy chính.
 
 **Kho**
+
 - `lots(product_id, lot_no?, expiry_date, created_at)` — duy nhất theo (product_id, lot_no, expiry_date).
 - `stock_ledger(product_id, lot_id?, qty_delta_milli, value_delta, kind, ref_type, ref_id, ref_line_id, user_id, device_id, created_at)` — **nguồn sự thật**. `kind` ∈ `opening, purchase, purchase_return, sale, sale_return, sale_cancel, stocktake_adjust`.
 - `stock_lots(product_id, lot_id?, qty_milli)` — số dư theo lô (`lot_id` NULL = hàng không theo lô, hoặc phần "không rõ lô").
@@ -220,6 +223,7 @@ Chỉ liệt kê cột quan trọng; cột chung ở 6.1 ngầm có.
 - Hai bảng số dư được cập nhật **trong cùng giao dịch** với `stock_ledger`; có lệnh kiểm tra / dựng lại số dư từ sổ.
 
 **Nhập / trả / kiểm**
+
 - `purchase_orders(code, supplier_id, status[draft|completed|cancelled], subtotal, discount, total, paid, debt, note, created_by, completed_at)`
 - `purchase_order_lines(order_id, product_id, unit_id, qty_milli, unit_price, discount, line_total, lot_no?, expiry_date?)` — `qty_milli` tính theo **đơn vị của dòng**.
 - `purchase_returns` + `purchase_return_lines(…, lot_id?)`
@@ -227,6 +231,7 @@ Chỉ liệt kê cột quan trọng; cột chung ở 6.1 ngầm có.
 - `stocktake_lines(stocktake_id, product_id, lot_id?, counted_qty_milli, counted_at, system_qty_at_count_milli)` — xem 7.5.
 
 **Bán hàng**
+
 - `customers(code, name, phone, address, note, debt_balance)`
 - `invoices(code, customer_id?, shift_id, device_id, cashier_id, subtotal, discount, total, paid_cash, paid_transfer, change_amount, debt_amount, status[completed|cancelled], note, created_at)`
 - `invoice_lines(invoice_id, product_id, unit_id, qty_milli, unit_price, discount, line_total, cost_value)` — `cost_value` = giá vốn của dòng, chốt lúc bán.
@@ -234,6 +239,7 @@ Chỉ liệt kê cột quan trọng; cột chung ở 6.1 ngầm có.
 - `sale_returns(code, invoice_id, customer_id?, total, refund_cash, refund_debt, …)` + `sale_return_lines(…)`
 
 **Tiền**
+
 - `shifts(device_id, opened_by, closed_by?, opened_at, opening_cash, closed_at?, expected_cash, counted_cash, diff, handed_to_store_fund, note)` — ca theo két của quầy (7.6)
 - `cash_entries(code, kind[receipt|payment], method[cash|transfer], amount, category, ref_type?, ref_id?, partner_type?, partner_id?, shift_id?, note)` — sổ quỹ; `shift_id` NULL = quỹ cửa hàng. Bán hàng, nhập hàng, thu nợ, trả nợ tự sinh dòng; thu / chi khác nhập tay.
 - `customer_debt_ledger(customer_id, delta, ref_type, ref_id)`, `supplier_debt_ledger(supplier_id, delta, ref_type, ref_id)` — số dư cache ở `customers.debt_balance` / `suppliers.debt_balance`, cập nhật cùng giao dịch.
@@ -438,15 +444,15 @@ Yêu cầu **[Đã chốt]:** ổ cứng máy chính hỏng hẳn thì **gần n
 
 ## 13. Rủi ro đã biết
 
-| Rủi ro | Giảm thiểu |
-|---|---|
-| Máy chính hỏng / tắt → cả cửa hàng dừng bán | Đã chấp nhận ở Phase 1; máy dự phòng nâng lên thay trong vài phút; sao lưu tự động; khuyến nghị UPS. |
-| Hai máy cùng tự nhận là máy chính sau khi nâng máy dự phòng | Kiểm tra trùng `store_id` qua mDNS khi khởi động; máy chính cũ phải cài lại làm quầy phụ. |
-| HTTP thường trong LAN có thể bị nghe lén | Device token + phiên; chỉ mạng nội bộ; HTTPS ở Phase 2. |
-| Tường lửa Windows chặn cổng | Hướng dẫn ở lần chạy đầu; trình cài đặt thêm luật tường lửa nếu được. |
-| Máy in nhiệt rất đa dạng | In dạng ảnh raster; danh sách máy in đã thử. |
-| Camera Android đọc mã vạch nhỏ / mờ chậm | Thử trên máy tầm trung; luôn có ô nhập mã tay. |
-| mDNS bị router chặn | Luôn có nhập IP tay; hiện IP:cổng trên máy chính. |
+| Rủi ro                                                      | Giảm thiểu                                                                                           |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Máy chính hỏng / tắt → cả cửa hàng dừng bán                 | Đã chấp nhận ở Phase 1; máy dự phòng nâng lên thay trong vài phút; sao lưu tự động; khuyến nghị UPS. |
+| Hai máy cùng tự nhận là máy chính sau khi nâng máy dự phòng | Kiểm tra trùng `store_id` qua mDNS khi khởi động; máy chính cũ phải cài lại làm quầy phụ.            |
+| HTTP thường trong LAN có thể bị nghe lén                    | Device token + phiên; chỉ mạng nội bộ; HTTPS ở Phase 2.                                              |
+| Tường lửa Windows chặn cổng                                 | Hướng dẫn ở lần chạy đầu; trình cài đặt thêm luật tường lửa nếu được.                                |
+| Máy in nhiệt rất đa dạng                                    | In dạng ảnh raster; danh sách máy in đã thử.                                                         |
+| Camera Android đọc mã vạch nhỏ / mờ chậm                    | Thử trên máy tầm trung; luôn có ô nhập mã tay.                                                       |
+| mDNS bị router chặn                                         | Luôn có nhập IP tay; hiện IP:cổng trên máy chính.                                                    |
 
 ## 14. Sẵn sàng cho Phase 2
 

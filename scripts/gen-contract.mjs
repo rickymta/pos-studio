@@ -21,4 +21,12 @@ const ts = spawnSync(
   ['exec', 'openapi-typescript', 'contract/openapi.json', '-o', 'src/lib/api/schema.d.ts'],
   { stdio: 'inherit', shell: true },
 );
-process.exit(ts.status ?? 1);
+if (ts.status !== 0) process.exit(ts.status ?? 1);
+
+// schema.d.ts được commit ở dạng đã qua prettier: định dạng luôn để sinh lại không tạo diff.
+const fmt = spawnSync(
+  'pnpm',
+  ['exec', 'prettier', '--write', '--log-level', 'warn', 'src/lib/api/schema.d.ts'],
+  { stdio: 'inherit', shell: true },
+);
+process.exit(fmt.status ?? 1);
