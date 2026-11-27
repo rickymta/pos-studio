@@ -234,7 +234,8 @@ fn migration_0002_backfills_supplier_search_text() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pos.db");
     {
-        let mut db = pos_core::db::Db::open(&path).unwrap();
+        // Bản 4: các bước dưới chỉ gỡ bảng của migration 0002–0004.
+        let mut db = pos_core::db::Db::open_at_version_for_test(&path, 4).unwrap();
         setup_store(
             &mut db,
             SetupInput {
@@ -278,7 +279,7 @@ fn migration_0002_backfills_supplier_search_text() {
         assert_eq!(before, 1);
     }
     let db = pos_core::db::Db::open(&path).unwrap();
-    assert_eq!(db.schema_version(), 4);
+    assert_eq!(db.schema_version(), 5);
     let text: String = db
         .conn()
         .query_row("SELECT search_text FROM suppliers", [], |r| r.get(0))

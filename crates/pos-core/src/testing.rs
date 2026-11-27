@@ -1,5 +1,7 @@
 //! Dữ liệu mẫu cho test (bật bằng feature `testing`).
 
+use std::path::Path;
+
 use rusqlite::params;
 
 use crate::auth::Actor;
@@ -27,7 +29,15 @@ pub struct SeedIds {
 /// DB trong bộ nhớ đã setup: chủ `chu`, `thu_ngan` (Thu ngân), `thu_kho` (Thủ kho);
 /// mật khẩu đều là `matkhau123`.
 pub fn seeded_db() -> (Db, SeedIds) {
-    let mut db = Db::open_in_memory().expect("mở DB trong bộ nhớ");
+    seed(Db::open_in_memory().expect("mở DB trong bộ nhớ"))
+}
+
+/// Như [`seeded_db`] nhưng trên file `path` (để test dựng server thật trên thư mục dữ liệu).
+pub fn seeded_db_at(path: &Path) -> (Db, SeedIds) {
+    seed(Db::open(path).expect("mở DB trên file"))
+}
+
+fn seed(mut db: Db) -> (Db, SeedIds) {
     let out = setup_store(
         &mut db,
         SetupInput {
@@ -151,6 +161,35 @@ pub fn add_device(db: &mut Db, name: &str) -> String {
     })
     .expect("thêm thiết bị");
     id
+}
+
+/// Ghép nối một quầy (`counter`) qua đúng luồng thật (chủ tạo mã → `pair`) và trả
+/// `(id, token)`; token dùng được để đăng nhập.
+pub fn add_paired_device(db: &mut Db, name: &str) -> (String, String) {
+    use crate::auth::devices::{DeviceKind, PairInput, issue_pairing_code, pair};
+    let owner: String = db
+        .conn()
+        .query_row(
+            "SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id \
+             WHERE r.code = 'owner' AND u.deleted_at IS NULL ORDER BY u.created_at LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .expect("chủ cửa hàng");
+    let actor = actor_for(db, &owner);
+    let now = chrono::Utc::now().timestamp_millis();
+    let code = issue_pairing_code(db, &actor, None, now).expect("tạo mã ghép nối");
+    let paired = pair(
+        db,
+        PairInput {
+            code: code.code,
+            name: name.into(),
+            kind: DeviceKind::Counter,
+        },
+        now,
+    )
+    .expect("ghép nối");
+    (paired.device_id, paired.device_token)
 }
 
 /// Như [`actor_for`] nhưng trên thiết bị `device_id`.

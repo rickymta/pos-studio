@@ -1,13 +1,15 @@
 use pos_core::audit;
+use pos_core::auth::devices::revoke_device;
 use pos_core::auth::password::{hash, verify};
 use pos_core::auth::roles::{self, PermissionGrant};
 use pos_core::auth::session::{self, Credential};
 use pos_core::auth::setup::{SetupInput, is_setup_done, setup_store};
+use pos_core::auth::token::sha256_hex;
 use pos_core::auth::users::{self, NewUser, UserPatch};
 use pos_core::auth::{Actor, Permission};
 use pos_core::db::Db;
 use pos_core::store::{StoreInfoPatch, get_store_info, update_store_info};
-use pos_core::testing::{SeedIds, actor_for, seeded_db};
+use pos_core::testing::{SeedIds, actor_for, add_paired_device, seeded_db};
 
 fn input() -> SetupInput {
     SetupInput {
@@ -1388,4 +1390,99 @@ fn login_begin_writes_nothing_and_verify_handles_missing_hash() {
     assert!(session::login_verify(&ch, &pw()));
     let out = session::login_finish(&mut db, ch, true, T0).unwrap();
     assert!(auth_code(&mut db, &ids, &out.session_token, T0).is_ok());
+}
+
+// ===== M4: thu hồi thiết bị, phiên dùng từ thiết bị khác =====
+
+#[test]
+fn authenticate_rejects_revoked_device() {
+    let (mut db, ids) = seeded_db();
+    let (d, token) = add_paired_device(&mut db, "Quầy 1");
+    let s = session::login(&mut db, &token, "thu_ngan", pw(), T0)
+        .unwrap()
+        .session_token;
+    session::authenticate(&mut db, &token, &s, T0).unwrap();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    revoke_device(&mut db, &owner, &d, T0).unwrap();
+    let err = session::authenticate(&mut db, &token, &s, T0 + MIN).unwrap_err();
+    assert_eq!(err.code(), "DEVICE_REVOKED");
+    let err = session::login(&mut db, &token, "thu_ngan", pw(), T0 + MIN).unwrap_err();
+    assert_eq!(err.code(), "DEVICE_REVOKED");
+    // Máy chính không bị ảnh hưởng.
+    let main = login(&mut db, &ids, "chu", T0 + MIN);
+    assert!(auth_code(&mut db, &ids, &main.session_token, T0 + MIN).is_ok());
+}
+
+#[test]
+fn session_from_other_device_is_rejected() {
+    let (mut db, _ids) = seeded_db();
+    let (_, t1) = add_paired_device(&mut db, "Quầy 1");
+    let (_, t2) = add_paired_device(&mut db, "Quầy 2");
+    let s = session::login(&mut db, &t1, "thu_ngan", pw(), T0)
+        .unwrap()
+        .session_token;
+    let err = session::authenticate(&mut db, &t2, &s, T0).unwrap_err();
+    assert_eq!(err.code(), "UNAUTHENTICATED");
+    // Phiên không bị xoá và vẫn dùng được trên thiết bị gốc.
+    let hash = sha256_hex(&s);
+    assert_eq!(
+        count(
+            &db,
+            &format!("SELECT COUNT(*) FROM sessions WHERE token_hash = '{hash}'")
+        ),
+        1
+    );
+    session::authenticate(&mut db, &t1, &s, T0 + MIN).unwrap();
+}
+
+#[test]
+fn session_status_is_read_only() {
+    let (mut db, ids) = seeded_db();
+    let out = login(&mut db, &ids, "chu", T0);
+    let hash = sha256_hex(&out.session_token);
+    let snapshot = |db: &Db| -> (String, String) {
+        let expires: String = db
+            .conn()
+            .query_row(
+                "SELECT expires_at FROM sessions WHERE token_hash = ?1",
+                [&hash],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let seen: String = db
+            .conn()
+            .query_row(
+                "SELECT last_seen_at FROM device_presence WHERE device_id = ?1",
+                [&ids.device_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (expires, seen)
+    };
+    let before = snapshot(&db);
+    session::session_status(&db, &ids.device_id, &hash, T0 + 2 * HOUR).unwrap();
+    assert_eq!(snapshot(&db), before);
+    // Thiết bị lạ hoặc phiên lạ.
+    let err = session::session_status(&db, "khong-co", &hash, T0).unwrap_err();
+    assert_eq!(err.code(), "UNAUTHENTICATED");
+    let err = session::session_status(&db, &ids.device_id, "abc", T0).unwrap_err();
+    assert_eq!(err.code(), "UNAUTHENTICATED");
+    // Hết hạn (12 giờ không gia hạn) → UNAUTHENTICATED, phiên không bị xoá.
+    let err = session::session_status(&db, &ids.device_id, &hash, T0 + 13 * HOUR).unwrap_err();
+    assert_eq!(err.code(), "UNAUTHENTICATED");
+    assert_eq!(snapshot(&db), before);
+
+    let (d, token) = add_paired_device(&mut db, "Quầy 1");
+    let s = session::login(&mut db, &token, "thu_ngan", pw(), T0)
+        .unwrap()
+        .session_token;
+    let s_hash = sha256_hex(&s);
+    session::session_status(&db, &d, &s_hash, T0).unwrap();
+    // Phiên của quầy không hợp lệ trên máy chính.
+    let err = session::session_status(&db, &ids.device_id, &s_hash, T0).unwrap_err();
+    assert_eq!(err.code(), "UNAUTHENTICATED");
+    let owner = actor_for(&db, &ids.owner_user_id);
+    revoke_device(&mut db, &owner, &d, T0).unwrap();
+    let err = session::session_status(&db, &d, &s_hash, T0).unwrap_err();
+    assert_eq!(err.code(), "DEVICE_REVOKED");
 }

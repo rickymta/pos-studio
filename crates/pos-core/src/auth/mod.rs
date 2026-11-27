@@ -1,5 +1,6 @@
 //! Xác thực và phân quyền.
 
+pub mod devices;
 pub mod password;
 pub mod permission;
 pub mod roles;

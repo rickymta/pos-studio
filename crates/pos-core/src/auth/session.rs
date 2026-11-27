@@ -44,14 +44,14 @@ pub struct LoginOutput {
 }
 
 /// Thời điểm (mili-giây Unix) dạng ISO-8601 UTC; cùng định dạng nên so sánh chuỗi = so sánh thời gian.
-fn iso(ms: i64) -> String {
+pub(crate) fn iso(ms: i64) -> String {
     DateTime::from_timestamp_millis(ms)
         .unwrap_or_default()
         .to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 /// Tìm thiết bị theo token: không có → `UNAUTHENTICATED`, đã thu hồi → `DEVICE_REVOKED`.
-fn find_device(conn: &Connection, device_token: &str) -> Result<String, CoreError> {
+pub(crate) fn find_device(conn: &Connection, device_token: &str) -> Result<String, CoreError> {
     let row: Option<(String, Option<String>)> = conn
         .query_row(
             "SELECT id, revoked_at FROM devices WHERE token_hash = ?1 AND deleted_at IS NULL",
@@ -379,6 +379,43 @@ pub fn authenticate(
         tx.commit()?;
     }
     roles::build_actor(conn, &user_id, &role_id, &device_id)
+}
+
+/// Kiểm lại (chỉ đọc) một phiên đã xác thực trước đó trên thiết bị `device_id`: thiết bị bị
+/// thu hồi → `DEVICE_REVOKED`; thiết bị không còn, phiên không còn / hết hạn / khác thiết bị
+/// hoặc user bị khoá → `UNAUTHENTICATED`. Không gia hạn phiên, không ghi `device_presence`
+/// (dùng cho kiểm lại định kỳ kết nối WebSocket).
+pub fn session_status(
+    db: &Db,
+    device_id: &str,
+    session_token_hash: &str,
+    now_ms: i64,
+) -> Result<(), CoreError> {
+    let conn = db.conn();
+    let revoked: Option<Option<String>> = conn
+        .query_row(
+            "SELECT revoked_at FROM devices WHERE id = ?1 AND deleted_at IS NULL",
+            [device_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match revoked {
+        None => return Err(CoreError::Unauthenticated),
+        Some(Some(_)) => return Err(CoreError::DeviceRevoked),
+        Some(None) => {}
+    }
+    let row: Option<(String, bool)> = conn
+        .query_row(
+            "SELECT s.expires_at, u.active FROM sessions s JOIN users u ON u.id = s.user_id \
+             WHERE s.token_hash = ?1 AND s.device_id = ?2 AND u.deleted_at IS NULL",
+            params![session_token_hash, device_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    match row {
+        Some((expires_at, true)) if expires_at > iso(now_ms) => Ok(()),
+        _ => Err(CoreError::Unauthenticated),
+    }
 }
 
 pub fn logout(db: &mut Db, session_token: &str) -> Result<(), CoreError> {
