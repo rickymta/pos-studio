@@ -30,6 +30,7 @@ use pos_core::sales::invoices::{
     InvoiceStatus, InvoiceSummary, Receipt, ReceiptLine,
 };
 use pos_core::sales::lookup::{SaleLookup, SaleUnit, ScaleLine};
+use pos_core::sales::printer::{Paper, PrinterConfig, PrinterKind};
 use pos_core::sales::returns::{
     NewSaleReturn, NewSaleReturnLine, SaleRefundMethod, SaleReturn, SaleReturnLine,
     SaleReturnSummary,
@@ -2153,6 +2154,87 @@ impl From<SalesSettingsDto> for SalesSettings {
                 show_barcode: s.receipt.show_barcode,
                 show_transfer_qr: s.receipt.show_transfer_qr,
             },
+        }
+    }
+}
+
+// ===== Máy in (theo thiết bị) =====
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PrinterKindDto {
+    /// Chưa cấu hình, không in.
+    None,
+    /// Máy in mạng, gửi qua TCP (mặc định cổng 9100).
+    Network,
+    /// Máy in của hệ điều hành (USB / chia sẻ), gửi job RAW.
+    System,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PaperDto {
+    /// 58 mm, 384 chấm.
+    Mm58,
+    /// 80 mm, 576 chấm.
+    Mm80,
+}
+
+/// Cấu hình máy in của thiết bị đang gọi API.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PrinterConfigDto {
+    pub kind: PrinterKindDto,
+    /// `host:port` khi `kind = network` (thiếu cổng thì 9100); lưu dạng đã chuẩn hoá.
+    pub address: String,
+    /// Tên máy in của hệ điều hành khi `kind = system`.
+    pub system_name: String,
+    pub paper: PaperDto,
+    /// Tự in sau khi thanh toán.
+    pub auto_print: bool,
+    /// Mở ngăn kéo đựng tiền khi in hoá đơn có tiền mặt.
+    pub open_drawer: bool,
+    /// Số bản in, 1..=3.
+    pub copies: u8,
+}
+
+impl From<PrinterConfig> for PrinterConfigDto {
+    fn from(c: PrinterConfig) -> Self {
+        PrinterConfigDto {
+            kind: match c.kind {
+                PrinterKind::None => PrinterKindDto::None,
+                PrinterKind::Network => PrinterKindDto::Network,
+                PrinterKind::System => PrinterKindDto::System,
+            },
+            address: c.address,
+            system_name: c.system_name,
+            paper: match c.paper {
+                Paper::Mm58 => PaperDto::Mm58,
+                Paper::Mm80 => PaperDto::Mm80,
+            },
+            auto_print: c.auto_print,
+            open_drawer: c.open_drawer,
+            copies: c.copies,
+        }
+    }
+}
+
+impl From<PrinterConfigDto> for PrinterConfig {
+    fn from(c: PrinterConfigDto) -> Self {
+        PrinterConfig {
+            kind: match c.kind {
+                PrinterKindDto::None => PrinterKind::None,
+                PrinterKindDto::Network => PrinterKind::Network,
+                PrinterKindDto::System => PrinterKind::System,
+            },
+            address: c.address,
+            system_name: c.system_name,
+            paper: match c.paper {
+                PaperDto::Mm58 => Paper::Mm58,
+                PaperDto::Mm80 => Paper::Mm80,
+            },
+            auto_print: c.auto_print,
+            open_drawer: c.open_drawer,
+            copies: c.copies,
         }
     }
 }

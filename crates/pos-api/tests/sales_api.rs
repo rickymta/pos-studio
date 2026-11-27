@@ -85,6 +85,92 @@ async fn sales_settings_endpoints() {
     assert_eq!(body, settings_body(4));
 }
 
+#[tokio::test]
+async fn printer_settings_endpoints() {
+    let app = TestApp::new();
+    let chu = app.login("chu").await;
+    let ngan = app.login("thu_ngan").await;
+    let path = "/api/v1/settings/printer";
+
+    let default = json!({
+        "kind": "none", "address": "", "system_name": "", "paper": "mm80",
+        "auto_print": true, "open_drawer": false, "copies": 1
+    });
+    let (status, body) = app.call(Method::GET, path, None, Some(&ngan)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, default);
+
+    let net = json!({
+        "kind": "network", "address": "192.168.1.50", "system_name": "", "paper": "mm58",
+        "auto_print": false, "open_drawer": true, "copies": 2
+    });
+    let (status, body) = app
+        .call(Method::PUT, path, Some(net.clone()), Some(&ngan))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["details"]["permission"], "system.settings");
+
+    let mut bad = net.clone();
+    bad["address"] = json!("abc");
+    let (status, body) = app.call(Method::PUT, path, Some(bad), Some(&chu)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["details"]["field"], "address");
+
+    let (status, body) = app.call(Method::PUT, path, Some(net), Some(&chu)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["address"], "192.168.1.50:9100");
+    let (_, got) = app.call(Method::GET, path, None, Some(&ngan)).await;
+    assert_eq!(got, body);
+    // Dùng thẳng được cho lệnh in.
+    let setup: pos_print::PrinterSetup = serde_json::from_value(got).unwrap();
+    assert_eq!(
+        setup.target().unwrap(),
+        pos_print::Target::Network("192.168.1.50:9100".into())
+    );
+}
+
+/// Mọi trường của `ReceiptDto` (kể cả các `Option` có giá trị) đọc được thành
+/// `pos_print::ReceiptData` và ghi lại ra đúng JSON cũ.
+#[test]
+fn receipt_dto_roundtrips_into_print_data() {
+    use pos_core::sales::invoices::{Receipt, ReceiptLine};
+    let receipt = Receipt {
+        store_name: "Tạp hoá".into(),
+        store_address: "12 Nguyễn Trãi".into(),
+        store_phone: "0901".into(),
+        code: "HD000009".into(),
+        created_at: "2026-11-28T07:05:00.000Z".into(),
+        cashier_name: "Thu ngân".into(),
+        customer_name: Some("Chị Hằng".into()),
+        customer_phone: Some("0912".into()),
+        lines: vec![ReceiptLine {
+            name: "Nước suối".into(),
+            unit_name: "chai".into(),
+            qty_milli: 2_000,
+            unit_price: 15_000,
+            discount: 1_000,
+            line_total: 29_000,
+        }],
+        subtotal: 29_000,
+        discount: 1_000,
+        total: 28_000,
+        paid_cash: 10_000,
+        paid_transfer: 8_000,
+        change_amount: 0,
+        debt_amount: 10_000,
+        footer: "Cảm ơn".into(),
+        show_barcode: true,
+        transfer_qr: Some("000201".into()),
+        cancelled: true,
+    };
+    let json = serde_json::to_value(pos_api::dto::ReceiptDto::from(receipt)).unwrap();
+    let data: pos_print::ReceiptData = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(data.customer_name.as_deref(), Some("Chị Hằng"));
+    assert_eq!(data.lines[0].discount, 1_000);
+    assert!(data.cancelled);
+    assert_eq!(serde_json::to_value(&data).unwrap(), json);
+}
+
 async fn error_json(e: CoreError) -> (StatusCode, serde_json::Value) {
     let resp = ApiError::from(e).into_response();
     let status = resp.status();
@@ -714,6 +800,10 @@ async fn checkout_over_http() {
     assert_eq!(r["total"], 20_000);
     assert_eq!(r["transfer_qr"], serde_json::Value::Null);
     assert_eq!(r["cancelled"], false);
+    // JSON này được truyền nguyên vào lệnh in của Tauri.
+    let data: pos_print::ReceiptData = serde_json::from_value(r.clone()).expect("ReceiptData");
+    assert_eq!(data.code, "HD000001");
+    assert_eq!(serde_json::to_value(&data).unwrap(), r);
     let (status, _) = app
         .call(Method::GET, &format!("{path}/receipt"), None, Some(&kho))
         .await;

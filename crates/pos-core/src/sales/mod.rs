@@ -1,9 +1,10 @@
-//! Bán hàng: cài đặt bán hàng, công nợ khách, mã cân, tra hàng bán, VietQR, hoá đơn và trả
-//! hàng.
+//! Bán hàng: cài đặt bán hàng, công nợ khách, mã cân, tra hàng bán, VietQR, hoá đơn, trả
+//! hàng và cấu hình máy in theo thiết bị.
 
 pub mod customer_debt;
 pub mod invoices;
 pub mod lookup;
+pub mod printer;
 pub mod returns;
 pub mod scale;
 pub mod settings;

@@ -1,0 +1,28 @@
+[package]
+name = "pos-print"
+description = "Dựng hoá đơn nhiệt thành ảnh raster 1-bit, mã hoá ESC/POS và gửi tới máy in."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ab_glyph.workspace = true
+barcoders.workspace = true
+base64.workspace = true
+chrono.workspace = true
+dejavu.workspace = true
+image.workspace = true
+qrcode.workspace = true
+serde.workspace = true
+unicode-normalization.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+printers.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

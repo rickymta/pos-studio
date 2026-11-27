@@ -1,16 +1,16 @@
-//! Bán hàng: cài đặt bán hàng, tra hàng bán, mã VietQR.
+//! Bán hàng: cài đặt bán hàng, cấu hình máy in theo thiết bị, tra hàng bán, mã VietQR.
 
 use axum::Json;
 use axum::extract::State;
 use pos_core::auth::Permission;
 use pos_core::error::CoreError;
 use pos_core::sales::lookup::{self as sale_lookup, LookupKey};
-use pos_core::sales::{settings, vietqr as qr};
+use pos_core::sales::{printer, settings, vietqr as qr};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
 use crate::AppState;
-use crate::dto::{SaleLookupDto, SalesSettingsDto, VietQrDto, VietQrRequest};
+use crate::dto::{PrinterConfigDto, SaleLookupDto, SalesSettingsDto, VietQrDto, VietQrRequest};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, ApiQuery, Auth};
 
@@ -60,6 +60,54 @@ pub async fn put_settings(
         .db(move |db| settings::update(db, &actor, req.into()))
         .await?;
     Ok(Json(s.into()))
+}
+
+/// Cấu hình máy in của thiết bị đang gọi (theo token thiết bị); ai đã đăng nhập cũng đọc được.
+/// Chưa cấu hình thì trả mặc định (`kind = none`).
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings/printer",
+    tag = "settings",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    responses(
+        (status = 200, body = PrinterConfigDto),
+        (status = 401, body = ErrorBody),
+    )
+)]
+pub async fn get_printer(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+) -> Result<Json<PrinterConfigDto>, ApiError> {
+    let c = state
+        .db(move |db| Ok(printer::get_for_device(db, &actor)))
+        .await?;
+    Ok(Json(c.into()))
+}
+
+/// Lưu cấu hình máy in của thiết bị đang gọi; cần quyền `system.settings`. Field lỗi:
+/// `address` (máy in mạng), `system_name` (máy in hệ thống), `copies` (1..=3).
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings/printer",
+    tag = "settings",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    request_body = PrinterConfigDto,
+    responses(
+        (status = 200, body = PrinterConfigDto),
+        (status = 400, body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+    )
+)]
+pub async fn put_printer(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+    ApiJson(req): ApiJson<PrinterConfigDto>,
+) -> Result<Json<PrinterConfigDto>, ApiError> {
+    let c = state
+        .db(move |db| printer::set_for_device(db, &actor, req.into()))
+        .await?;
+    Ok(Json(c.into()))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]

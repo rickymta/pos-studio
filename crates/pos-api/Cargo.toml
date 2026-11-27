@@ -25,6 +25,7 @@ utoipa.workspace = true
 
 [dev-dependencies]
 pos-core = { path = "../pos-core", features = ["testing"] }
+pos-print = { path = "../pos-print" }
 tower.workspace = true
 image.workspace = true
 rust_xlsxwriter.workspace = true

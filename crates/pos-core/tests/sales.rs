@@ -3423,3 +3423,85 @@ fn invariants_after_mixed_sales_returns_cancels() {
         0
     );
 }
+
+// ===== Cấu hình máy in theo thiết bị =====
+
+#[test]
+fn printer_config_per_device() {
+    use pos_core::sales::printer::{self, Paper, PrinterConfig, PrinterKind};
+    use pos_core::testing::{actor_on, add_device};
+
+    let (mut db, ids) = seeded_db();
+    let owner_a = actor_for(&db, &ids.owner_user_id);
+    let device_b = add_device(&mut db, "Quầy 2");
+    let owner_b = actor_on(&db, &ids.owner_user_id, &device_b);
+    let cashier_b = actor_on(&db, &ids.cashier_user_id, &device_b);
+
+    let d = PrinterConfig::default();
+    assert_eq!(printer::get_for_device(&db, &owner_a), d);
+    assert_eq!(
+        (d.kind, d.paper, d.auto_print, d.open_drawer, d.copies),
+        (PrinterKind::None, Paper::Mm80, true, false, 1)
+    );
+
+    // Thiết bị A: máy in mạng, cổng mặc định 9100 được thêm vào.
+    let net = PrinterConfig {
+        kind: PrinterKind::Network,
+        address: " 192.168.1.50 ".into(),
+        paper: Paper::Mm58,
+        open_drawer: true,
+        copies: 2,
+        ..PrinterConfig::default()
+    };
+    let saved = printer::set_for_device(&mut db, &owner_a, net.clone()).unwrap();
+    assert_eq!(saved.address, "192.168.1.50:9100");
+    assert_eq!(printer::get_for_device(&db, &owner_a), saved);
+    // Thiết bị B vẫn mặc định; thu ngân trên B đọc được cấu hình của B.
+    assert_eq!(printer::get_for_device(&db, &cashier_b), d);
+
+    let bad = |c: PrinterConfig, db: &mut Db| {
+        let e = printer::set_for_device(db, &owner_b, c).unwrap_err();
+        field_of(&e).map(str::to_string)
+    };
+    let abc = PrinterConfig {
+        address: "abc".into(),
+        ..net.clone()
+    };
+    assert_eq!(bad(abc, &mut db).as_deref(), Some("address"));
+    let no_name = PrinterConfig {
+        kind: PrinterKind::System,
+        system_name: "  ".into(),
+        ..d.clone()
+    };
+    assert_eq!(bad(no_name, &mut db).as_deref(), Some("system_name"));
+    let four = PrinterConfig {
+        copies: 4,
+        ..d.clone()
+    };
+    assert_eq!(bad(four, &mut db).as_deref(), Some("copies"));
+
+    let e = printer::set_for_device(&mut db, &cashier_b, net).unwrap_err();
+    assert!(
+        matches!(&e, CoreError::PermissionDenied { permission } if permission == "system.settings"),
+        "{e:?}"
+    );
+
+    // Chủ đặt máy in hệ thống cho B; A không đổi; audit theo khoá của thiết bị B.
+    let sys = PrinterConfig {
+        kind: PrinterKind::System,
+        system_name: "XP-80C".into(),
+        ..d
+    };
+    printer::set_for_device(&mut db, &owner_b, sys.clone()).unwrap();
+    assert_eq!(printer::get_for_device(&db, &cashier_b), sys);
+    assert_eq!(printer::get_for_device(&db, &owner_a), saved);
+    let audits: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'settings.printer' AND entity_id = ?1",
+            [format!("printer.{device_b}")],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(audits, 1);
+}

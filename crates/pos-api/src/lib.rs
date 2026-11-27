@@ -172,6 +172,8 @@ impl Modify for SecuritySchemes {
         routes::stock::put_settings,
         routes::sales::get_settings,
         routes::sales::put_settings,
+        routes::sales::get_printer,
+        routes::sales::put_printer,
         routes::sales::lookup,
         routes::sales::vietqr,
         routes::invoices::create,
@@ -283,6 +285,9 @@ impl Modify for SecuritySchemes {
         dto::VietQrSettingsDto,
         dto::ReceiptSettingsDto,
         dto::SalesSettingsDto,
+        dto::PrinterKindDto,
+        dto::PaperDto,
+        dto::PrinterConfigDto,
         dto::SaleUnitDto,
         dto::ScaleLineDto,
         dto::SaleLookupDto,
@@ -492,6 +497,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/settings/sales",
             get(sales::get_settings).put(sales::put_settings),
+        )
+        .route(
+            "/api/v1/settings/printer",
+            get(sales::get_printer).put(sales::put_printer),
         )
         .route("/api/v1/sales/lookup", get(sales::lookup))
         .route("/api/v1/sales/vietqr", post(sales::vietqr))

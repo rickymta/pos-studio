@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/pos-core", "crates/pos-api", "src-tauri"]
+members = ["crates/pos-core", "crates/pos-api", "crates/pos-print", "src-tauri"]
 resolver = "3"
 
 [workspace.package]
@@ -10,6 +10,10 @@ rust-version = "1.90"
 authors = ["POS Studio contributors"]
 
 [workspace.dependencies]
+ab_glyph = "0.2"
+barcoders = { version = "2", default-features = false, features = ["std"] }
+dejavu = "2"
+printers = "2"
 argon2 = "0.6"
 calamine = "0.38"
 csv = "1"

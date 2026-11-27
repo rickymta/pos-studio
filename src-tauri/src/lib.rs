@@ -1,6 +1,7 @@
-//! Vỏ Tauri của POS Studio: chọn chế độ thiết bị và chạy server nhúng ở máy chính.
+//! Vỏ Tauri của POS Studio: chọn chế độ thiết bị, chạy server nhúng ở máy chính và in hoá đơn.
 
 mod device_config;
+mod printing;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -188,7 +189,15 @@ pub fn run() {
             app.manage(shell);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_connection, set_mode])
+        .invoke_handler(tauri::generate_handler![
+            get_connection,
+            set_mode,
+            printing::print_receipt,
+            printing::print_test,
+            printing::open_cash_drawer,
+            printing::list_printers,
+            printing::receipt_preview,
+        ])
         .build(tauri::generate_context!())
         .expect("error while building POS Studio")
         .run(|app, event| {

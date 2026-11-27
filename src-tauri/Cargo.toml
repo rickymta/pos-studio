@@ -16,6 +16,7 @@ tauri-build = { version = "2.7.4", features = [] }
 
 [dependencies]
 pos-api = { path = "../crates/pos-api" }
+pos-print = { path = "../crates/pos-print" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.12.5", features = [] }

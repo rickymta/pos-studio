@@ -960,6 +960,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/settings/printer': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Cấu hình máy in của thiết bị đang gọi (theo token thiết bị); ai đã đăng nhập cũng đọc được.
+     *     Chưa cấu hình thì trả mặc định (`kind = none`).
+     */
+    get: operations['get_printer'];
+    /**
+     * Lưu cấu hình máy in của thiết bị đang gọi; cần quyền `system.settings`. Field lỗi:
+     *     `address` (máy in mạng), `system_name` (máy in hệ thống), `copies` (1..=3).
+     */
+    put: operations['put_printer'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/settings/sales': {
     parameters: {
       query?: never;
@@ -2081,6 +2105,8 @@ export interface components {
       opening_cash: number;
     };
     /** @enum {string} */
+    PaperDto: 'mm58' | 'mm80';
+    /** @enum {string} */
     PayMethodDto: 'cash' | 'transfer';
     PermissionGrantDto: {
       /** @description Khoá quyền, ví dụ `sale.discount`. */
@@ -2096,6 +2122,26 @@ export interface components {
       /** @description Nhãn tiếng Việt. */
       label: string;
     };
+    /** @description Cấu hình máy in của thiết bị đang gọi API. */
+    PrinterConfigDto: {
+      /** @description `host:port` khi `kind = network` (thiếu cổng thì 9100); lưu dạng đã chuẩn hoá. */
+      address: string;
+      /** @description Tự in sau khi thanh toán. */
+      auto_print: boolean;
+      /**
+       * Format: int32
+       * @description Số bản in, 1..=3.
+       */
+      copies: number;
+      kind: components['schemas']['PrinterKindDto'];
+      /** @description Mở ngăn kéo đựng tiền khi in hoá đơn có tiền mặt. */
+      open_drawer: boolean;
+      paper: components['schemas']['PaperDto'];
+      /** @description Tên máy in của hệ điều hành khi `kind = system`. */
+      system_name: string;
+    };
+    /** @enum {string} */
+    PrinterKindDto: 'none' | 'network' | 'system';
     ProductDto: {
       active: boolean;
       base_unit: string;
@@ -6227,6 +6273,80 @@ export interface operations {
         };
       };
       400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  get_printer: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PrinterConfigDto'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  put_printer: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PrinterConfigDto'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PrinterConfigDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
         headers: {
           [name: string]: unknown;
         };
