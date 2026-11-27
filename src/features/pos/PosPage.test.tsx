@@ -149,6 +149,12 @@ function fakeApi(opts: FakeOpts = {}) {
         hit ? json(200, hit) : json(404, { code: 'NOT_FOUND', message: 'Không tìm thấy' }),
       );
     }
+    if (url.pathname === '/api/v1/customers' && method === 'POST') {
+      const b = body as { name: string; phone: string };
+      return Promise.resolve(
+        json(201, { ...CUSTOMER, id: 'c9', code: 'KH000009', name: b.name, phone: b.phone }),
+      );
+    }
     if (url.pathname === '/api/v1/customers')
       return Promise.resolve(json(200, { items: [CUSTOMER], next_cursor: null }));
     if (url.pathname === '/api/v1/invoices' && method === 'POST') {
@@ -490,5 +496,36 @@ describe('PosPage', () => {
 
     scan(COCA);
     expect(await screen.findByText('Coca lon')).toBeTruthy();
+  });
+
+  it('thêm nhanh khách (partner.edit): điền sẵn SĐT vừa gõ, lưu xong chọn khách cho hoá đơn', async () => {
+    const { calls } = fakeApi();
+    login(CASHIER, 10);
+    const view = renderPos();
+    await ready();
+    expect(screen.queryByRole('button', { name: p.customer.add })).toBeNull();
+    view.unmount();
+
+    login([...CASHIER, 'partner.edit'], 10);
+    renderPos();
+    const user = userEvent.setup();
+    await ready();
+    await user.type(screen.getByRole('combobox', { name: p.customer.search }), '0912345678');
+    await user.click(screen.getByRole('button', { name: p.customer.add }));
+    const drawer = await screen.findByRole('dialog', { name: t.customers.newTitle });
+    const c = t.customers;
+    expect((within(drawer).getByRole('textbox', { name: c.phone }) as HTMLInputElement).value).toBe(
+      '0912345678',
+    );
+    await user.type(within(drawer).getByRole('textbox', { name: c.name }), 'Anh Tuấn');
+    await user.click(within(drawer).getByRole('button', { name: t.common.save }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(activeTab(usePosStore.getState()).customer).toMatchObject({
+      id: 'c9',
+      name: 'Anh Tuấn',
+    });
+    expect(
+      calls.find((x) => x.method === 'POST' && x.path === '/api/v1/customers')?.body,
+    ).toMatchObject({ name: 'Anh Tuấn', phone: '0912345678' });
   });
 });

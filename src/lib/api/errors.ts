@@ -21,6 +21,18 @@ export function retryAfterSecs(e: unknown): number | undefined {
   return typeof d?.retry_after_secs === 'number' ? d.retry_after_secs : undefined;
 }
 
+/**
+ * Lỗi kiểm tra dữ liệu: đúng nguyên văn `reason` của máy chính (vd. "huỷ phiếu trả TH000002
+ * trước"), không kèm tiền tố tên trường; lỗi khác như [`errorMessage`].
+ */
+export function reasonMessage(e: unknown): string {
+  if (e instanceof ApiError && e.code === 'VALIDATION_FAILED') {
+    const r = (e.details as { reason?: unknown } | undefined)?.reason;
+    if (typeof r === 'string' && r !== '') return r;
+  }
+  return errorMessage(e);
+}
+
 /** Thông báo tiếng Việt để hiển thị cho người dùng. */
 export function errorMessage(e: unknown): string {
   if (e instanceof ApiError && (e.code === 'LAST_OWNER' || e.code === 'BUILTIN_ROLE_LOCKED')) {

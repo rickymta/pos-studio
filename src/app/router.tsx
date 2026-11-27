@@ -2,6 +2,7 @@ import { createHashRouter, Navigate } from 'react-router';
 import { GroupsPage } from '@/features/catalog/GroupsPage';
 import { ProductListPage } from '@/features/catalog/ProductListPage';
 import { SuppliersPage } from '@/features/catalog/SuppliersPage';
+import { CustomersPage } from '@/features/customers/CustomersPage';
 import { ImportPage } from '@/features/import/ImportPage';
 import { PosPage } from '@/features/pos/PosPage';
 import { PurchaseFormPage } from '@/features/purchasing/PurchaseFormPage';
@@ -9,6 +10,11 @@ import { PurchaseListPage } from '@/features/purchasing/PurchaseListPage';
 import { PurchaseReturnDetailPage } from '@/features/purchasing/PurchaseReturnDetailPage';
 import { PurchaseReturnListPage } from '@/features/purchasing/PurchaseReturnListPage';
 import { PurchaseReturnPage } from '@/features/purchasing/PurchaseReturnPage';
+import { InvoiceDetailPage } from '@/features/sales/InvoiceDetailPage';
+import { InvoiceListPage } from '@/features/sales/InvoiceListPage';
+import { SaleReturnDetailPage } from '@/features/sales/SaleReturnDetailPage';
+import { SaleReturnListPage } from '@/features/sales/SaleReturnListPage';
+import { SaleReturnPage } from '@/features/sales/SaleReturnPage';
 import { StoreSettingsPage } from '@/features/settings/StoreSettingsPage';
 import { StockPage } from '@/features/stock/StockPage';
 import { StocktakeListPage } from '@/features/stocktake/StocktakeListPage';
@@ -36,6 +42,12 @@ export function createAppRouter() {
         { index: true, element: <Navigate to="/products" replace /> },
         { path: 'products', element: <ProductListPage /> },
         { path: 'categories', element: <GroupsPage /> },
+        { path: 'invoices', element: <InvoiceListPage /> },
+        { path: 'invoices/:id', element: <InvoiceDetailPage /> },
+        { path: 'sale-returns', element: <SaleReturnListPage /> },
+        { path: 'sale-returns/new', element: <SaleReturnPage /> },
+        { path: 'sale-returns/:id', element: <SaleReturnDetailPage /> },
+        { path: 'customers', element: <CustomersPage /> },
         { path: 'suppliers', element: <SuppliersPage /> },
         { path: 'purchases', element: <PurchaseListPage /> },
         { path: 'purchases/:id', element: <PurchaseFormPage /> },

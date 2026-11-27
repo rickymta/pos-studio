@@ -6,6 +6,8 @@ describe('docLink', () => {
     expect(docLink('stocktake', 'k1')).toBe('/stocktakes/k1');
     // Phiếu trả và huỷ phiếu trả đều tham chiếu id phiếu trả.
     expect(docLink('purchase_return', 'r1')).toBe('/purchase-returns/r1');
+    expect(docLink('invoice', 'i1')).toBe('/invoices/i1');
+    expect(docLink('sale_return', 's1')).toBe('/sale-returns/s1');
   });
 
   it('không có id hoặc loại chưa có trang thì không có link', () => {

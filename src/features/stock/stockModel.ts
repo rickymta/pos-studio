@@ -23,5 +23,8 @@ export function docLink(refType?: string | null, refId?: string | null): string 
   // Cả phiếu trả lẫn huỷ phiếu trả đều ghi `ref_type = 'purchase_return'`, `ref_id` = id phiếu trả.
   if (refType === 'purchase_return') return `/purchase-returns/${refId}`;
   if (refType === 'stocktake') return `/stocktakes/${refId}`;
+  // Bán / huỷ hoá đơn ghi `ref_type = 'invoice'`; trả / huỷ phiếu trả ghi `'sale_return'`.
+  if (refType === 'invoice') return `/invoices/${refId}`;
+  if (refType === 'sale_return') return `/sale-returns/${refId}`;
   return null;
 }

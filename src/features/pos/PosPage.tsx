@@ -35,7 +35,7 @@ type Me = components['schemas']['MeResponse'];
 
 const t = vi.pos;
 
-type DialogKind = 'pay' | 'discount' | 'switch' | 'close';
+type DialogKind = 'pay' | 'discount' | 'switch' | 'close' | 'customer';
 
 /** Field lỗi của dòng: `lines[2].qty_milli` → 2. */
 const LINE_FIELD = /^lines\[(\d+)\]/;
@@ -411,6 +411,11 @@ export function PosPage() {
               if (c) focusSearch();
             }}
             canView={has('partner.view')}
+            canCreate={has('partner.edit')}
+            onDialogChange={(o) => {
+              setDialog(o ? 'customer' : null);
+              if (!o) focusSearch();
+            }}
             disabled={locked || blocked}
             inputRef={customerRef}
           />

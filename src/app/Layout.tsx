@@ -1,10 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   ClipboardCheck,
+  Contact,
   FileSpreadsheet,
   LogOut,
   Package,
   PackagePlus,
+  ReceiptText,
+  RotateCcw,
   Settings,
   ShieldCheck,
   ShoppingCart,
@@ -28,6 +31,14 @@ type Me = components['schemas']['MeResponse'];
 /** `perm` là mảng: có một trong các quyền là hiện mục. */
 const items: { to: string; label: string; icon: typeof Package; perm: string | string[] }[] = [
   { to: '/pos', label: vi.nav.pos, icon: ShoppingCart, perm: 'sale.sell' },
+  {
+    to: '/invoices',
+    label: vi.nav.invoices,
+    icon: ReceiptText,
+    perm: ['sale.sell', 'sale.return'],
+  },
+  { to: '/sale-returns', label: vi.nav.saleReturns, icon: RotateCcw, perm: 'sale.return' },
+  { to: '/customers', label: vi.nav.customers, icon: Contact, perm: 'partner.view' },
   { to: '/products', label: vi.nav.products, icon: Package, perm: 'product.view' },
   { to: '/categories', label: vi.nav.categories, icon: Tags, perm: 'product.view' },
   { to: '/suppliers', label: vi.nav.suppliers, icon: Truck, perm: 'partner.view' },

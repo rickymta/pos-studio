@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { UserRound, X } from 'lucide-react';
+import { UserPlus, UserRound, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { KeyboardEvent, Ref } from 'react';
 import { inputCls } from '@/components/styles';
+import { CustomerDrawer } from '@/features/customers/CustomerDrawer';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useApi } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
@@ -21,15 +22,40 @@ interface CustomerBoxProps {
   canView: boolean;
   disabled: boolean;
   inputRef?: Ref<HTMLInputElement>;
+  /** Có `partner.edit`: hiện nút tạo nhanh khách mới. */
+  canCreate?: boolean;
+  /** Mở / đóng ngăn tạo khách (màn bán hàng tắt phím tắt khi đang mở). */
+  onDialogChange?: (open: boolean) => void;
 }
 
 /** Khung khách hàng: tìm theo số điện thoại (từ 3 số) hoặc tên / mã; ↑ ↓ Enter chọn, Esc xoá. */
-export function CustomerBox({ customer, onChange, canView, disabled, inputRef }: CustomerBoxProps) {
+export function CustomerBox({
+  customer,
+  onChange,
+  canView,
+  disabled,
+  inputRef,
+  canCreate = false,
+  onDialogChange,
+}: CustomerBoxProps) {
   const api = useApi();
   const listId = useId();
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
+  const [creating, setCreating] = useState<{ name?: string; phone?: string } | null>(null);
+
+  function startCreate() {
+    const s = text.trim();
+    // Vừa gõ số điện thoại thì điền sẵn vào ô SĐT, không thì vào ô tên.
+    setCreating(/^[\d\s.+-]+$/.test(s) ? { phone: s } : { name: s });
+    onDialogChange?.(true);
+  }
+
+  function endCreate() {
+    setCreating(null);
+    onDialogChange?.(false);
+  }
   const q = useDebouncedValue(text.trim(), 250);
   const search = useQuery({
     queryKey: ['customers', 'pos-search', q],
@@ -78,7 +104,37 @@ export function CustomerBox({ customer, onChange, canView, disabled, inputRef }:
       <h2 className="flex items-center gap-1.5 font-medium text-slate-700">
         <UserRound size={16} />
         {t.title}
+        {canCreate && !customer && (
+          <button
+            type="button"
+            aria-label={t.add}
+            title={t.add}
+            disabled={disabled}
+            onClick={startCreate}
+            className="ml-auto rounded p-1 text-blue-700 hover:bg-blue-50 disabled:opacity-40"
+          >
+            <UserPlus size={16} />
+          </button>
+        )}
       </h2>
+      {creating && (
+        <CustomerDrawer
+          customerId={null}
+          initial={creating}
+          onClose={endCreate}
+          onSaved={(c) => {
+            setText('');
+            setOpen(false);
+            onChange({
+              id: c.id,
+              code: c.code,
+              name: c.name,
+              phone: c.phone,
+              debt_balance: c.debt_balance,
+            });
+          }}
+        />
+      )}
       {customer ? (
         <div className="flex items-start justify-between rounded border border-blue-200 bg-blue-50 px-3 py-2">
           <div>
