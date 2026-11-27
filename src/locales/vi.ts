@@ -41,6 +41,14 @@ export const vi = {
     portInUse: 'Cổng của máy chính đang bị chương trình khác dùng.',
     serverStartFailed: 'Không khởi động được máy chủ của máy chính.',
     unreachable: 'Không kết nối được máy chính',
+    connecting: 'Đang kết nối máy chính…',
+    online: 'Đã kết nối máy chính',
+    offline: 'Mất kết nối với máy chính. Đang thử kết nối lại…',
+    shutdown: 'Máy chính đã tắt. Đang chờ máy chính mở lại…',
+    retryIn: (secs: number) => `Thử lại sau ${secs} giây`,
+    retryNow: 'Thử ngay',
+    writeLocked: 'Mất kết nối: tạm khoá thao tác ghi cho tới khi kết nối lại',
+    browserDeviceName: 'Quầy trên trình duyệt',
   },
   versionMismatch: (server: string) =>
     `Cần cập nhật ứng dụng trên thiết bị này lên bản phù hợp với máy chính (API ${server})`,
@@ -76,6 +84,7 @@ export const vi = {
     PRICE_CHANGED: 'Giá hàng đã thay đổi, kiểm tra lại rồi thanh toán lại',
     SERVER_SHUTTING_DOWN: 'Máy chính đang tắt, vui lòng thử lại sau',
     DEVICE_REVOKED: 'Thiết bị này đã bị thu hồi, cần ghép nối lại với máy chính',
+    OFFLINE: 'Mất kết nối với máy chính nên chưa lưu. Thao tác lại khi đã kết nối.',
   },
   devices: {
     title: 'Thiết bị',

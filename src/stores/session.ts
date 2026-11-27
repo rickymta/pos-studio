@@ -11,7 +11,13 @@ interface SessionState {
   user?: UserDto;
   permissions: string[];
   discountMaxPct?: number;
+  /** Thiết bị này vừa bị thu hồi (màn ghép nối hiện thêm dòng giải thích). */
+  deviceRevoked: boolean;
   setDevice: (token: string) => void;
+  /** Bị thu hồi: xoá token thiết bị và phiên, bật `deviceRevoked`. */
+  markDeviceRevoked: () => void;
+  /** Bỏ token thiết bị và phiên (quên máy chính). */
+  clearDevice: () => void;
   setLogin: (out: LoginOutput) => void;
   setMe: (me: components['schemas']['MeResponse']) => void;
   /** Xoá phiên đăng nhập, giữ token thiết bị. */
@@ -23,7 +29,26 @@ export const useSession = create<SessionState>()(
   persist(
     (set, get) => ({
       permissions: [],
-      setDevice: (token) => set({ deviceToken: token }),
+      deviceRevoked: false,
+      setDevice: (token) => set({ deviceToken: token, deviceRevoked: false }),
+      markDeviceRevoked: () =>
+        set({
+          deviceToken: undefined,
+          deviceRevoked: true,
+          sessionToken: undefined,
+          user: undefined,
+          permissions: [],
+          discountMaxPct: undefined,
+        }),
+      clearDevice: () =>
+        set({
+          deviceToken: undefined,
+          deviceRevoked: false,
+          sessionToken: undefined,
+          user: undefined,
+          permissions: [],
+          discountMaxPct: undefined,
+        }),
       setLogin: (out) =>
         set({
           sessionToken: out.session_token,
@@ -51,6 +76,7 @@ export const useSession = create<SessionState>()(
       name: 'pos.session',
       partialize: (s) => ({
         deviceToken: s.deviceToken,
+        deviceRevoked: s.deviceRevoked,
         sessionToken: s.sessionToken,
         user: s.user,
         permissions: s.permissions,

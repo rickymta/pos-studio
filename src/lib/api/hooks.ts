@@ -1,10 +1,13 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientContext, QueryClientProvider } from '@tanstack/react-query';
 import { createContext, createElement, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { clearDeviceCredentials } from '@/lib/native';
+import type { DeviceMode } from '@/lib/native';
 import { vi } from '@/locales/vi';
+import { isWriteLocked } from '@/stores/connection';
 import { useSession } from '@/stores/session';
 import { createApiClient } from './client';
-import type { ApiClient } from './client';
+import type { ApiClient, VersionMismatch } from './client';
 import { ApiError } from './errors';
 
 export function createQueryClient(): QueryClient {
@@ -22,6 +25,29 @@ export function createQueryClient(): QueryClient {
 const ApiContext = createContext<ApiClient | null>(null);
 const BaseUrlContext = createContext<string>('');
 
+/** Việc mà phần bên trong (`EventsBridge`, màn hình) nhờ `ApiProvider` làm. */
+export interface ApiControl {
+  /** Chế độ của thiết bị này (`null` khi chưa chọn hoặc không rõ, vd. test). */
+  mode: DeviceMode | null;
+  /** Đọc lại thông tin kết nối của vỏ (`['connection']` ở QueryClient gốc): đổi địa chỉ / token. */
+  refreshConnection: () => void;
+  /** Máy chính khác phiên bản API: chặn toàn bộ giao diện. */
+  reportIncompatible: (info: VersionMismatch) => void;
+  /** Thiết bị bị thu hồi: xoá token (vỏ + session), về màn ghép nối. */
+  deviceRevoked: () => void;
+}
+
+const ApiControlContext = createContext<ApiControl>({
+  mode: null,
+  refreshConnection: () => {},
+  reportIncompatible: () => {},
+  deviceRevoked: () => {},
+});
+
+export function useApiControl(): ApiControl {
+  return useContext(ApiControlContext);
+}
+
 /** Địa chỉ máy chính, để dựng URL ảnh (`<img src>` không đi qua `ApiClient`). */
 export function useBaseUrl(): string {
   return useContext(BaseUrlContext);
@@ -38,10 +64,41 @@ export function useApi(): ApiClient {
   return c;
 }
 
-/** Cung cấp client theo `baseUrl`; chặn toàn bộ giao diện khi máy chính khác phiên bản API. */
-export function ApiProvider({ baseUrl, children }: { baseUrl: string; children: ReactNode }) {
+/**
+ * Cung cấp client theo `baseUrl`; chặn toàn bộ giao diện khi máy chính khác phiên bản API. Request
+ * ghi bị từ chối (`OFFLINE`) khi mất kết nối; 401 `DEVICE_REVOKED` xoá token thiết bị.
+ */
+export function ApiProvider({
+  baseUrl,
+  mode = null,
+  children,
+}: {
+  baseUrl: string;
+  mode?: DeviceMode | null;
+  children: ReactNode;
+}) {
   const [queryClient] = useState(createQueryClient);
-  const [mismatch, setMismatch] = useState<string | null>(null);
+  // QueryClient gốc (giữ `['connection']`); test có thể không có.
+  const rootClient = useContext(QueryClientContext);
+  const [mismatch, setMismatch] = useState<VersionMismatch | null>(null);
+
+  const control = useMemo<ApiControl>(() => {
+    const refreshConnection = () => {
+      void rootClient?.invalidateQueries({ queryKey: ['connection'] });
+    };
+    return {
+      mode,
+      refreshConnection,
+      reportIncompatible: setMismatch,
+      deviceRevoked: () => {
+        useSession.getState().markDeviceRevoked();
+        void clearDeviceCredentials()
+          .catch(() => {})
+          .finally(refreshConnection);
+      },
+    };
+  }, [mode, rootClient]);
+
   const client = useMemo(
     () =>
       createApiClient({
@@ -52,8 +109,10 @@ export function ApiProvider({ baseUrl, children }: { baseUrl: string; children: 
         },
         onUnauthenticated: () => useSession.getState().clearSession(),
         onVersionMismatch: setMismatch,
+        onDeviceRevoked: control.deviceRevoked,
+        isWriteLocked,
       }),
-    [baseUrl],
+    [baseUrl, control],
   );
 
   // Phiên đổi/kết thúc: bỏ toàn bộ cache để người dùng sau không thấy dữ liệu của người trước.
@@ -70,7 +129,7 @@ export function ApiProvider({ baseUrl, children }: { baseUrl: string; children: 
       ? createElement(
           'div',
           { className: 'flex h-screen items-center justify-center p-8 text-center text-lg' },
-          vi.versionMismatch(mismatch),
+          vi.versionMismatch(mismatch.server),
         )
       : children;
 
@@ -80,7 +139,11 @@ export function ApiProvider({ baseUrl, children }: { baseUrl: string; children: 
     createElement(
       BaseUrlContext.Provider,
       { value: baseUrl },
-      createElement(ApiContext.Provider, { value: client }, body),
+      createElement(
+        ApiControlContext.Provider,
+        { value: control },
+        createElement(ApiContext.Provider, { value: client }, body),
+      ),
     ),
   );
 }

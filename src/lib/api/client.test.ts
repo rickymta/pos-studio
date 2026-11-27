@@ -8,17 +8,20 @@ function jsonResponse(status: number, body: unknown) {
   });
 }
 
-function setup(fetchImpl: typeof fetch) {
+function setup(fetchImpl: typeof fetch, opts: { locked?: () => boolean } = {}) {
   vi.stubGlobal('fetch', fetchImpl);
   const onUnauthenticated = vi.fn();
   const onVersionMismatch = vi.fn();
+  const onDeviceRevoked = vi.fn();
   const client = createApiClient({
     baseUrl: 'http://x',
     getTokens: () => ({ device: 'd1', session: 's1' }),
     onUnauthenticated,
     onVersionMismatch,
+    onDeviceRevoked,
+    isWriteLocked: opts.locked,
   });
-  return { client, onUnauthenticated, onVersionMismatch };
+  return { client, onUnauthenticated, onVersionMismatch, onDeviceRevoked };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -48,7 +51,7 @@ describe('api client', () => {
     expect(onUnauthenticated).toHaveBeenCalledOnce();
   });
 
-  it("409 API_VERSION_MISMATCH gọi onVersionMismatch('2')", async () => {
+  it("409 API_VERSION_MISMATCH không có server_app_version gọi onVersionMismatch({server: '2'})", async () => {
     const f = vi.fn().mockResolvedValue(
       jsonResponse(409, {
         code: 'API_VERSION_MISMATCH',
@@ -58,7 +61,67 @@ describe('api client', () => {
     );
     const { client, onVersionMismatch } = setup(f);
     await expect(client.get('/x')).rejects.toBeInstanceOf(ApiError);
-    expect(onVersionMismatch).toHaveBeenCalledWith('2');
+    expect(onVersionMismatch).toHaveBeenCalledWith({ server: '2' });
+  });
+
+  it('client: 401 DEVICE_REVOKED gọi onDeviceRevoked; 409 mismatch gọi onVersionMismatch với server_app_version', async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(401, { code: 'DEVICE_REVOKED', message: 'Thiết bị đã bị thu hồi' }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(409, {
+          code: 'API_VERSION_MISMATCH',
+          message: 'Sai phiên bản',
+          details: { server: '2', server_app_version: '0.2.0' },
+        }),
+      );
+    const { client, onDeviceRevoked, onUnauthenticated, onVersionMismatch } = setup(f);
+    const err = await client.get('/x').catch((e: unknown) => e);
+    expect((err as ApiError).code).toBe('DEVICE_REVOKED');
+    expect(onDeviceRevoked).toHaveBeenCalledOnce();
+    expect(onUnauthenticated).not.toHaveBeenCalled();
+    await expect(client.get('/x')).rejects.toBeInstanceOf(ApiError);
+    expect(onVersionMismatch).toHaveBeenCalledWith({ server: '2', serverApp: '0.2.0' });
+  });
+
+  it('client: offline thì POST ném OFFLINE và fetch không được gọi; GET vẫn gửi', async () => {
+    const f = vi.fn().mockImplementation(() => Promise.resolve(jsonResponse(200, { ok: true })));
+    let locked = true;
+    const { client } = setup(f, { locked: () => locked });
+    for (const call of [
+      () => client.post('/x', { a: 1 }),
+      () => client.put('/x', { a: 1 }),
+      () => client.patch('/x', { a: 1 }),
+      () => client.del('/x'),
+      () => client.upload('/x', new File(['x'], 'a.png')),
+    ]) {
+      const err = await call().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).code).toBe('OFFLINE');
+      expect((err as ApiError).status).toBe(0);
+    }
+    expect(f).not.toHaveBeenCalled();
+    await client.get('/x');
+    await client.download('/x');
+    expect(f).toHaveBeenCalledTimes(2);
+    locked = false;
+    await client.post('/x', {});
+    expect(f).toHaveBeenCalledTimes(3);
+  });
+
+  it('gửi X-Pos-App-Version; dev ghi đè API version bằng pos.devApiVersion', async () => {
+    const f = vi.fn().mockImplementation(() => Promise.resolve(jsonResponse(200, {})));
+    const { client } = setup(f);
+    await client.get('/x');
+    let h = new Headers((f.mock.calls[0] as [string, RequestInit])[1].headers);
+    expect(h.get('X-Pos-App-Version')).toBe('0.1.0');
+    expect(h.get('X-Pos-Api-Version')).toBe('1');
+    localStorage.setItem('pos.devApiVersion', '2');
+    await client.get('/x');
+    h = new Headers((f.mock.calls[1] as [string, RequestInit])[1].headers);
+    expect(h.get('X-Pos-Api-Version')).toBe('2');
   });
 
   it('lỗi mạng ném ApiError code NETWORK_ERROR', async () => {

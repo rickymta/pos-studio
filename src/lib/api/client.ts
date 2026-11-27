@@ -3,12 +3,45 @@ import { ApiError } from './errors';
 
 export const API_VERSION = '1';
 
+/** Bản ứng dụng (từ `package.json`, vite thay lúc build), gửi kèm mọi request và `hello` WS. */
+export const APP_VERSION: string = import.meta.env.VITE_APP_VERSION || 'dev';
+
+const DEV_API_VERSION_KEY = 'pos.devApiVersion';
+
+/**
+ * Phiên bản API client gửi đi. Khi dev được ghi đè bằng `localStorage['pos.devApiVersion']` để
+ * thử màn "không tương thích" (N13); bản build luôn là [`API_VERSION`].
+ */
+export function apiVersion(): string {
+  if (import.meta.env.DEV) {
+    try {
+      const v = localStorage.getItem(DEV_API_VERSION_KEY);
+      if (v) return v;
+    } catch {
+      // localStorage bị chặn: dùng bản mặc định.
+    }
+  }
+  return API_VERSION;
+}
+
+/** Máy chính khác phiên bản API: `server` là API của máy chính, `serverApp` là bản ứng dụng. */
+export interface VersionMismatch {
+  server: string;
+  serverApp?: string;
+}
+
 export interface ApiClientOptions {
   baseUrl: string;
   getTokens: () => { device?: string; session?: string };
   onUnauthenticated: () => void;
-  onVersionMismatch: (server: string) => void;
+  onVersionMismatch: (info: VersionMismatch) => void;
+  /** 401 `DEVICE_REVOKED`: thiết bị bị thu hồi, phải xoá token và ghép nối lại. */
+  onDeviceRevoked?: () => void;
+  /** `true` khi mất kết nối: request ghi bị từ chối bằng `OFFLINE` **trước khi gửi** (N10). */
+  isWriteLocked?: () => boolean;
 }
+
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 type Query = Record<string, string | number | boolean | undefined | null>;
 
@@ -51,13 +84,28 @@ function buildUrl(baseUrl: string, path: string, query?: Query): string {
   return s ? `${url}?${s}` : url;
 }
 
+/** Đọc `details` của `API_VERSION_MISMATCH` (HTTP 409 hoặc tin `error` trên WS). */
+export function versionMismatch(details: unknown): VersionMismatch {
+  const d = details as { server?: unknown; server_app_version?: unknown } | undefined;
+  const out: VersionMismatch = { server: typeof d?.server === 'string' ? d.server : '?' };
+  if (typeof d?.server_app_version === 'string') out.serverApp = d.server_app_version;
+  return out;
+}
+
 export function createApiClient(opts: ApiClientOptions): ApiClient {
   async function request<T>(
     method: string,
     path: string,
     init: { query?: Query; body?: unknown; file?: File; blob?: boolean } = {},
   ): Promise<T> {
-    const headers = new Headers({ 'X-Pos-Api-Version': API_VERSION });
+    // Chắc chắn chưa gửi gì, nên lỗi này là "chưa ghi" (xem `definitelyNotSaved`).
+    if (WRITE_METHODS.has(method) && opts.isWriteLocked?.()) {
+      throw new ApiError('OFFLINE', vi.error.OFFLINE, 0);
+    }
+    const headers = new Headers({
+      'X-Pos-Api-Version': apiVersion(),
+      'X-Pos-App-Version': APP_VERSION,
+    });
     const { device, session } = opts.getTokens();
     if (device) headers.set('X-Device-Token', device);
     if (session) headers.set('Authorization', `Bearer ${session}`);
@@ -94,9 +142,9 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
         vi.error.unknown;
       const err = new ApiError(code, message, res.status, parsed?.details);
       if (res.status === 401 && code === 'UNAUTHENTICATED') opts.onUnauthenticated();
+      if (res.status === 401 && code === 'DEVICE_REVOKED') opts.onDeviceRevoked?.();
       if (res.status === 409 && code === 'API_VERSION_MISMATCH') {
-        const server = (parsed?.details as { server?: unknown } | undefined)?.server;
-        opts.onVersionMismatch(typeof server === 'string' ? server : '?');
+        opts.onVersionMismatch(versionMismatch(parsed?.details));
       }
       throw err;
     }

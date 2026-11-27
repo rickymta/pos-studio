@@ -7,12 +7,21 @@ const tauri = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => tauri);
 
 import {
+  canDiscover,
   canPrint,
+  clearDeviceCredentials,
+  deviceHostname,
+  discoverServers,
+  forgetServer,
+  getConnection,
   listPrinters,
   openCashDrawer,
   printReceipt,
   printTest,
   receiptPreview,
+  rediscoverServer,
+  saveDeviceCredentials,
+  setMode,
 } from './native';
 import type { PrinterConfig, ReceiptData } from './native';
 
@@ -102,5 +111,91 @@ describe('lệnh in', () => {
     tauri.isTauri.mockReturnValue(true);
     tauri.invoke.mockRejectedValueOnce('PRINTER_UNREACHABLE');
     await expect(printReceipt(receipt, config, false)).rejects.toBe('PRINTER_UNREACHABLE');
+  });
+});
+
+describe('kết nối (trình duyệt, N15)', () => {
+  beforeEach(() => {
+    tauri.isTauri.mockReset();
+    tauri.isTauri.mockReturnValue(false);
+    tauri.invoke.mockReset();
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('native (trình duyệt): ?mode=counter → mode null; setMode counter lưu pos.devConnection; saveDeviceCredentials lưu pos.devCredentials; forgetServer xoá cả hai', async () => {
+    // Mặc định: máy chính dùng VITE_API_URL, token thiết bị do session giữ.
+    const main = await getConnection();
+    expect(main.mode).toBe('main');
+    expect(main.base_url).toBeTruthy();
+    expect(main.device_token ?? null).toBeNull();
+
+    window.history.replaceState({}, '', '/?mode=counter');
+    expect((await getConnection()).mode).toBeNull();
+
+    await expect(setMode('counter', 'abc')).rejects.toBe('INVALID_SERVER_URL');
+    const counter = await setMode('counter', ' http://127.0.0.1:47615/ ');
+    expect(counter).toMatchObject({ mode: 'counter', base_url: 'http://127.0.0.1:47615' });
+    expect(JSON.parse(localStorage.getItem('pos.devConnection')!)).toEqual({
+      mode: 'counter',
+      server_url: 'http://127.0.0.1:47615',
+    });
+    // Đã chọn chế độ thì không còn phụ thuộc ?mode=counter.
+    window.history.replaceState({}, '', '/');
+    expect((await getConnection()).mode).toBe('counter');
+
+    await saveDeviceCredentials('tok', 'dev-2', 'store-1');
+    expect(JSON.parse(localStorage.getItem('pos.devCredentials')!)).toEqual({
+      device_token: 'tok',
+      device_id: 'dev-2',
+      store_id: 'store-1',
+    });
+    expect(await getConnection()).toMatchObject({
+      device_token: 'tok',
+      device_id: 'dev-2',
+      store_id: 'store-1',
+    });
+
+    await clearDeviceCredentials();
+    expect(localStorage.getItem('pos.devCredentials')).toBeNull();
+    expect((await getConnection()).mode).toBe('counter');
+
+    await saveDeviceCredentials('tok', 'dev-2', 'store-1');
+    const forgot = await forgetServer();
+    expect(forgot.mode).toBeNull();
+    expect(localStorage.getItem('pos.devConnection')).toBeNull();
+    expect(localStorage.getItem('pos.devCredentials')).toBeNull();
+    expect(tauri.invoke).not.toHaveBeenCalled();
+  });
+
+  it('trình duyệt không tìm được máy chính; tên thiết bị mặc định', async () => {
+    expect(canDiscover()).toBe(false);
+    await expect(discoverServers(3000)).resolves.toEqual([]);
+    await expect(deviceHostname()).resolves.toBe('Quầy trên trình duyệt');
+    expect((await rediscoverServer()).mode).toBe('main');
+  });
+
+  it('trong Tauri gọi đúng lệnh của vỏ', async () => {
+    tauri.isTauri.mockReturnValue(true);
+    tauri.invoke.mockResolvedValue({ mode: 'counter' });
+    expect(canDiscover()).toBe(true);
+    await getConnection();
+    expect(tauri.invoke).toHaveBeenLastCalledWith('get_connection');
+    await saveDeviceCredentials('tok', 'dev-2', 'store-1');
+    expect(tauri.invoke).toHaveBeenLastCalledWith('save_device_credentials', {
+      deviceToken: 'tok',
+      deviceId: 'dev-2',
+      storeId: 'store-1',
+    });
+    await clearDeviceCredentials();
+    expect(tauri.invoke).toHaveBeenLastCalledWith('clear_device_credentials');
+    await forgetServer();
+    expect(tauri.invoke).toHaveBeenLastCalledWith('forget_server');
+    await discoverServers(3000);
+    expect(tauri.invoke).toHaveBeenLastCalledWith('discover_servers', { timeoutMs: 3000 });
+    await rediscoverServer();
+    expect(tauri.invoke).toHaveBeenLastCalledWith('rediscover_server');
+    await deviceHostname();
+    expect(tauri.invoke).toHaveBeenLastCalledWith('device_hostname');
+    expect(localStorage.length).toBe(0);
   });
 });

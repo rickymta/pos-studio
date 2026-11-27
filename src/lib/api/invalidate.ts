@@ -5,7 +5,7 @@ import type { QueryClient } from '@tanstack/react-query';
  * (hoàn thành, huỷ phiếu nhập, trả NCC, cân bằng kiểm kho, nhập Excel): `staleTime` chung là
  * 30 giây nên không làm mới thì các màn khác vẫn hiện số cũ.
  */
-const INVENTORY_KEYS = [
+export const INVENTORY_KEYS = [
   'products',
   'product',
   'product-picker',
@@ -26,7 +26,7 @@ export function invalidateInventory(qc: QueryClient): void {
 }
 
 /** Query phụ thuộc bán hàng: hoá đơn, trả hàng, khách và công nợ khách, ca, sổ quỹ. */
-const SALES_KEYS = [
+export const SALES_KEYS = [
   'invoices',
   'invoice',
   'sale-returns',
@@ -44,4 +44,9 @@ const SALES_KEYS = [
 export function invalidateSales(qc: QueryClient): void {
   for (const k of SALES_KEYS) void qc.invalidateQueries({ queryKey: [k] });
   invalidateInventory(qc);
+}
+
+/** Làm mới mọi query: kết nối lại sau khi mất (không phát lại sự kiện đã lỡ, N9), `resync`. */
+export function invalidateAll(qc: QueryClient): void {
+  void qc.invalidateQueries();
 }

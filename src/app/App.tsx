@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { RouterProvider } from 'react-router';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { SetupPage } from '@/features/setup/SetupPage';
+import { EventsBridge } from '@/lib/api/EventsBridge';
 import { ApiProvider, useApi } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
 import { getConnection, setMode } from '@/lib/native';
@@ -61,7 +62,13 @@ function ModeSelect({ onDone }: { onDone: () => void }) {
 
 function Authed() {
   const router = useMemo(() => createAppRouter(), []);
-  return <RouterProvider router={router} />;
+  const sessionToken = useSession((s) => s.sessionToken);
+  return (
+    <>
+      <EventsBridge key={sessionToken} />
+      <RouterProvider router={router} />
+    </>
+  );
 }
 
 /** Health → Setup | Login | giao diện chính. */
@@ -122,7 +129,7 @@ export function App() {
   if (!info.base_url) return <Centered>{vi.connection.unreachable}</Centered>;
 
   return (
-    <ApiProvider key={info.base_url} baseUrl={info.base_url}>
+    <ApiProvider key={info.base_url} baseUrl={info.base_url} mode={info.mode}>
       <Gate />
     </ApiProvider>
   );

@@ -31,6 +31,26 @@ describe('session store', () => {
     expect(after.permissions).toEqual([]);
   });
 
+  it('markDeviceRevoked xoá token và phiên, bật cờ; setDevice tắt cờ; clearDevice không bật cờ', () => {
+    const s = useSession.getState();
+    s.setDevice('d1');
+    s.setLogin(login);
+    useSession.getState().markDeviceRevoked();
+    let after = useSession.getState();
+    expect(after.deviceToken).toBeUndefined();
+    expect(after.sessionToken).toBeUndefined();
+    expect(after.permissions).toEqual([]);
+    expect(after.deviceRevoked).toBe(true);
+    useSession.getState().setDevice('d2');
+    expect(useSession.getState().deviceRevoked).toBe(false);
+    useSession.getState().setLogin(login);
+    useSession.getState().clearDevice();
+    after = useSession.getState();
+    expect(after.deviceToken).toBeUndefined();
+    expect(after.sessionToken).toBeUndefined();
+    expect(after.deviceRevoked).toBe(false);
+  });
+
   it('can() theo permissions', () => {
     useSession.getState().setLogin(login);
     expect(useSession.getState().can('product.view')).toBe(true);
@@ -44,7 +64,7 @@ describe('session store', () => {
       state: Record<string, unknown>;
     };
     expect(Object.keys(raw.state).sort()).toEqual(
-      ['deviceToken', 'permissions', 'sessionToken', 'user'].sort(),
+      ['deviceRevoked', 'deviceToken', 'permissions', 'sessionToken', 'user'].sort(),
     );
     expect(raw.state.sessionToken).toBe('s1');
 

@@ -13,16 +13,26 @@ function devDeviceToken(): string {
   }
 }
 
+/** Bản ứng dụng gửi kèm request (`X-Pos-App-Version`) và `hello` WS. */
+function appVersion(): string {
+  const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
+    version: string;
+  };
+  return pkg.version;
+}
+
 // Cổng cố định để khớp `devUrl` trong tauri.conf.json (và danh sách CORS của pos-api).
 export default defineConfig(({ command, mode }) => ({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
-  define:
-    command === 'serve' && mode !== 'test'
+  define: {
+    'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion()),
+    ...(command === 'serve' && mode !== 'test'
       ? { 'import.meta.env.VITE_DEV_DEVICE_TOKEN': JSON.stringify(devDeviceToken()) }
-      : undefined,
+      : {}),
+  },
   clearScreen: false,
   server: {
     port: 1420,
