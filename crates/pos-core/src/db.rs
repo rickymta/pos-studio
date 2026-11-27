@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::auth::Actor;
 use crate::error::CoreError;
+use crate::events::{self, DomainEvent, MAX_EVENT_IDS};
 use crate::hlc::Hlc;
 
 /// Danh sách migration, đánh số liên tục từ 1; số hiện tại nằm ở `PRAGMA user_version`.
@@ -22,12 +23,23 @@ const MIGRATIONS: &[(i64, &str)] = &[
 /// Khoá `settings` lưu `store_id` (giá trị là chuỗi JSON).
 const STORE_ID_KEY: &str = "store_id";
 
+/// Hộp thư sự kiện giữ tối đa từng này phần tử khi không ai lấy (vd. `pos-server --seed-demo`);
+/// quá thì xoá và đặt cờ `overflowed` (hub đổi thành `resync`).
+const MAX_OUTBOX: usize = 1_000;
+
 pub struct Db {
     conn: Connection,
     hlc: Hlc,
     wall_override: Option<i64>,
     store_id: Option<String>,
     closed: bool,
+    /// `seq` `change_log` lớn nhất đã dịch ra sự kiện.
+    seen_seq: i64,
+    /// Sự kiện của các lần ghi đã commit, chờ tầng API lấy ([`Db::take_events`]).
+    outbox: Vec<DomainEvent>,
+    /// Đã mất sự kiện (hộp thư tràn hoặc đọc `change_log` lỗi): client phải làm mới toàn bộ.
+    overflowed: bool,
+    event_id_limit: usize,
 }
 
 /// Dấu thời gian cho một dòng ghi: `now` (UTC, mili-giây), `row_version` (HLC), `device_id`.
@@ -97,12 +109,17 @@ impl Db {
             hlc.observe(&v);
         }
         let store_id = read_store_id(&conn)?;
+        let seen_seq = max_change_seq(&conn)?;
         Ok(Db {
             conn,
             hlc,
             wall_override: None,
             store_id,
             closed: false,
+            seen_seq,
+            outbox: Vec::new(),
+            overflowed: false,
+            event_id_limit: MAX_EVENT_IDS,
         })
     }
 
@@ -143,6 +160,54 @@ impl Db {
         self.conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap_or(0)
+    }
+
+    /// Lấy (và xoá) các sự kiện miền của những lần ghi đã commit, theo thứ tự ghi.
+    pub fn take_events(&mut self) -> Vec<DomainEvent> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// `true` (rồi xoá cờ) khi đã mất sự kiện kể từ lần gọi trước: hộp thư tràn hoặc đọc
+    /// `change_log` lỗi. Tầng API đổi thành sự kiện `resync`.
+    pub fn take_overflowed(&mut self) -> bool {
+        std::mem::replace(&mut self.overflowed, false)
+    }
+
+    /// Đổi số id tối đa mỗi sự kiện (mặc định [`MAX_EVENT_IDS`]). Chỉ để test.
+    #[cfg(feature = "testing")]
+    #[doc(hidden)]
+    pub fn set_event_id_limit_for_test(&mut self, limit: usize) {
+        self.event_id_limit = limit;
+    }
+
+    /// Đọc các dòng `change_log` mới sau một lần ghi đã commit và dịch ra sự kiện. Lỗi ở đây
+    /// không làm hỏng lần ghi (đã commit): ghi log và đặt cờ `overflowed`.
+    fn collect_events(&mut self, origin_device_id: &str) {
+        let described = events::read_since(&self.conn, self.seen_seq).and_then(|rows| {
+            let max = rows.last().map(|r| r.seq);
+            let evs = events::describe(&self.conn, &rows, origin_device_id, self.event_id_limit)?;
+            Ok((evs, max))
+        });
+        match described {
+            Ok((evs, max)) => {
+                if let Some(max) = max {
+                    self.seen_seq = max;
+                }
+                self.outbox.extend(evs);
+                if self.outbox.len() > MAX_OUTBOX {
+                    self.outbox.clear();
+                    self.overflowed = true;
+                }
+            }
+            Err(e) => {
+                eprintln!("[pos-core] không dịch được change_log thành sự kiện: {e}");
+                self.overflowed = true;
+                // Bỏ qua các dòng không đọc được, để lần ghi sau không gán chúng cho actor khác.
+                if let Ok(max) = max_change_seq(&self.conn) {
+                    self.seen_seq = max;
+                }
+            }
+        }
     }
 
     /// `store_id` đã lưu trong `settings` (khoá `store_id`); `None` nếu chưa setup.
@@ -199,6 +264,7 @@ impl Db {
         match result {
             Ok(v) => {
                 tx.commit()?;
+                self.collect_events(&actor.device_id);
                 Ok(v)
             }
             Err(e) => {
@@ -220,6 +286,14 @@ pub fn next_code(ctx: &WriteCtx, prefix: &str) -> Result<String, CoreError> {
         |r| r.get(0),
     )?;
     Ok(format!("{prefix}{:06}", next - 1))
+}
+
+fn max_change_seq(conn: &Connection) -> Result<i64, CoreError> {
+    Ok(
+        conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM change_log", [], |r| {
+            r.get(0)
+        })?,
+    )
 }
 
 fn read_store_id(conn: &Connection) -> Result<Option<String>, CoreError> {

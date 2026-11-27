@@ -6,6 +6,7 @@ pub mod cash;
 pub mod catalog;
 pub mod db;
 pub mod error;
+pub mod events;
 pub mod hlc;
 pub mod ids;
 pub mod import;
