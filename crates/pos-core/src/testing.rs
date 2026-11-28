@@ -224,7 +224,7 @@ pub use crate::import::Doc;
 /// `ref_id`, `cash_entries`, `*_debt_ledger`) thành `at_utc`. Gọi theo thứ tự thời gian, sau
 /// mỗi thao tác (vd. bán → lùi về giờ bán; huỷ → lùi về giờ huỷ). Panic nếu lỗi.
 pub fn backdate_doc(db: &Db, doc: Doc, id: &str, at_utc: &str) {
-    crate::import::backdate(db.conn(), doc, id, at_utc).expect("lùi giờ chứng từ");
+    crate::import::backdate::backdate(db.conn(), doc, id, at_utc).expect("lùi giờ chứng từ");
 }
 
 /// Giờ máy +07:00 `YYYY-MM-DD HH:MM[:SS[.mmm]]` → UTC ISO mili-giây `…Z` (cùng định dạng

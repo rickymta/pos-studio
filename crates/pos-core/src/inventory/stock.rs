@@ -150,12 +150,12 @@ pub fn list_stock(db: &Db, actor: &Actor, query: StockQuery) -> Result<Page<Stoc
     Ok(Page { items, next_cursor })
 }
 
-const DISPLAY_UNITS_SQL: &str = "SELECT name, factor_milli FROM product_units \
+pub(crate) const DISPLAY_UNITS_SQL: &str = "SELECT name, factor_milli FROM product_units \
      WHERE product_id = ?1 AND deleted_at IS NULL AND (for_sale = 1 OR for_purchase = 1) \
      ORDER BY factor_milli DESC, sort, id";
 
 /// Đơn vị bán hoặc nhập được của một sản phẩm, hệ số giảm dần (câu lệnh `DISPLAY_UNITS_SQL`).
-fn display_units(
+pub(crate) fn display_units(
     stmt: &mut rusqlite::Statement<'_>,
     product_id: &str,
 ) -> Result<Vec<UnitFactor>, CoreError> {

@@ -9,16 +9,29 @@ use pos_core::auth::{Actor, Permission};
 use pos_core::catalog::categories::{self, NewCategory};
 use pos_core::catalog::industries;
 use pos_core::catalog::products::{self, ProductInput, ProductUnitInput};
+use pos_core::catalog::suppliers::{self, NewSupplier};
 use pos_core::db::Db;
 use pos_core::error::CoreError;
-use pos_core::inventory::ledger::{LotRef, Movement, MovementKind};
+use pos_core::import::{PerfSales, commit_bytes, demo_sales, load_sample, perf_sales, perf_xlsx};
+use pos_core::inventory::ledger::{LotRef, Movement, MovementKind, verify_balances};
+use pos_core::purchasing::orders::{self, NewPurchase, NewPurchaseLine};
+use pos_core::purchasing::returns::RefundMethod;
+use pos_core::purchasing::returns::{self as purchase_returns, NewPurchaseReturn, NewReturnLine};
+use pos_core::reports::movement::{
+    MovementQuery, MovementReport, MovementRow, Qv, movement_report,
+};
+use pos_core::reports::products::{
+    ProductGroup, ProductRow, ProductSort, ProductsQuery, ProductsReport, UNCATEGORIZED,
+    products_report,
+};
 use pos_core::reports::sales::{SalesQuery, SalesReport, explain_sales, sales_report};
 use pos_core::reports::{DateRange, Group, ReportClock, SalesFilter, SalesTotals, bounds};
 use pos_core::sales::invoices::{self, Checkout, CheckoutLine, DiscountInput};
 use pos_core::sales::returns::{self, NewSaleReturn, NewSaleReturnLine, SaleRefundMethod};
+use pos_core::stocktake::{self, NewStocktake, StocktakeScan};
 use pos_core::testing::{
     Doc, SeedIds, actor_for, actor_on, add_device, backdate_doc, open_shift_for_test,
-    post_for_test, seeded_db, vn,
+    post_for_test, seeded_db, seeded_db_at, vn,
 };
 
 // ===== Helper =====
@@ -1139,4 +1152,1218 @@ fn migration_7_adds_only_indexes() {
         .filter(|t| t.ends_with("_cl_ins"))
         .count();
     assert_eq!(synced, 33);
+}
+
+// ===== Task 2: hàng bán chạy =====
+
+fn products_q(r: DateRange, group: ProductGroup, sort: ProductSort, limit: i64) -> ProductsQuery {
+    ProductsQuery {
+        range: r,
+        filter: SalesFilter::default(),
+        group,
+        sort,
+        q: None,
+        limit,
+    }
+}
+
+fn products(db: &Db, actor: &Actor, q: &ProductsQuery) -> ProductsReport {
+    products_report(db.conn(), actor, &clock(), q).unwrap()
+}
+
+/// `(sold, returned, net_milli, sales, returns, net, cogs, profit, margin_bp)` của một dòng.
+type Nums = (
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
+
+fn nums(r: &ProductRow) -> Nums {
+    (
+        r.sold_milli,
+        r.returned_milli,
+        r.net_milli,
+        r.sales,
+        r.returns,
+        r.net,
+        r.cogs,
+        r.profit,
+        r.margin_bp,
+    )
+}
+
+#[test]
+fn products_report_multi_unit_in_base_units() {
+    let fx = coca_fixture();
+    let r = products(
+        &fx.db,
+        &fx.owner,
+        &products_q(
+            range("2026-11-03", "2026-11-05"),
+            ProductGroup::Product,
+            ProductSort::Qty,
+            50,
+        ),
+    );
+    assert_eq!(r.total_rows, 1);
+    let row = &r.rows[0];
+    assert_eq!(row.id.as_deref(), Some(fx.coca.id.as_str()));
+    assert_eq!(row.sku.as_deref(), Some("SP000001"));
+    assert_eq!(row.name, "Coca lon");
+    assert_eq!(row.base_unit.as_deref(), Some("lon"));
+    // 2 lon + 1 thùng (24) + 1 lon = 27 lon; trả 1; HD2 đã huỷ không tính.
+    assert_eq!(
+        nums(row),
+        (
+            27_000,
+            1_000,
+            26_000,
+            217_000,
+            9_000,
+            208_000,
+            Some(182_000),
+            Some(26_000),
+            Some(1_250)
+        )
+    );
+    let units: Vec<(&str, i64)> = row
+        .display_units
+        .iter()
+        .map(|u| (u.name.as_str(), u.factor_milli))
+        .collect();
+    assert_eq!(units, [("thùng", 24_000), ("lon", 1_000)]);
+    assert_eq!(
+        r.totals,
+        tot(
+            2,
+            250_000,
+            33_000,
+            217_000,
+            1,
+            9_000,
+            208_000,
+            Some(182_000)
+        )
+    );
+
+    // Theo danh mục: hàng không danh mục vào "Chưa phân loại".
+    let r = products(
+        &fx.db,
+        &fx.owner,
+        &products_q(
+            range("2026-11-03", "2026-11-05"),
+            ProductGroup::Category,
+            ProductSort::Revenue,
+            50,
+        ),
+    );
+    assert_eq!(r.rows.len(), 1);
+    assert_eq!(
+        (r.rows[0].id.as_deref(), r.rows[0].name.as_str()),
+        (None, UNCATEGORIZED)
+    );
+    assert_eq!(r.rows[0].sku, None);
+    assert!(r.rows[0].display_units.is_empty());
+    assert_eq!(
+        nums(&r.rows[0]),
+        nums(&{
+            let mut p = row.clone();
+            p.id = None;
+            p
+        })
+    );
+}
+
+/// Ba hàng A / B / C bán trong một hoá đơn 03/11 của chủ:
+/// - A: 5 × 10.000, giá vốn 9.000 → số lượng 5, doanh thu 50.000, lợi nhuận 5.000;
+/// - B: 2 × 50.000, giá vốn 20.000 → 2, 100.000, 60.000;
+/// - C: 3 × 30.000, giá vốn 5.000 → 3, 90.000, 75.000.
+fn abc_fixture() -> (Db, SeedIds, Actor, [Item; 3]) {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let mut items = Vec::new();
+    for (name, price, cost) in [
+        ("Hàng A", 10_000, 9_000),
+        ("Hàng B", 50_000, 20_000),
+        ("Hàng C", 30_000, 5_000),
+    ] {
+        let it = product(
+            &mut db,
+            &owner,
+            name,
+            "cái",
+            None,
+            vec![unit("cái", 1000, price)],
+        );
+        stock_in(&mut db, &owner, &it.id, 10_000, cost * 10);
+        items.push(it);
+    }
+    let items: [Item; 3] = items.try_into().ok().unwrap();
+    open_shift_for_test(&mut db, &owner, 0);
+    sell_at(
+        &mut db,
+        &owner,
+        sale(
+            vec![
+                line(&items[0], 0, 5_000),
+                line(&items[1], 0, 2_000),
+                line(&items[2], 0, 3_000),
+            ],
+            240_000,
+            0,
+        ),
+        &vn("2026-11-03 10:00"),
+    );
+    (db, ids, owner, items)
+}
+
+#[test]
+fn products_sort_and_limit() {
+    let (db, _ids, owner, _items) = abc_fixture();
+    let r3 = range("2026-11-01", "2026-11-09");
+    let names =
+        |r: &ProductsReport| -> Vec<String> { r.rows.iter().map(|r| r.name.clone()).collect() };
+    let r = products(
+        &db,
+        &owner,
+        &products_q(r3, ProductGroup::Product, ProductSort::Qty, 50),
+    );
+    assert_eq!(names(&r), ["Hàng A", "Hàng C", "Hàng B"]);
+    let r = products(
+        &db,
+        &owner,
+        &products_q(r3, ProductGroup::Product, ProductSort::Revenue, 50),
+    );
+    assert_eq!(names(&r), ["Hàng B", "Hàng C", "Hàng A"]);
+    let r = products(
+        &db,
+        &owner,
+        &products_q(r3, ProductGroup::Product, ProductSort::Profit, 50),
+    );
+    assert_eq!(names(&r), ["Hàng C", "Hàng B", "Hàng A"]);
+    let profits: Vec<Option<i64>> = r.rows.iter().map(|r| r.profit).collect();
+    assert_eq!(profits, [Some(75_000), Some(60_000), Some(5_000)]);
+    // Tỉ suất: 75.000 / 90.000 = 83,33% → 8.333 phần vạn.
+    assert_eq!(r.rows[0].margin_bp, Some(8_333));
+
+    let r = products(
+        &db,
+        &owner,
+        &products_q(r3, ProductGroup::Product, ProductSort::Revenue, 2),
+    );
+    assert_eq!((r.rows.len(), r.total_rows), (2, 3));
+    assert_eq!(names(&r), ["Hàng B", "Hàng C"]);
+    let all = products(
+        &db,
+        &owner,
+        &products_q(r3, ProductGroup::Product, ProductSort::Revenue, 0),
+    );
+    assert_eq!((all.rows.len(), all.total_rows), (3, 3));
+    let s = |f: fn(&ProductRow) -> i64| all.rows.iter().map(f).sum::<i64>();
+    assert_eq!(s(|r| r.sales), all.totals.sales);
+    assert_eq!(s(|r| r.returns), all.totals.returns);
+    assert_eq!(s(|r| r.net), all.totals.net);
+    assert_eq!(s(|r| r.cogs.unwrap()), all.totals.cogs.unwrap());
+    assert_eq!(all.totals.net, 240_000);
+    // `limit` âm là mặc định 50.
+    let r = products(
+        &db,
+        &owner,
+        &products_q(r3, ProductGroup::Product, ProductSort::Qty, -1),
+    );
+    assert_eq!(r.rows.len(), 3);
+    // `q` chỉ thu hẹp dòng, không đổi tổng.
+    let r = products(
+        &db,
+        &owner,
+        &ProductsQuery {
+            q: Some("hang b".into()),
+            ..products_q(r3, ProductGroup::Product, ProductSort::Qty, 50)
+        },
+    );
+    assert_eq!(names(&r), ["Hàng B"]);
+    assert_eq!(r.totals.net, 240_000);
+}
+
+/// Hoà khoá sắp xếp ở mép trang: thứ tự theo tên, không theo thứ tự tạo / id.
+#[test]
+fn products_page_ties_break_by_name() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let mut items = Vec::new();
+    for name in ["Hàng Z", "Hàng Y", "Hàng X", "Hàng W"] {
+        let price = if name == "Hàng W" { 5_000 } else { 10_000 };
+        let it = product(
+            &mut db,
+            &owner,
+            name,
+            "cái",
+            None,
+            vec![unit("cái", 1000, price)],
+        );
+        stock_in(&mut db, &owner, &it.id, 10_000, 50_000);
+        items.push(it);
+    }
+    open_shift_for_test(&mut db, &owner, 0);
+    sell_at(
+        &mut db,
+        &owner,
+        sale(
+            items.iter().map(|it| line(it, 0, 1_000)).collect(),
+            35_000,
+            0,
+        ),
+        &vn("2026-11-03 10:00"),
+    );
+    let r3 = range("2026-11-01", "2026-11-09");
+    let names = |limit: i64| -> Vec<String> {
+        products(
+            &db,
+            &owner,
+            &products_q(r3, ProductGroup::Product, ProductSort::Revenue, limit),
+        )
+        .rows
+        .into_iter()
+        .map(|r| r.name)
+        .collect()
+    };
+    assert_eq!(names(1), ["Hàng X"]);
+    assert_eq!(names(2), ["Hàng X", "Hàng Y"]);
+    assert_eq!(names(4), ["Hàng X", "Hàng Y", "Hàng Z", "Hàng W"]);
+    let r = products(
+        &db,
+        &owner,
+        &products_q(r3, ProductGroup::Product, ProductSort::Revenue, 1),
+    );
+    assert_eq!(r.total_rows, 4);
+}
+
+#[test]
+fn products_by_category_includes_uncategorized() {
+    let mut fx = two_fixture();
+    let bag = product(
+        &mut fx.db,
+        &fx.owner,
+        "Túi nilon",
+        "cái",
+        None,
+        vec![unit("cái", 1000, 1_000)],
+    );
+    stock_in(&mut fx.db, &fx.owner, &bag.id, 100_000, 50_000);
+    sell_at(
+        &mut fx.db,
+        &fx.owner,
+        sale(vec![line(&bag, 0, 2_000)], 2_000, 0),
+        &vn("2026-11-03 11:00"),
+    );
+    let q = products_q(
+        range("2026-11-01", "2026-11-09"),
+        ProductGroup::Category,
+        ProductSort::Revenue,
+        50,
+    );
+    let r = products(&fx.db, &fx.owner, &q);
+    let rows: Vec<(Option<&str>, &str, i64, i64)> = r
+        .rows
+        .iter()
+        .map(|r| (r.id.as_deref(), r.name.as_str(), r.net_milli, r.net))
+        .collect();
+    // Danh mục con "Nước ngọt" là một dòng riêng (không gộp lên "Đồ uống").
+    assert_eq!(
+        rows,
+        [
+            (Some(fx.soft.as_str()), "Nước ngọt", 4_000, 40_000),
+            (Some(fx.snacks.as_str()), "Bánh", 2_000, 30_000),
+            (None, UNCATEGORIZED, 2_000, 2_000),
+        ]
+    );
+    assert_eq!(r.totals.net, 72_000);
+    let s: i64 = r.rows.iter().map(|r| r.net).sum();
+    assert_eq!(s, r.totals.net);
+    // `q` theo tên danh mục (không dấu, không phân biệt hoa thường).
+    let r = products(
+        &fx.db,
+        &fx.owner,
+        &ProductsQuery {
+            q: Some("NUOC".into()),
+            ..q.clone()
+        },
+    );
+    assert_eq!(r.rows.len(), 1);
+    assert_eq!(r.rows[0].name, "Nước ngọt");
+    // Lọc danh mục cha: chỉ hàng của "Nước ngọt".
+    let r = products(
+        &fx.db,
+        &fx.owner,
+        &ProductsQuery {
+            filter: SalesFilter {
+                category_id: Some(fx.drinks.clone()),
+                ..SalesFilter::default()
+            },
+            ..q
+        },
+    );
+    assert_eq!(r.rows.len(), 1);
+    assert_eq!(r.totals.net, 40_000);
+}
+
+#[test]
+fn products_sort_profit_needs_report_profit() {
+    let (db, ids, _owner, _items) = abc_fixture();
+    let sales_only = actor_with(&db, &ids, &[Permission::ReportSales]);
+    let r3 = range("2026-11-01", "2026-11-09");
+    let e = products_report(
+        db.conn(),
+        &sales_only,
+        &clock(),
+        &products_q(r3, ProductGroup::Product, ProductSort::Profit, 50),
+    )
+    .unwrap_err();
+    assert_eq!(e, denied("report.profit"));
+    let r = products(
+        &db,
+        &sales_only,
+        &products_q(r3, ProductGroup::Product, ProductSort::Qty, 50),
+    );
+    assert_eq!(r.rows.len(), 3);
+    assert!(
+        r.rows
+            .iter()
+            .all(|r| r.cogs.is_none() && r.profit.is_none() && r.margin_bp.is_none())
+    );
+    assert_eq!((r.totals.cogs, r.totals.profit), (None, None));
+    let cashier = actor_for(&db, &ids.cashier_user_id);
+    assert_eq!(
+        products_report(
+            db.conn(),
+            &cashier,
+            &clock(),
+            &products_q(r3, ProductGroup::Product, ProductSort::Qty, 50)
+        )
+        .unwrap_err(),
+        denied("report.sales")
+    );
+}
+
+// ===== Task 2: xuất nhập tồn =====
+
+fn movement(db: &Db, actor: &Actor, r: DateRange) -> MovementReport {
+    movement_report(
+        db.conn(),
+        actor,
+        &clock(),
+        &MovementQuery {
+            range: r,
+            category_id: None,
+            q: None,
+            only_active: true,
+            cursor: None,
+            limit: 50,
+        },
+    )
+    .unwrap()
+}
+
+fn qv(qty_milli: i64, value: i64) -> Qv {
+    Qv {
+        qty_milli,
+        value: Some(value),
+    }
+}
+
+/// `(opening, purchase, purchase_return, sale, sale_return, adjust, closing)`.
+fn cols(r: &MovementRow) -> [Qv; 7] {
+    [
+        r.opening,
+        r.purchase,
+        r.purchase_return,
+        r.sale,
+        r.sale_return,
+        r.adjust,
+        r.closing,
+    ]
+}
+
+/// Lùi các bút toán tồn đầu kỳ của `stock_in` (ref `test`) về `at`.
+fn backdate_test_opening(db: &Db, at: &str) {
+    db.conn()
+        .execute(
+            "UPDATE stock_ledger SET created_at = ?1, updated_at = ?1 WHERE ref_type = 'test'",
+            [at],
+        )
+        .unwrap();
+}
+
+fn new_supplier(db: &mut Db, owner: &Actor) -> String {
+    suppliers::create(
+        db,
+        owner,
+        NewSupplier {
+            name: "NCC Nước".into(),
+            ..NewSupplier::default()
+        },
+    )
+    .unwrap()
+    .id
+}
+
+/// Phiếu nhập `qty` (phần nghìn đơn vị cơ bản) giá `price`/đơn vị, ghi nợ NCC, lùi về `at`.
+fn purchase_at(
+    db: &mut Db,
+    owner: &Actor,
+    sup: &str,
+    item: &Item,
+    qty: i64,
+    price: i64,
+    at: &str,
+) -> String {
+    let o = orders::create_draft(
+        db,
+        owner,
+        NewPurchase {
+            supplier_id: Some(sup.into()),
+            note: String::new(),
+        },
+    )
+    .unwrap();
+    orders::add_line(
+        db,
+        owner,
+        &o.id,
+        NewPurchaseLine {
+            product_id: item.id.clone(),
+            unit_id: Some(item.units[0].clone()),
+            qty_milli: qty,
+            unit_price: Some(price),
+            discount: 0,
+            lot_no: None,
+            expiry_date: None,
+            request_id: None,
+            merge: false,
+        },
+    )
+    .unwrap();
+    orders::complete(db, owner, &o.id).unwrap();
+    backdate_doc(db, Doc::PurchaseOrder, &o.id, at);
+    o.id
+}
+
+struct MoveFx {
+    db: Db,
+    ids: SeedIds,
+    owner: Actor,
+    a: Item,
+}
+
+/// Hàng A (chai): đầu kỳ 100 × 10.000 (01/11), nhập 50 × 13.000 (03/11, bình quân 11.000), bán 30
+/// (04/11, giá vốn 330.000), khách trả 5 (05/11 09:00, 55.000) + trả NCC 10 (05/11 10:00,
+/// 110.000), kiểm kho đếm 112 khi hệ thống 115 → −3 (06/11, −33.000), bán 20 (08/11, 220.000).
+fn move_fixture() -> MoveFx {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let a = product(
+        &mut db,
+        &owner,
+        "Nước A",
+        "chai",
+        None,
+        vec![unit("chai", 1000, 20_000)],
+    );
+    stock_in(&mut db, &owner, &a.id, 100_000, 1_000_000);
+    backdate_test_opening(&db, &vn("2026-11-01 08:00"));
+    let sup = new_supplier(&mut db, &owner);
+    purchase_at(
+        &mut db,
+        &owner,
+        &sup,
+        &a,
+        50_000,
+        13_000,
+        &vn("2026-11-03 09:00"),
+    );
+    let shift = open_shift_for_test(&mut db, &owner, 0);
+    backdate_doc(&db, Doc::Shift, &shift, &vn("2026-11-04 07:00"));
+    let inv = sell_at(
+        &mut db,
+        &owner,
+        sale(vec![line(&a, 0, 30_000)], 600_000, 0),
+        &vn("2026-11-04 10:00"),
+    );
+    return_at(
+        &mut db,
+        &owner,
+        &inv,
+        &[(0, 5_000)],
+        SaleRefundMethod::Cash,
+        &vn("2026-11-05 09:00"),
+    );
+    let pr = purchase_returns::create(
+        &mut db,
+        &owner,
+        NewPurchaseReturn {
+            supplier_id: sup.clone(),
+            purchase_order_id: None,
+            refund_method: RefundMethod::Debt,
+            note: String::new(),
+            lines: vec![NewReturnLine {
+                product_id: a.id.clone(),
+                unit_id: a.units[0].clone(),
+                lot_id: None,
+                qty_milli: 10_000,
+                unit_price: Some(13_000),
+            }],
+        },
+    )
+    .unwrap();
+    backdate_doc(&db, Doc::PurchaseReturn, &pr.id, &vn("2026-11-05 10:00"));
+    let st = stocktake::create(&mut db, &owner, NewStocktake::default()).unwrap();
+    stocktake::scan(
+        &mut db,
+        &owner,
+        &st.id,
+        StocktakeScan {
+            barcode: None,
+            product_id: Some(a.id.clone()),
+            unit_id: None,
+            lot: LotRef::None,
+            qty_milli: 112_000,
+            request_id: None,
+        },
+    )
+    .unwrap();
+    stocktake::balance(&mut db, &owner, &st.id).unwrap();
+    backdate_doc(&db, Doc::Stocktake, &st.id, &vn("2026-11-06 15:00"));
+    sell_at(
+        &mut db,
+        &owner,
+        sale(vec![line(&a, 0, 20_000)], 400_000, 0),
+        &vn("2026-11-08 10:00"),
+    );
+    MoveFx { db, ids, owner, a }
+}
+
+#[test]
+fn movement_fixture_exact() {
+    let fx = move_fixture();
+    let r = movement(&fx.db, &fx.owner, range("2026-11-03", "2026-11-06"));
+    assert_eq!(r.page.items.len(), 1);
+    let row = &r.page.items[0];
+    assert_eq!(
+        (
+            row.product_id.as_str(),
+            row.name.as_str(),
+            row.base_unit.as_str()
+        ),
+        (fx.a.id.as_str(), "Nước A", "chai")
+    );
+    assert_eq!(
+        cols(row),
+        [
+            qv(100_000, 1_000_000),
+            qv(50_000, 650_000),
+            qv(10_000, 110_000),
+            qv(30_000, 330_000),
+            qv(5_000, 55_000),
+            qv(-3_000, -33_000),
+            qv(112_000, 1_232_000),
+        ]
+    );
+    assert_eq!(row.cost_adjust, Some(0));
+    assert_eq!(r.totals.closing, qv(112_000, 1_232_000));
+    assert_eq!(r.totals.opening, qv(100_000, 1_000_000));
+    assert_eq!(r.page.next_cursor, None);
+
+    // Tới 08/11: thêm lần bán 20 (giá vốn 220.000), cuối kỳ = tồn hiện tại 92 / 1.012.000.
+    let r = movement(&fx.db, &fx.owner, range("2026-11-03", "2026-11-08"));
+    let row = &r.page.items[0];
+    assert_eq!(row.sale, qv(50_000, 550_000));
+    assert_eq!(row.closing, qv(92_000, 1_012_000));
+    let (qty, value): (i64, i64) = fx
+        .db
+        .conn()
+        .query_row(
+            "SELECT qty_milli, value FROM product_cost WHERE product_id = ?1",
+            [&fx.a.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((qty, value), (92_000, 1_012_000));
+    // Tồn đầu kỳ nhập Excel tính vào cột Nhập.
+    let r = movement(&fx.db, &fx.owner, range("2026-11-01", "2026-11-02"));
+    let row = &r.page.items[0];
+    assert_eq!(row.opening, qv(0, 0));
+    assert_eq!(row.purchase, qv(100_000, 1_000_000));
+    assert_eq!(row.closing, qv(100_000, 1_000_000));
+    // Kỳ không phát sinh vẫn có dòng (tồn khác 0), đầu kỳ = cuối kỳ.
+    let r = movement(&fx.db, &fx.owner, range("2026-11-07", "2026-11-07"));
+    let row = &r.page.items[0];
+    assert_eq!(row.opening, qv(112_000, 1_232_000));
+    assert_eq!(row.closing, qv(112_000, 1_232_000));
+    assert_eq!(row.sale, qv(0, 0));
+    // Trước khi có hàng: mọi cột 0 → bị bỏ khi only_active, có khi tắt.
+    let q = MovementQuery {
+        range: range("2026-10-01", "2026-10-31"),
+        category_id: None,
+        q: None,
+        only_active: true,
+        cursor: None,
+        limit: 50,
+    };
+    let r = movement_report(fx.db.conn(), &fx.owner, &clock(), &q).unwrap();
+    assert!(r.page.items.is_empty());
+    let r = movement_report(
+        fx.db.conn(),
+        &fx.owner,
+        &clock(),
+        &MovementQuery {
+            only_active: false,
+            ..q
+        },
+    )
+    .unwrap();
+    assert_eq!(r.page.items.len(), 1);
+    assert_eq!(cols(&r.page.items[0]), [qv(0, 0); 7]);
+    let _ = &fx.ids;
+}
+
+/// `opening + purchase − purchase_return − sale + sale_return + adjust = closing` (giá trị cộng
+/// thêm `cost_adjust`).
+fn assert_balanced_row(r: &MovementRow) {
+    let q =
+        r.opening.qty_milli + r.purchase.qty_milli - r.purchase_return.qty_milli - r.sale.qty_milli
+            + r.sale_return.qty_milli
+            + r.adjust.qty_milli;
+    assert_eq!(q, r.closing.qty_milli, "{r:?}");
+    let v = |x: &Qv| x.value.unwrap();
+    let value = v(&r.opening) + v(&r.purchase) - v(&r.purchase_return) - v(&r.sale)
+        + v(&r.sale_return)
+        + v(&r.adjust)
+        + r.cost_adjust.unwrap();
+    assert_eq!(value, v(&r.closing), "{r:?}");
+}
+
+/// Mọi dòng (tới hôm nay) có cuối kỳ = `product_cost`, và cân đối theo cột.
+fn assert_movement_matches_current(db: &Db, owner: &Actor, from: NaiveDate) {
+    let clock = ReportClock::local_now();
+    let r = movement_report(
+        db.conn(),
+        owner,
+        &clock,
+        &MovementQuery {
+            range: DateRange {
+                from,
+                to: clock.today,
+            },
+            category_id: None,
+            q: None,
+            only_active: false,
+            cursor: None,
+            limit: 0,
+        },
+    )
+    .unwrap();
+    let current: std::collections::HashMap<String, (i64, i64)> = {
+        let mut stmt = db
+            .conn()
+            .prepare("SELECT p.id, COALESCE(pc.qty_milli, 0), COALESCE(pc.value, 0) FROM products p LEFT JOIN product_cost pc ON pc.product_id = p.id WHERE p.deleted_at IS NULL")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(r.page.items.len(), current.len());
+    let mut sum = (0i64, 0i64);
+    for row in &r.page.items {
+        assert_balanced_row(row);
+        let (q, v) = current[&row.product_id];
+        assert_eq!(
+            (row.closing.qty_milli, row.closing.value),
+            (q, Some(v)),
+            "{}",
+            row.name
+        );
+        sum.0 += q;
+        sum.1 += v;
+    }
+    assert_eq!(r.totals.closing, qv(sum.0, sum.1));
+    assert_eq!(r.page.next_cursor, None);
+}
+
+#[test]
+fn movement_balances_to_current_stock() {
+    let fx = move_fixture();
+    assert_movement_matches_current(&fx.db, &fx.owner, d("2026-11-01"));
+    assert_movement_matches_current(&fx.db, &fx.owner, d("2026-11-05"));
+    let fx = two_fixture();
+    assert_movement_matches_current(&fx.db, &fx.owner, d("2026-10-01"));
+    let fx = coca_fixture();
+    assert_movement_matches_current(&fx.db, &fx.owner, d("2026-11-04"));
+}
+
+#[test]
+fn movement_cancel_goes_to_original_column() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let a = product(
+        &mut db,
+        &owner,
+        "Nước B",
+        "chai",
+        None,
+        vec![unit("chai", 1000, 20_000)],
+    );
+    stock_in(&mut db, &owner, &a.id, 100_000, 1_000_000);
+    backdate_test_opening(&db, &vn("2026-11-01 08:00"));
+    let sup = new_supplier(&mut db, &owner);
+    let po = purchase_at(
+        &mut db,
+        &owner,
+        &sup,
+        &a,
+        20_000,
+        10_000,
+        &vn("2026-11-03 09:00"),
+    );
+    open_shift_for_test(&mut db, &owner, 0);
+    let inv = sell_at(
+        &mut db,
+        &owner,
+        sale(vec![line(&a, 0, 10_000)], 200_000, 0),
+        &vn("2026-11-03 10:00"),
+    );
+    invoices::cancel(&mut db, &owner, &inv.id, "Nhầm hàng").unwrap();
+    backdate_doc(&db, Doc::Invoice, &inv.id, &vn("2026-11-04 08:00"));
+    orders::cancel(&mut db, &owner, &po).unwrap();
+    backdate_doc(&db, Doc::PurchaseOrder, &po, &vn("2026-11-04 09:00"));
+
+    // Ngày huỷ: Nhập −20 (−200.000), Bán −10 (−100.000) — trừ vào cột của chứng từ gốc.
+    let r = movement(&db, &owner, range("2026-11-04", "2026-11-04"));
+    let row = &r.page.items[0];
+    assert_eq!(row.opening, qv(110_000, 1_100_000));
+    assert_eq!(row.purchase, qv(-20_000, -200_000));
+    assert_eq!(row.sale, qv(-10_000, -100_000));
+    assert_eq!(row.closing, qv(100_000, 1_000_000));
+    assert_balanced_row(row);
+    // Cả hai ngày: triệt tiêu.
+    let r = movement(&db, &owner, range("2026-11-03", "2026-11-04"));
+    let row = &r.page.items[0];
+    assert_eq!(row.purchase, qv(0, 0));
+    assert_eq!(row.sale, qv(0, 0));
+    assert_eq!(
+        (row.opening, row.closing),
+        (qv(100_000, 1_000_000), qv(100_000, 1_000_000))
+    );
+}
+
+#[test]
+fn movement_values_need_view_cost() {
+    let fx = move_fixture();
+    let cashier = actor_for(&fx.db, &fx.ids.cashier_user_id);
+    let r = movement(&fx.db, &cashier, range("2026-11-03", "2026-11-06"));
+    let row = &r.page.items[0];
+    assert!(cols(row).iter().all(|c| c.value.is_none()), "{row:?}");
+    assert_eq!(row.cost_adjust, None);
+    assert_eq!(row.closing.qty_milli, 112_000);
+    assert_eq!(
+        r.totals.closing,
+        Qv {
+            qty_milli: 112_000,
+            value: None
+        }
+    );
+    assert_eq!(r.totals.cost_adjust, None);
+    // Thủ kho có product.view_cost.
+    let keeper = actor_for(&fx.db, &fx.ids.warehouse_user_id);
+    let r = movement(&fx.db, &keeper, range("2026-11-03", "2026-11-06"));
+    assert_eq!(r.page.items[0].closing, qv(112_000, 1_232_000));
+    // Không có product.view → PERMISSION_DENIED.
+    let none = actor_with(&fx.db, &fx.ids, &[Permission::ReportSales]);
+    assert_eq!(
+        movement_report(
+            fx.db.conn(),
+            &none,
+            &clock(),
+            &MovementQuery {
+                range: range("2026-11-03", "2026-11-06"),
+                category_id: None,
+                q: None,
+                only_active: true,
+                cursor: None,
+                limit: 50,
+            }
+        )
+        .unwrap_err(),
+        denied("product.view")
+    );
+}
+
+#[test]
+fn movement_pages_by_sku_and_totals_cover_all() {
+    let fx = two_fixture();
+    let q = MovementQuery {
+        range: range("2026-11-01", "2026-11-09"),
+        category_id: None,
+        q: None,
+        only_active: false,
+        cursor: None,
+        limit: 1,
+    };
+    let p1 = movement_report(fx.db.conn(), &fx.owner, &clock(), &q).unwrap();
+    assert_eq!(p1.page.items.len(), 1);
+    assert_eq!(p1.page.items[0].sku, "SP000001");
+    let p2 = movement_report(
+        fx.db.conn(),
+        &fx.owner,
+        &clock(),
+        &MovementQuery {
+            cursor: p1.page.next_cursor.clone(),
+            ..q.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(p2.page.items[0].sku, "SP000002");
+    assert_eq!(p2.page.next_cursor, None);
+    // Tổng tính trên mọi hàng, không chỉ trang.
+    assert_eq!(p1.totals, p2.totals);
+    assert_eq!(
+        p1.totals.closing.qty_milli,
+        p1.page.items[0].closing.qty_milli + p2.page.items[0].closing.qty_milli
+    );
+    // Lọc danh mục cha gồm con; tìm theo tên.
+    let r = movement_report(
+        fx.db.conn(),
+        &fx.owner,
+        &clock(),
+        &MovementQuery {
+            category_id: Some(fx.drinks.clone()),
+            limit: 50,
+            ..q.clone()
+        },
+    )
+    .unwrap();
+    let names: Vec<&str> = r.page.items.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["Coca lon"]);
+    let r = movement_report(
+        fx.db.conn(),
+        &fx.owner,
+        &clock(),
+        &MovementQuery {
+            q: Some("banh".into()),
+            limit: 50,
+            ..q
+        },
+    )
+    .unwrap();
+    let names: Vec<&str> = r.page.items.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["Bánh quy"]);
+}
+
+// ===== Task 2: dữ liệu bán hàng mẫu =====
+
+fn demo_db(days: u32) -> (Db, SeedIds, Actor, pos_core::import::DemoSalesReport) {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let today = chrono::Local::now().date_naive();
+    let r = load_sample(&mut db, &owner, today).unwrap();
+    assert!(r.ok, "{:?}", r.errors);
+    let report = demo_sales(&mut db, &owner, today, days).unwrap();
+    (db, ids, owner, report)
+}
+
+fn count(db: &Db, sql: &str) -> i64 {
+    db.conn().query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn demo_sales_is_consistent() {
+    let (mut db, ids, owner, report) = demo_db(10);
+    assert_eq!(verify_balances(&db, &owner).unwrap(), vec![]);
+    assert_eq!(report.days, 10);
+    assert!(report.invoices >= 10 * 15 / 2, "{report:?}");
+    assert!(report.returns >= 1, "{report:?}");
+    assert_eq!(report.cancelled, 1, "{report:?}");
+    assert!(report.debt_invoices >= 1, "{report:?}");
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM invoices"),
+        i64::from(report.invoices)
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM invoices WHERE status = 'cancelled'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM sale_returns"),
+        i64::from(report.returns)
+    );
+    assert!(count(&db, "SELECT COUNT(*) FROM invoices WHERE debt_amount > 0") >= 1);
+    // Mọi hoá đơn nằm trong 10 ngày gần nhất (giờ máy), trải trên nhiều ngày.
+    let clock = ReportClock::local_now();
+    let from = clock.today - chrono::Duration::days(9);
+    let (lo, _) = bounds(
+        &DateRange {
+            from,
+            to: clock.today,
+        },
+        &clock,
+    );
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let oldest: String = db
+        .conn()
+        .query_row("SELECT MIN(created_at) FROM invoices", [], |r| r.get(0))
+        .unwrap();
+    let newest: String = db
+        .conn()
+        .query_row("SELECT MAX(created_at) FROM invoices", [], |r| r.get(0))
+        .unwrap();
+    assert!(oldest >= lo, "{oldest} < {lo}");
+    assert!(newest <= now, "{newest} > {now}");
+    let days_with_sales = count(
+        &db,
+        "SELECT COUNT(DISTINCT date(created_at, 'localtime')) FROM invoices",
+    );
+    assert!(days_with_sales >= 9, "{days_with_sales}");
+    // Mỗi ngày một ca; mọi ca trừ hôm nay đã chốt.
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM shifts"), 10);
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM shifts WHERE closed_at IS NULL"),
+        1
+    );
+    // Chạy lần hai: cửa hàng đã có hoá đơn.
+    let today = clock.today;
+    let e = demo_sales(&mut db, &owner, today, 3).unwrap_err();
+    assert_eq!(field_of(&e), Some("sales"));
+    let cashier = actor_for(&db, &ids.cashier_user_id);
+    assert_eq!(
+        demo_sales(&mut db, &cashier, today, 3).unwrap_err(),
+        denied("system.settings")
+    );
+}
+
+#[test]
+fn invariants_hold_on_demo_sales() {
+    let (db, _ids, owner, _report) = demo_db(10);
+    let clock = ReportClock::local_now();
+    let r = DateRange {
+        from: clock.today - chrono::Duration::days(9),
+        to: clock.today,
+    };
+    let sales = sales_report(
+        db.conn(),
+        &owner,
+        &clock,
+        &SalesQuery {
+            range: r,
+            group: Group::Day,
+            filter: SalesFilter::default(),
+        },
+    )
+    .unwrap();
+    let t = &sales.totals;
+    assert!(t.invoice_count > 0 && t.return_count > 0, "{t:?}");
+    assert_eq!(t.profit, Some(t.net - t.cogs.unwrap()));
+    let series: Vec<&SalesTotals> = sales.series.iter().map(|p| &p.totals).collect();
+    assert_eq!(&sum(&series), t);
+    assert_eq!(sales.series.len(), 10);
+    let p = sales.payments.as_ref().unwrap();
+    assert_eq!(
+        p.cash + p.transfer + p.debt - p.refund_cash - p.refund_transfer - p.refund_debt,
+        t.net
+    );
+    for group in [ProductGroup::Product, ProductGroup::Category] {
+        let pr = products_report(
+            db.conn(),
+            &owner,
+            &clock,
+            &ProductsQuery {
+                range: r,
+                filter: SalesFilter::default(),
+                group,
+                sort: ProductSort::Revenue,
+                q: None,
+                limit: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(&pr.totals, t, "{group:?}");
+        let s = |f: fn(&ProductRow) -> i64| pr.rows.iter().map(f).sum::<i64>();
+        assert_eq!(s(|r| r.sales), t.sales, "{group:?}");
+        assert_eq!(s(|r| r.returns), t.returns);
+        assert_eq!(s(|r| r.net), t.net);
+        assert_eq!(s(|r| r.cogs.unwrap()), t.cogs.unwrap());
+        assert_eq!(s(|r| r.profit.unwrap()), t.profit.unwrap());
+        assert!(
+            pr.rows
+                .iter()
+                .all(|r| r.net_milli == r.sold_milli - r.returned_milli)
+        );
+    }
+    assert_movement_matches_current(&db, &owner, r.from);
+}
+
+// ===== Task 2: hiệu năng một năm (release, bỏ qua mặc định) =====
+
+/// `(p50, p95)` của `runs` lần chạy `f`.
+fn timed(
+    name: &str,
+    runs: usize,
+    mut f: impl FnMut(),
+) -> (std::time::Duration, std::time::Duration) {
+    let mut times = Vec::with_capacity(runs);
+    for _ in 0..runs {
+        let t = std::time::Instant::now();
+        f();
+        times.push(t.elapsed());
+    }
+    times.sort();
+    let p50 = times[runs / 2];
+    let p95 = times[(runs * 95 / 100).min(runs - 1)];
+    println!(
+        "{name}: p50 {p50:?}, p95 {p95:?}, max {:?}",
+        times[runs - 1]
+    );
+    (p50, p95)
+}
+
+#[test]
+#[ignore]
+fn reports_perf_one_year() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut db, ids) = seeded_db_at(&dir.path().join("pos.db"));
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let t = Instant::now();
+    let report = commit_bytes(&mut db, &owner, &perf_xlsx(20_000)).unwrap();
+    assert!(
+        report.ok,
+        "{:?}",
+        &report.errors[..report.errors.len().min(5)]
+    );
+    println!("nhập 20.000 hàng: {:?}", t.elapsed());
+    let t = Instant::now();
+    perf_sales(
+        &mut db,
+        &PerfSales {
+            days: 365,
+            invoices_per_day: 500,
+            lines_per_invoice: 4,
+            return_pct: 2.0,
+            cancel_pct: 0.5,
+        },
+    )
+    .unwrap();
+    println!("chèn 1 năm bán hàng: {:?}", t.elapsed());
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM invoices"), 182_500);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM invoice_lines"), 730_000);
+    println!(
+        "phiếu trả {}, huỷ {}",
+        count(&db, "SELECT COUNT(*) FROM sale_returns"),
+        count(
+            &db,
+            "SELECT COUNT(*) FROM invoices WHERE status = 'cancelled'"
+        )
+    );
+    // Không sinh change_log cho dữ liệu chèn thẳng; trigger được sinh lại.
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM change_log WHERE table_name = 'invoice_lines'"
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'invoice_lines_cl_ins'"
+        ),
+        1
+    );
+    db.conn().execute_batch("ANALYZE").ok();
+
+    let clock = ReportClock::local_now();
+    let days = |n: i64| DateRange {
+        from: clock.today - chrono::Duration::days(n - 1),
+        to: clock.today,
+    };
+    let conn = db.conn();
+    let sales = |r: DateRange, group: Group| {
+        let rep = sales_report(
+            conn,
+            &owner,
+            &clock,
+            &SalesQuery {
+                range: r,
+                group,
+                filter: SalesFilter::default(),
+            },
+        )
+        .unwrap();
+        assert!(rep.totals.invoice_count > 0);
+    };
+    let (_, p95_sales31) = timed("doanh thu 31 ngày theo ngày", 20, || {
+        sales(days(31), Group::Day)
+    });
+    let (_, p95_sales365) = timed("doanh thu 365 ngày theo tháng", 20, || {
+        sales(days(365), Group::Month)
+    });
+    let (_, p95_products) = timed("hàng bán chạy 31 ngày top 50", 20, || {
+        let rep = products_report(
+            conn,
+            &owner,
+            &clock,
+            &ProductsQuery {
+                range: days(31),
+                filter: SalesFilter::default(),
+                group: ProductGroup::Product,
+                sort: ProductSort::Revenue,
+                q: None,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert_eq!(rep.rows.len(), 50);
+    });
+    let (_, p95_movement) = timed(
+        "xuất nhập tồn 31 ngày trang đầu + tổng",
+        20,
+        || {
+            let rep = movement_report(
+                conn,
+                &owner,
+                &clock,
+                &MovementQuery {
+                    range: days(31),
+                    category_id: None,
+                    q: None,
+                    only_active: true,
+                    cursor: None,
+                    limit: 50,
+                },
+            )
+            .unwrap();
+            assert_eq!(rep.page.items.len(), 50);
+        },
+    );
+    assert!(p95_sales31 < Duration::from_millis(200), "{p95_sales31:?}");
+    assert!(
+        p95_products < Duration::from_millis(250),
+        "{p95_products:?}"
+    );
+    assert!(
+        p95_sales365 < Duration::from_millis(1_500),
+        "{p95_sales365:?}"
+    );
+    assert!(
+        p95_movement < Duration::from_millis(500),
+        "{p95_movement:?}"
+    );
 }

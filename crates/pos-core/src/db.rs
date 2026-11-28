@@ -174,6 +174,15 @@ impl Db {
         self.seen_seq
     }
 
+    /// Coi mọi dòng `change_log` hiện có là đã dịch ra sự kiện (bỏ qua, không đưa vào hộp thư).
+    /// Dùng sau khi sửa thẳng qua [`Db::conn`] ngoài [`Db::write`] (lùi giờ dữ liệu mẫu), để lần
+    /// ghi sau không gán các dòng đó cho actor của nó.
+    pub(crate) fn skip_pending_events(&mut self) {
+        if let Ok(max) = max_change_seq(&self.conn) {
+            self.seen_seq = max;
+        }
+    }
+
     /// `true` (rồi xoá cờ) khi đã mất sự kiện kể từ lần gọi trước: hộp thư tràn hoặc đọc
     /// `change_log` lỗi. Tầng API đổi thành sự kiện `resync`.
     pub fn take_overflowed(&mut self) -> bool {

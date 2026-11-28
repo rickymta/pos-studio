@@ -6,11 +6,12 @@
 //! dòng phiếu trả không bao giờ bị sửa / xoá mềm nên không lọc `deleted_at` của dòng (để nối
 //! bằng chỉ mục phủ `invoice_lines_report_idx`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::range::{DateRange, Group, Period, ReportClock, bounds, period_sql, periods};
+use super::range::{DateRange, Group, Period, ReportClock, bounds, periods};
 use super::{Acc, SalesFilter, SalesTotals, can_profit, category_cond, read_tx};
 use crate::auth::{Actor, Permission};
 use crate::error::CoreError;
@@ -73,38 +74,127 @@ pub(crate) struct ScanRow {
     pub acc: Acc,
 }
 
-fn invoice_sql(group: Group, clock: &ReportClock) -> String {
+fn invoice_sql() -> String {
     format!(
-        "SELECT {k}, i.cashier_id, i.device_id, COUNT(DISTINCT i.id), \
-                SUM(l.line_total + l.discount), SUM(l.discount + l.alloc_discount), \
-                SUM(l.net_total), SUM(l.cost_value) \
+        "SELECT i.rowid, i.created_at, i.cashier_id, i.device_id, l.line_total + l.discount, \
+                l.discount + l.alloc_discount, l.net_total, l.cost_value \
          FROM invoices i JOIN invoice_lines l ON l.invoice_id = i.id \
          WHERE i.created_at >= ?1 AND i.created_at < ?2 \
            AND i.status = 'completed' AND i.deleted_at IS NULL \
            AND (?3 IS NULL OR i.shift_id = ?3) AND (?4 IS NULL OR i.cashier_id = ?4) \
-           AND (?5 IS NULL OR i.device_id = ?5) AND {cat} \
-         GROUP BY 1, 2, 3",
-        k = period_sql(group, clock, "i.created_at"),
+           AND (?5 IS NULL OR i.device_id = ?5) AND {cat}",
         cat = category_cond("l.product_id", 6),
     )
 }
 
-fn return_sql(group: Group, clock: &ReportClock) -> String {
+fn return_sql() -> String {
     format!(
-        "SELECT {k}, r.created_by, r.device_id, COUNT(DISTINCT r.id), \
-                SUM(rl.amount), SUM(rl.cost_value) \
+        "SELECT r.rowid, r.created_at, r.created_by, r.device_id, rl.amount, rl.cost_value \
          FROM sale_returns r JOIN sale_return_lines rl ON rl.return_id = r.id \
          WHERE r.created_at >= ?1 AND r.created_at < ?2 \
            AND r.status = 'completed' AND r.deleted_at IS NULL \
            AND (?3 IS NULL OR r.shift_id = ?3) AND (?4 IS NULL OR r.created_by = ?4) \
-           AND (?5 IS NULL OR r.device_id = ?5) AND {cat} \
-         GROUP BY 1, 2, 3",
-        k = period_sql(group, clock, "r.created_at"),
+           AND (?5 IS NULL OR r.device_id = ?5) AND {cat}",
         cat = category_cond("rl.product_id", 6),
     )
 }
 
-/// Quét một lần hoá đơn và phiếu trả trong khoảng, gom theo `(kỳ, thu ngân, quầy)`.
+/// Chuỗi của một ô TEXT (NULL / kiểu khác → `None`), không cấp phát.
+fn text(v: ValueRef<'_>) -> Option<&str> {
+    match v {
+        ValueRef::Text(b) => std::str::from_utf8(b).ok(),
+        _ => None,
+    }
+}
+
+/// Bộ gom theo `(kỳ, thu ngân, quầy)` khi duyệt từng dòng. Gom ở Rust thay vì `GROUP BY` của
+/// SQLite: `GROUP BY` theo biểu thức ngày phải sắp xếp mọi dòng (một năm: ~1,7 s so với
+/// ~0,6 s), còn ở đây kỳ tìm bằng so sánh chuỗi UTC với đầu kỳ (cùng cách tính với [`bounds`]).
+struct Collector {
+    periods: Vec<Period>,
+    /// Đầu mỗi kỳ (nửa đêm giờ máy → UTC ISO), tăng dần.
+    starts: Vec<String>,
+    last_period: usize,
+    parties: Vec<(Option<String>, Option<String>)>,
+    accs: HashMap<(usize, usize), Acc>,
+    /// `rowid` chứng từ đã đếm (đếm hoá đơn / phiếu trả, không đếm dòng).
+    seen: HashSet<i64>,
+}
+
+impl Collector {
+    fn new(clock: &ReportClock, range: &DateRange, group: Group) -> Collector {
+        let periods = periods(range, group);
+        let starts = periods
+            .iter()
+            .map(|p| clock.midnight_utc(p.start))
+            .collect();
+        Collector {
+            periods,
+            starts,
+            last_period: 0,
+            parties: Vec::new(),
+            accs: HashMap::new(),
+            seen: HashSet::new(),
+        }
+    }
+
+    fn period(&mut self, at: &str) -> usize {
+        let i = self.last_period;
+        let fits = self.starts[i].as_str() <= at
+            && self.starts.get(i + 1).is_none_or(|next| at < next.as_str());
+        if !fits {
+            self.last_period = self
+                .starts
+                .partition_point(|s| s.as_str() <= at)
+                .saturating_sub(1);
+        }
+        self.last_period
+    }
+
+    fn party(&mut self, cashier: Option<&str>, device: Option<&str>) -> usize {
+        if let Some(i) = self
+            .parties
+            .iter()
+            .position(|(c, d)| c.as_deref() == cashier && d.as_deref() == device)
+        {
+            return i;
+        }
+        self.parties
+            .push((cashier.map(str::to_string), device.map(str::to_string)));
+        self.parties.len() - 1
+    }
+
+    /// Bộ cộng của dòng thuộc chứng từ `rowid`, kèm `true` khi chứng từ chưa được đếm.
+    fn acc(
+        &mut self,
+        rowid: i64,
+        at: &str,
+        cashier: Option<&str>,
+        device: Option<&str>,
+    ) -> (&mut Acc, bool) {
+        let key = (self.period(at), self.party(cashier, device));
+        let first = self.seen.insert(rowid);
+        (self.accs.entry(key).or_default(), first)
+    }
+
+    fn finish(self) -> Vec<ScanRow> {
+        let mut keys: Vec<(usize, usize)> = self.accs.keys().copied().collect();
+        keys.sort_unstable();
+        keys.into_iter()
+            .map(|k| {
+                let (cashier_id, device_id) = self.parties[k.1].clone();
+                ScanRow {
+                    key: self.periods[k.0].key.clone(),
+                    cashier_id,
+                    device_id,
+                    acc: self.accs[&k],
+                }
+            })
+            .collect()
+    }
+}
+
+/// Quét một lần dòng hoá đơn và dòng phiếu trả trong khoảng, gom theo `(kỳ, thu ngân, quầy)`.
 pub(crate) fn scan(
     conn: &Connection,
     clock: &ReportClock,
@@ -115,44 +205,29 @@ pub(crate) fn scan(
     let (lo, hi) = bounds(range, clock);
     let f = filter.cleaned();
     let args = params![lo, hi, f.shift_id, f.cashier_id, f.device_id, f.category_id];
-    let mut out: Vec<ScanRow> = Vec::new();
-    let mut stmt = conn.prepare_cached(&invoice_sql(group, clock))?;
-    let rows = stmt.query_map(args, |r| {
-        Ok(ScanRow {
-            key: r.get(0)?,
-            cashier_id: r.get(1)?,
-            device_id: r.get(2)?,
-            acc: Acc {
-                invoice_count: r.get(3)?,
-                gross: r.get(4)?,
-                discount: r.get(5)?,
-                sales: r.get(6)?,
-                sale_cost: r.get(7)?,
-                ..Acc::default()
-            },
-        })
-    })?;
-    for row in rows {
-        out.push(row?);
+    let mut c = Collector::new(clock, range, group);
+    let mut stmt = conn.prepare_cached(&invoice_sql())?;
+    let mut rows = stmt.query(args)?;
+    while let Some(r) = rows.next()? {
+        let at = text(r.get_ref(1)?).unwrap_or_default();
+        let (acc, first) = c.acc(r.get(0)?, at, text(r.get_ref(2)?), text(r.get_ref(3)?));
+        acc.invoice_count += i64::from(first);
+        acc.gross += r.get::<_, i64>(4)?;
+        acc.discount += r.get::<_, i64>(5)?;
+        acc.sales += r.get::<_, i64>(6)?;
+        acc.sale_cost += r.get::<_, i64>(7)?;
     }
-    let mut stmt = conn.prepare_cached(&return_sql(group, clock))?;
-    let rows = stmt.query_map(args, |r| {
-        Ok(ScanRow {
-            key: r.get(0)?,
-            cashier_id: r.get(1)?,
-            device_id: r.get(2)?,
-            acc: Acc {
-                return_count: r.get(3)?,
-                returns: r.get(4)?,
-                return_cost: r.get(5)?,
-                ..Acc::default()
-            },
-        })
-    })?;
-    for row in rows {
-        out.push(row?);
+    c.seen.clear();
+    let mut stmt = conn.prepare_cached(&return_sql())?;
+    let mut rows = stmt.query(args)?;
+    while let Some(r) = rows.next()? {
+        let at = text(r.get_ref(1)?).unwrap_or_default();
+        let (acc, first) = c.acc(r.get(0)?, at, text(r.get_ref(2)?), text(r.get_ref(3)?));
+        acc.return_count += i64::from(first);
+        acc.returns += r.get::<_, i64>(4)?;
+        acc.return_cost += r.get::<_, i64>(5)?;
     }
-    Ok(out)
+    Ok(c.finish())
 }
 
 /// Tiền theo phương thức thanh toán của hoá đơn / phiếu trả trong khoảng (không lọc danh mục).
@@ -306,7 +381,7 @@ pub fn explain_sales(
     let (lo, hi) = bounds(&q.range, clock);
     let f = q.filter.cleaned();
     let mut out = Vec::new();
-    for sql in [invoice_sql(q.group, clock), return_sql(q.group, clock)] {
+    for sql in [invoice_sql(), return_sql()] {
         let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
         let rows = stmt.query_map(
             params![lo, hi, f.shift_id, f.cashier_id, f.device_id, f.category_id],

@@ -41,11 +41,6 @@ impl ReportClock {
         }
     }
 
-    /// Modifier SQLite đổi UTC sang giờ máy, vd. `+420 minutes`.
-    pub(crate) fn modifier(&self) -> String {
-        format!("{:+} minutes", self.offset_minutes)
-    }
-
     /// Nửa đêm giờ máy của `d`, đổi sang UTC ISO mili-giây (`…Z`).
     pub(crate) fn midnight_utc(&self, d: NaiveDate) -> String {
         let local = d.and_time(NaiveTime::MIN);
@@ -154,21 +149,11 @@ impl Group {
     }
 }
 
-/// Biểu thức SQL khoá kỳ trên cột thời gian `col` (UTC ISO), theo giờ máy của `clock`:
-/// ngày `YYYY-MM-DD`, tuần là ngày thứ Hai đầu tuần, tháng `YYYY-MM`.
-pub(crate) fn period_sql(group: Group, clock: &ReportClock, col: &str) -> String {
-    let m = clock.modifier();
-    match group {
-        Group::Day => format!("date({col}, '{m}')"),
-        Group::Week => format!("date({col}, '{m}', 'weekday 0', '-6 days')"),
-        Group::Month => format!("strftime('%Y-%m', {col}, '{m}')"),
-    }
-}
-
 /// Một kỳ của báo cáo; kỳ tuần / tháng bị cắt theo `from` / `to`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Period {
-    /// Khoá kỳ như [`period_sql`]: `2026-11-03`, tuần `2026-11-02` (thứ Hai), tháng `2026-11`.
+    /// Khoá kỳ theo giờ máy: ngày `2026-11-03`, tuần là ngày thứ Hai đầu tuần `2026-11-02`,
+    /// tháng `2026-11`.
     pub key: String,
     pub start: NaiveDate,
     pub end: NaiveDate,

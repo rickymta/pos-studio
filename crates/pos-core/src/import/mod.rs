@@ -5,7 +5,7 @@
 //! `sample` sinh file dữ liệu mẫu từ CSV nhúng sẵn và nạp bằng chính `commit`.
 
 mod apply;
-mod backdate;
+pub(crate) mod backdate;
 mod export;
 mod read;
 mod sample;
@@ -16,10 +16,11 @@ use crate::db::Db;
 use crate::error::CoreError;
 
 pub use backdate::Doc;
-pub(crate) use backdate::backdate;
 pub use export::export_products_xlsx;
 pub use read::{ParsedWorkbook, parse};
-pub use sample::{load_sample, perf_xlsx, sample_xlsx};
+pub use sample::{
+    DemoSalesReport, PerfSales, demo_sales, load_sample, perf_sales, perf_xlsx, sample_xlsx,
+};
 
 /// Kích thước tối đa của file nhập (10 MB).
 pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
