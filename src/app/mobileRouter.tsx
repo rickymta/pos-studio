@@ -3,7 +3,7 @@ import type { RouteObject } from 'react-router';
 import { HomePage } from '@/features/mobile/HomePage';
 import { LookupPage } from '@/features/mobile/lookup/LookupPage';
 import { MorePage } from '@/features/mobile/MorePage';
-import { Placeholder } from '@/features/mobile/Placeholder';
+import { PhotoPage, PhotoPickPage } from '@/features/mobile/photos/PhotoPage';
 import { MobilePurchaseListPage } from '@/features/mobile/purchasing/MobilePurchaseListPage';
 import { MobilePurchasePage } from '@/features/mobile/purchasing/MobilePurchasePage';
 import { MobileStocktakeListPage } from '@/features/mobile/stocktake/MobileStocktakeListPage';
@@ -30,8 +30,8 @@ export const mobileRoutes: RouteObject[] = [
       { path: 'purchases/:id', element: <MobilePurchasePage />, handle: h(titles.purchase) },
       { path: 'stocktakes', element: <MobileStocktakeListPage />, handle: h(titles.stocktakes) },
       { path: 'stocktakes/:id', element: <MobileStocktakePage />, handle: h(titles.stocktake) },
-      { path: 'photos', element: <Placeholder />, handle: h(titles.photos) },
-      { path: 'photos/:productId', element: <Placeholder />, handle: h(titles.photos) },
+      { path: 'photos', element: <PhotoPickPage />, handle: h(titles.photos) },
+      { path: 'photos/:productId', element: <PhotoPage />, handle: h(titles.photos) },
       { path: 'more', element: <MorePage />, handle: h(titles.more) },
       { path: '*', element: <Navigate to="/" replace /> },
     ],

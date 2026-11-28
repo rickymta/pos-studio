@@ -66,7 +66,12 @@ export function stubApi(handler: Handler = () => undefined): Call[] {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input));
       const method = init?.method ?? 'GET';
-      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
+      const body =
+        typeof init?.body === 'string'
+          ? (JSON.parse(init.body) as unknown)
+          : init?.body instanceof FormData
+            ? init.body
+            : undefined;
       const call = { method, path: url.pathname, query: url.searchParams, body };
       calls.push(call);
       const out = await handler(call);
