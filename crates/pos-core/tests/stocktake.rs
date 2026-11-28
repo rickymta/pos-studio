@@ -333,6 +333,7 @@ fn uncounted_category_lines_are_skipped() {
         (list.items[0].line_count, list.items[0].counted_count),
         (3, 0)
     );
+    assert_eq!(list.items[0].scope_note, "Kiểm nước");
 
     let st = stocktake::scan(&mut e.db, &owner, &st.id, scan_product(&b, 9000)).unwrap();
     assert_eq!(st.lines.len(), 3);

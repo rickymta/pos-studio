@@ -27,6 +27,12 @@ export interface CameraScannerProps {
   hint?: string;
   /** Thẻ của mã vừa quét (quét liên tục), hiện ở cuối lớp phủ. */
   children?: ReactNode;
+  /**
+   * Bộ chống trùng dùng chung giữa các lần mở camera (vd. kiểm kho mở lại camera sau hộp chọn
+   * lô). Không truyền thì mỗi lần mở có một bộ riêng. Truyền một hàm ổn định (không đổi mỗi lần
+   * render).
+   */
+  dedupe?: (code: string) => boolean;
 }
 
 type Phase = 'starting' | 'scanning' | 'denied' | 'failed';
@@ -45,6 +51,7 @@ export function CameraScanner({
   onClose,
   hint,
   children,
+  dedupe: sharedDedupe,
 }: CameraScannerProps) {
   const [phase, setPhase] = useState<Phase>('starting');
   const [attempt, setAttempt] = useState(0);
@@ -55,7 +62,8 @@ export function CameraScanner({
     onCodeRef.current = onCode;
     onCloseRef.current = onClose;
   });
-  const [dedupe] = useState(() => createDeduper());
+  const [ownDedupe] = useState(() => createDeduper());
+  const dedupe = sharedDedupe ?? ownDedupe;
   const closedRef = useRef(false);
   /** Mục `history` đẩy lúc mở để nút Back của Android đóng lớp phủ thay vì rời trang. */
   const historyMark = useId();

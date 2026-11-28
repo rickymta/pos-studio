@@ -94,6 +94,8 @@ pub struct StocktakeSummary {
     pub id: String,
     pub code: String,
     pub status: StocktakeStatus,
+    /// Ghi chú phạm vi (điện thoại hiện trong danh sách phiếu đang kiểm).
+    pub scope_note: String,
     pub line_count: i64,
     pub counted_count: i64,
     pub created_at: String,
@@ -251,7 +253,7 @@ pub fn list(
          (SELECT COUNT(*) FROM stocktake_lines l \
           WHERE l.stocktake_id = s.id AND l.deleted_at IS NULL \
             AND l.counted_qty_milli IS NOT NULL), \
-         s.created_at, s.balanced_at \
+         s.created_at, s.balanced_at, s.scope_note \
          FROM stocktakes s \
          WHERE s.deleted_at IS NULL \
            AND (?1 IS NULL OR s.status = ?1) \
@@ -272,6 +274,7 @@ pub fn list(
                         id: r.get(0)?,
                         code: r.get(1)?,
                         status: StocktakeStatus::Counting,
+                        scope_note: r.get(7)?,
                         line_count: r.get(3)?,
                         counted_count: r.get(4)?,
                         created_at: r.get(5)?,

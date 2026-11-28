@@ -6,6 +6,8 @@ import { MorePage } from '@/features/mobile/MorePage';
 import { Placeholder } from '@/features/mobile/Placeholder';
 import { MobilePurchaseListPage } from '@/features/mobile/purchasing/MobilePurchaseListPage';
 import { MobilePurchasePage } from '@/features/mobile/purchasing/MobilePurchasePage';
+import { MobileStocktakeListPage } from '@/features/mobile/stocktake/MobileStocktakeListPage';
+import { MobileStocktakePage } from '@/features/mobile/stocktake/MobileStocktakePage';
 import { vi } from '@/locales/vi';
 import { MobileLayout } from './MobileLayout';
 import type { MobileHandle } from './MobileLayout';
@@ -26,8 +28,8 @@ export const mobileRoutes: RouteObject[] = [
       { path: 'lookup', element: <LookupPage />, handle: h(titles.lookup) },
       { path: 'purchases', element: <MobilePurchaseListPage />, handle: h(titles.purchases) },
       { path: 'purchases/:id', element: <MobilePurchasePage />, handle: h(titles.purchase) },
-      { path: 'stocktakes', element: <Placeholder />, handle: h(titles.stocktakes) },
-      { path: 'stocktakes/:id', element: <Placeholder />, handle: h(titles.stocktake) },
+      { path: 'stocktakes', element: <MobileStocktakeListPage />, handle: h(titles.stocktakes) },
+      { path: 'stocktakes/:id', element: <MobileStocktakePage />, handle: h(titles.stocktake) },
       { path: 'photos', element: <Placeholder />, handle: h(titles.photos) },
       { path: 'photos/:productId', element: <Placeholder />, handle: h(titles.photos) },
       { path: 'more', element: <MorePage />, handle: h(titles.more) },

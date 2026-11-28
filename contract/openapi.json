@@ -12743,6 +12743,7 @@
           "id",
           "code",
           "status",
+          "scope_note",
           "line_count",
           "counted_count",
           "created_at"
@@ -12770,6 +12771,9 @@
           "line_count": {
             "type": "integer",
             "format": "int64"
+          },
+          "scope_note": {
+            "type": "string"
           },
           "status": {
             "$ref": "#/components/schemas/StocktakeStatusDto"

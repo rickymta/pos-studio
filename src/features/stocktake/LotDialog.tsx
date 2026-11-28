@@ -62,7 +62,10 @@ export function LotDialog({
     else setError(t.pickError);
   }
 
-  const radioCls = 'flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-slate-50';
+  // Màn hẹp (< 640 px, điện thoại): dòng chọn lô và ô nhập cao ≥ 44 px cho cảm ứng; desktop như cũ.
+  const radioCls =
+    'flex min-h-11 cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-slate-50 sm:min-h-0';
+  const touchInput = `${inputCls} min-h-11 sm:min-h-0`;
   return (
     <Modal
       open
@@ -135,7 +138,7 @@ export function LotDialog({
                 setLotNo(e.target.value);
                 setPicked(NEW);
               }}
-              className={inputCls}
+              className={touchInput}
             />
           </Field>
           <Field label={t.expiry}>
@@ -147,7 +150,7 @@ export function LotDialog({
                 setPicked(NEW);
                 setError(null);
               }}
-              className={inputCls}
+              className={touchInput}
             />
           </Field>
         </div>

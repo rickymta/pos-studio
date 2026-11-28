@@ -3179,6 +3179,7 @@ export interface components {
       id: string;
       /** Format: int64 */
       line_count: number;
+      scope_note: string;
       status: components['schemas']['StocktakeStatusDto'];
     };
     StoreInfoDto: {

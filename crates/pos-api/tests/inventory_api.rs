@@ -721,6 +721,7 @@ async fn stocktake_dto_omits_system_qty_for_counter_role() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["items"][0]["counted_count"], 1);
+    assert_eq!(body["items"][0]["scope_note"], "Kiểm cuối ngày");
     let (status, body) = app
         .call(Method::POST, &format!("{path}/balance"), None, Some(&chu))
         .await;

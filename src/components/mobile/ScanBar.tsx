@@ -31,6 +31,8 @@ export interface ScanBarProps {
    */
   camera?: boolean;
   onCameraChange?: (open: boolean) => void;
+  /** Bộ chống trùng của camera dùng chung giữa các lần mở (xem `CameraScanner`). */
+  dedupe?: (code: string) => boolean;
 }
 
 /**
@@ -48,6 +50,7 @@ export function ScanBar({
   submitLabel,
   camera: cameraProp,
   onCameraChange,
+  dedupe,
 }: ScanBarProps) {
   const [cameraState, setCameraState] = useState(false);
   const camera = cameraProp ?? cameraState;
@@ -81,6 +84,7 @@ export function ScanBar({
         <CameraScanner
           continuous={continuous}
           hint={hint}
+          dedupe={dedupe}
           onClose={() => setCamera(false)}
           onCode={async (code) => (await onCode(code, 'camera')) ?? 'continue'}
         >
