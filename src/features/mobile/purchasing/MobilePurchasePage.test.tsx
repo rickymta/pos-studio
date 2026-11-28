@@ -1,13 +1,24 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
+import type * as Native from '@/lib/native';
 import { vi as t } from '@/locales/vi';
 import { scanFeedback } from '@/lib/scanner/feedback';
 import { useToasts } from '@/lib/toast';
 import { useConnection } from '@/stores/connection';
 import { useSession } from '@/stores/session';
+import { fakeScanner as fake } from '@/test/fakeScanner';
 import { clients, loginAs, renderMobile } from '@/test/mobile';
 import { line, order, OWNER, purchaseServer, WAREHOUSE } from './purchase.fixtures';
 
 vi.mock('@/lib/scanner/feedback', () => ({ scanFeedback: vi.fn() }));
+vi.mock(
+  '@tauri-apps/plugin-barcode-scanner',
+  async () => (await import('@/test/fakeScanner')).fakeScanner,
+);
+const camera = vi.hoisted(() => ({ on: false }));
+vi.mock('@/lib/native', async (orig) => ({
+  ...(await orig<typeof Native>()),
+  canScanCamera: () => camera.on,
+}));
 
 const p = t.mobile.purchase;
 
@@ -22,6 +33,9 @@ beforeEach(() => {
   useConnection.getState().reset();
   useToasts.setState({ items: [] });
   vi.mocked(scanFeedback).mockClear();
+  fake.reset();
+  camera.on = false;
+  window.history.replaceState({}, '', '/');
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -44,15 +58,36 @@ describe('MobilePurchasePage', () => {
     ]);
   });
 
-  it('MobilePurchasePage: quét mã lạ → toast không tìm thấy, không mở sheet', async () => {
+  it('MobilePurchasePage: quét mã lạ → báo lỗi trên trang (và trong lớp phủ camera), không mở sheet', async () => {
     loginAs(OWNER, 'chu');
     purchaseServer();
     renderMobile('/purchases/po1');
     await screen.findByText(p.noLines);
     scan('1111111111116');
-    expect(await screen.findByText(p.notFound('1111111111116'))).toBeTruthy();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(p.notFound('1111111111116'));
+    expect(alert.getAttribute('data-flash')).toBe('error');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(scanFeedback).toHaveBeenCalledWith('error');
+  });
+
+  it('camera: mã lạ → lỗi hiện trong lớp phủ, camera quét tiếp', async () => {
+    camera.on = true;
+    loginAs(OWNER, 'chu');
+    purchaseServer();
+    renderMobile('/purchases/po1');
+    await screen.findByText(p.noLines);
+    fireEvent.click(screen.getByRole('button', { name: t.scanner.camera }));
+    await vi.waitFor(() => expect(fake.scanning).toBe(true));
+    await act(async () => fake.emit('1111111111116'));
+    const overlay = document.querySelector<HTMLElement>('[data-scan-overlay]')!;
+    await vi.waitFor(() =>
+      expect(overlay.querySelector('[data-flash="error"]')?.textContent).toBe(
+        p.notFound('1111111111116'),
+      ),
+    );
+    await vi.waitFor(() => expect(fake.scanning).toBe(true));
+    expect(screen.queryByRole('dialog', { name: p.sheetTitle })).toBeNull();
   });
 
   it('MobilePurchasePage: offline → nút quét và Thêm bị khoá; sheet đang mở giữ nguyên dữ liệu', async () => {

@@ -6,6 +6,7 @@ import { RequirePermission } from '@/app/RequirePermission';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { WriteLockNote } from '@/components/ConnectionBanner';
 import { BottomSheet } from '@/components/mobile/BottomSheet';
+import { FlashCard } from '@/components/mobile/FlashCard';
 import { QtyStepper } from '@/components/mobile/QtyStepper';
 import { ScanBar } from '@/components/mobile/ScanBar';
 import type { ScanSource } from '@/components/mobile/ScanBar';
@@ -232,6 +233,8 @@ function PurchaseContent({ id }: { id: string }) {
   const [sheet, setSheet] = useState<Sheet>(null);
   const [camera, setCamera] = useState(false);
   const [seq, setSeq] = useState(0);
+  /** Lỗi của mã vừa quét: hiện cả trong lớp phủ camera, nơi toast bị ẩn (A5). */
+  const [scanError, setScanError] = useState<string | null>(null);
 
   const o = order.data;
   const isDraft = o?.status === 'draft';
@@ -252,18 +255,21 @@ function PurchaseContent({ id }: { id: string }) {
         queryKey: ['product', hit.product_id],
         queryFn: () => api.get<Product>(`/api/v1/products/${hit.product_id}`),
       });
+      setScanError(null);
       openScan({ productId: hit.product_id, unitId: hit.unit_id, fromCamera: source === 'camera' });
       return 'stop' as const;
     } catch (e) {
       scanFeedback('error');
-      if (e instanceof ApiError && e.code === 'NOT_FOUND') toast.error(t.notFound(code));
-      else toast.error(errorMessage(e));
+      setScanError(
+        e instanceof ApiError && e.code === 'NOT_FOUND' ? t.notFound(code) : errorMessage(e),
+      );
       return 'continue' as const;
     }
   }
 
   function onPick(hit: PickHit) {
     if (!isDraft || locked) return;
+    setScanError(null);
     openScan({ productId: hit.product_id, unitId: hit.unit_id, fromCamera: false });
   }
 
@@ -298,6 +304,9 @@ function PurchaseContent({ id }: { id: string }) {
             camera={camera}
             onCameraChange={setCamera}
             onCode={onCode}
+            overlay={
+              scanError ? <FlashCard flash={{ kind: 'error', text: scanError }} /> : undefined
+            }
           />
         ) : undefined
       }
@@ -332,6 +341,8 @@ function PurchaseContent({ id }: { id: string }) {
             </button>
           )}
         </section>
+
+        {isDraft && scanError && <FlashCard flash={{ kind: 'error', text: scanError }} />}
 
         {isDraft && (
           <ProductPicker

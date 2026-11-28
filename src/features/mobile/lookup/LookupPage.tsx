@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { MobilePage } from '@/app/MobileLayout';
 import { RequirePermission } from '@/app/RequirePermission';
 import { BottomSheet } from '@/components/mobile/BottomSheet';
+import { FlashCard } from '@/components/mobile/FlashCard';
 import { ScanBar } from '@/components/mobile/ScanBar';
 import { ProductPicker } from '@/components/ProductPicker';
 import type { PickHit } from '@/components/ProductPicker';
@@ -14,7 +15,6 @@ import { errorMessage } from '@/lib/api/errors';
 import { imageUrl, useApi, useBaseUrl } from '@/lib/api/hooks';
 import { formatStockQty, formatVnd } from '@/lib/format';
 import { scanFeedback } from '@/lib/scanner/feedback';
-import { toast } from '@/lib/toast';
 import { vi } from '@/locales/vi';
 import { displayUnits, lookupCode, saleUnits, stockSummary } from './lookupModel';
 
@@ -179,6 +179,11 @@ function LookupContent() {
   const qc = useQueryClient();
   const baseUrl = useBaseUrl();
   const [current, setCurrent] = useState<Current | null>(null);
+  /**
+   * Lỗi của lần tra vừa rồi (mã lạ, mã cân, lỗi mạng). Hiện ngay trên trang **và** trong lớp phủ
+   * camera (toast bị ẩn khi đang quét); thẻ hàng trước bị bỏ để không đọc nhầm giá của hàng cũ.
+   */
+  const [error, setError] = useState<string | null>(null);
   const [imageOpen, setImageOpen] = useState(false);
   const productId = current?.productId ?? '';
   // Cùng key với `lookupCode` (đã nạp sẵn) và với desktop, nên tự làm mới theo
@@ -194,22 +199,28 @@ function LookupContent() {
     enabled: current !== null,
   });
 
+  function fail(text: string) {
+    scanFeedback('error');
+    setCurrent(null);
+    setError(text);
+  }
+
   async function onCode(code: string) {
     try {
       const r = await lookupCode(api, code, qc);
       if (r.kind === 'found') {
+        setError(null);
         setCurrent({ productId: r.product.id, unitId: r.unitId });
         return;
       }
-      scanFeedback('error');
-      toast.error(r.kind === 'scale-code' ? t.scaleCode : t.notFound(code));
+      fail(r.kind === 'scale-code' ? t.scaleCode : t.notFound(code));
     } catch (e) {
-      scanFeedback('error');
-      toast.error(errorMessage(e));
+      fail(errorMessage(e));
     }
   }
 
   function onPick(hit: PickHit) {
+    setError(null);
     setCurrent({ productId: hit.product_id, unitId: hit.unit_id });
   }
 
@@ -225,14 +236,19 @@ function LookupContent() {
             return 'continue' as const;
           }}
           overlay={
-            p ? <OverlayCard product={p} lots={lots.data} unitId={current?.unitId} /> : undefined
+            error ? (
+              <FlashCard flash={{ kind: 'error', text: error }} />
+            ) : p ? (
+              <OverlayCard product={p} lots={lots.data} unitId={current?.unitId} />
+            ) : undefined
           }
         />
       }
     >
       <div className="space-y-3">
         <ProductPicker mode="lookup" size="lg" scanner={false} onPick={onPick} />
-        {current === null && <p className="px-1 text-slate-500">{t.empty}</p>}
+        {error && <FlashCard flash={{ kind: 'error', text: error }} />}
+        {current === null && !error && <p className="px-1 text-slate-500">{t.empty}</p>}
         {current !== null && !p && (
           <p className="px-1 text-slate-500">
             {product.isError ? errorMessage(product.error) : t.loading}

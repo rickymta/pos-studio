@@ -7,6 +7,8 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { WriteLockNote } from '@/components/ConnectionBanner';
 import { BottomSheet } from '@/components/mobile/BottomSheet';
 import type { ScanNext } from '@/components/mobile/CameraScanner';
+import { FlashCard } from '@/components/mobile/FlashCard';
+import type { Flash } from '@/components/mobile/FlashCard';
 import { QtyStepper } from '@/components/mobile/QtyStepper';
 import { ScanBar } from '@/components/mobile/ScanBar';
 import type { ScanSource } from '@/components/mobile/ScanBar';
@@ -60,11 +62,6 @@ interface LotPrompt {
   info: ScanInfo;
   /** Lô vừa đếm của hàng này, chọn sẵn. */
   initial?: LotChoice;
-}
-
-interface Flash {
-  kind: 'ok' | 'error';
-  text: string;
 }
 
 function lotLabel(l: StocktakeLine): string | null {
@@ -230,20 +227,6 @@ function LineCard({ line, onOpen }: { line: StocktakeLine; onOpen?: () => void }
     </button>
   ) : (
     <div className={cls}>{body}</div>
-  );
-}
-
-function FlashCard({ flash }: { flash: Flash }) {
-  return (
-    <p
-      role={flash.kind === 'error' ? 'alert' : 'status'}
-      data-flash={flash.kind}
-      className={`rounded-lg px-3 py-2 text-base font-medium ${
-        flash.kind === 'ok' ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'
-      }`}
-    >
-      {flash.text}
-    </p>
   );
 }
 

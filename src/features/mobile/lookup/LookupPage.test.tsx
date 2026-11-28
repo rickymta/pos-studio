@@ -1,13 +1,24 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
+import type * as Native from '@/lib/native';
 import { vi as t } from '@/locales/vi';
 import { useToasts } from '@/lib/toast';
 import { scanFeedback } from '@/lib/scanner/feedback';
 import { useSession } from '@/stores/session';
+import { fakeScanner as fake } from '@/test/fakeScanner';
 import { clients, json, loginAs, renderMobile, stubApi } from '@/test/mobile';
 import type { Call } from '@/test/mobile';
 import { COCA, COCA_HIT, COCA_LOTS, RICE } from './lookup.fixtures';
 
 vi.mock('@/lib/scanner/feedback', () => ({ scanFeedback: vi.fn() }));
+vi.mock(
+  '@tauri-apps/plugin-barcode-scanner',
+  async () => (await import('@/test/fakeScanner')).fakeScanner,
+);
+const camera = vi.hoisted(() => ({ on: false }));
+vi.mock('@/lib/native', async (orig) => ({
+  ...(await orig<typeof Native>()),
+  canScanCamera: () => camera.on,
+}));
 
 const l = t.mobile.lookup;
 
@@ -37,6 +48,9 @@ beforeEach(() => {
   useSession.setState(useSession.getInitialState(), true);
   useToasts.setState({ items: [] });
   vi.mocked(scanFeedback).mockClear();
+  fake.reset();
+  camera.on = false;
+  window.history.replaceState({}, '', '/');
   loginAs(['product.view']);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -79,7 +93,7 @@ describe('LookupPage', () => {
     await vi.waitFor(() => expect(card.querySelector('[data-stock]')?.textContent).toBe('1 chai'));
   });
 
-  it('LookupPage: hàng ngừng kinh doanh có nhãn; mã lạ → toast không tìm thấy, thẻ cũ giữ nguyên', async () => {
+  it('LookupPage: hàng ngừng kinh doanh có nhãn; mã lạ / mã cân → báo lỗi trên trang, bỏ thẻ cũ', async () => {
     api();
     renderMobile('/lookup');
     scan('8930000000002');
@@ -88,12 +102,39 @@ describe('LookupPage', () => {
     expect(within(card).getByText(l.noStock)).toBeTruthy();
 
     scan('1111111111111');
-    expect(await screen.findByText(l.notFound('1111111111111'))).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Gạo ST25' })).toBeTruthy();
+    expect((await screen.findByRole('alert')).textContent).toBe(l.notFound('1111111111111'));
+    // Không để thẻ (và giá) của hàng trước dưới mã vừa quét.
+    expect(screen.queryByRole('region', { name: 'Gạo ST25' })).toBeNull();
     expect(scanFeedback).toHaveBeenCalledWith('error');
 
+    scan('8930000000002');
+    await screen.findByRole('region', { name: 'Gạo ST25' });
+    expect(screen.queryByRole('alert')).toBeNull();
     scan('2000123004500');
-    expect(await screen.findByText(l.scaleCode)).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Gạo ST25' })).toBeTruthy();
+    expect((await screen.findByRole('alert')).textContent).toBe(l.scaleCode);
+    expect(screen.queryByRole('region', { name: 'Gạo ST25' })).toBeNull();
+  });
+
+  it('camera: lỗi tra cứu hiện trong lớp phủ (toast bị ẩn khi quét), thẻ gọn của hàng trước bị bỏ', async () => {
+    camera.on = true;
+    api();
+    renderMobile('/lookup');
+    fireEvent.click(await screen.findByRole('button', { name: t.scanner.camera }));
+    await vi.waitFor(() => expect(fake.scanning).toBe(true));
+    const overlay = () => document.querySelector<HTMLElement>('[data-scan-overlay]')!;
+
+    await act(async () => fake.emit('8934588012345'));
+    await vi.waitFor(() => expect(overlay().textContent).toContain('Coca-Cola'));
+    await vi.waitFor(() => expect(fake.scanning).toBe(true));
+
+    await act(async () => fake.emit('1111111111111'));
+    const flash = await vi.waitFor(() => {
+      const el = overlay().querySelector<HTMLElement>('[data-flash="error"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(flash.textContent).toBe(l.notFound('1111111111111'));
+    expect(overlay().textContent).not.toContain('Coca-Cola');
+    expect(overlay().textContent).not.toContain('230.000đ');
   });
 });
