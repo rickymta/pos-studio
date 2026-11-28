@@ -20,6 +20,24 @@ const t = vi.mobileConnect;
 type Target = { urls: string[]; storeId?: string; code?: string };
 
 /**
+ * Vì sao một địa chỉ không dùng được, xếp theo mức liên quan khi **không** địa chỉ nào dùng được:
+ * khác phiên bản (nhiều khả năng đúng máy chính, cần cập nhật) > cửa hàng khác > máy chưa thiết
+ * lập > không tới được.
+ */
+type Miss =
+  | { kind: 'incompatible'; server: string; serverApp?: string }
+  | { kind: 'other-store' }
+  | { kind: 'not-setup' }
+  | { kind: 'unreachable' };
+
+const MISS_RANK: Record<Miss['kind'], number> = {
+  incompatible: 3,
+  'other-store': 2,
+  'not-setup': 1,
+  unreachable: 0,
+};
+
+/**
  * Màn đầu tiên của điện thoại (chưa có máy chính): quét QR trên hộp "Thêm thiết bị" của máy chính,
  * hoặc nhập địa chỉ (ô này nhận cả chuỗi QR dán vào, A9). QR chỉ được nhận khi `/health` của một
  * địa chỉ trong QR trả đúng `store_id` của QR (RF4); khi đó mã 6 số được giữ trong bộ nhớ cho màn
@@ -41,20 +59,21 @@ export function MobileConnectPage({ onDone }: { onDone: () => void }) {
     setError(null);
     setIncompatible(null);
     try {
+      // Thử hết các địa chỉ của QR (máy chính có nhiều IP; một IP có thể là máy khác trong LAN)
+      // rồi mới báo lỗi liên quan nhất.
+      let miss: Miss = { kind: 'unreachable' };
+      const note = (m: Miss) => {
+        if (MISS_RANK[m.kind] > MISS_RANK[miss.kind]) miss = m;
+      };
       for (const url of target.urls) {
         const r = await checkServer(url, { timeoutMs: CHECK_TIMEOUT_MS });
-        if (r.kind === 'unreachable') continue;
-        if (r.kind === 'incompatible') {
-          setIncompatible({ target, server: r.server, serverApp: r.serverApp });
-          return;
-        }
-        if (r.kind === 'not-setup') {
-          setError(vi.connect.notSetUp);
-          return;
+        if (r.kind !== 'ok') {
+          note(r);
+          continue;
         }
         if (target.storeId !== undefined && r.health.store_id !== target.storeId) {
-          setError(t.otherStore);
-          return;
+          note({ kind: 'other-store' });
+          continue;
         }
         // Thiết bị khách phải ghép nối riêng: bỏ token cũ trong bộ nhớ.
         useSession.getState().clearDevice();
@@ -69,7 +88,18 @@ export function MobileConnectPage({ onDone }: { onDone: () => void }) {
         onDone();
         return;
       }
-      setError(t.unreachable);
+      const m = miss as Miss;
+      if (m.kind === 'incompatible') {
+        setIncompatible({ target, server: m.server, serverApp: m.serverApp });
+      } else {
+        setError(
+          m.kind === 'other-store'
+            ? t.otherStore
+            : m.kind === 'not-setup'
+              ? vi.connect.notSetUp
+              : t.unreachable,
+        );
+      }
     } finally {
       setBusy(false);
     }

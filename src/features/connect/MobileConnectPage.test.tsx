@@ -101,6 +101,35 @@ describe('MobileConnectPage', () => {
     expect(usePairDraft.getState().peek()).toBeNull();
   });
 
+  it('địa chỉ đầu tới được nhưng không đúng (cửa hàng khác / chưa thiết lập) → thử tiếp các địa chỉ còn lại', async () => {
+    const qr3 = `${QR}&u=http://172.16.0.9:47615`;
+    const asked = stubHosts({
+      '192.168.1.10:47615': () => json(200, { ...HEALTH, store_id: 'khac' }),
+      '10.0.0.5:47615': () => json(200, { ...HEALTH, setup_required: true, store_id: null }),
+      '172.16.0.9:47615': () => json(200, HEALTH),
+    });
+    const onDone = vi.fn();
+    const view = render(<MobileConnectPage onDone={onDone} />);
+    manual(qr3);
+    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+    expect(asked).toEqual(['192.168.1.10:47615', '10.0.0.5:47615', '172.16.0.9:47615']);
+    expect(native.setMode).toHaveBeenCalledWith('mobile', 'http://172.16.0.9:47615');
+    view.unmount();
+
+    // Không địa chỉ nào đúng: thử hết rồi mới báo lỗi liên quan nhất (cửa hàng khác > chưa
+    // thiết lập > không tới được), không dừng ở địa chỉ đầu.
+    native.setMode.mockClear();
+    const asked2 = stubHosts({
+      '192.168.1.10:47615': () => json(200, { ...HEALTH, setup_required: true, store_id: null }),
+      '10.0.0.5:47615': () => json(200, { ...HEALTH, store_id: 'khac' }),
+    });
+    render(<MobileConnectPage onDone={vi.fn()} />);
+    manual(qr3);
+    expect(await screen.findByText(t.mobileConnect.otherStore)).toBeTruthy();
+    expect(asked2).toEqual(['192.168.1.10:47615', '10.0.0.5:47615', '172.16.0.9:47615']);
+    expect(native.setMode).not.toHaveBeenCalled();
+  });
+
   it('MobileConnectPage: dán chuỗi posstudio://… vào ô nhập tay chạy như quét QR; IP trơn → setMode mobile', async () => {
     // Trình duyệt: không có nút camera, ô nhập tay nhận chuỗi QR.
     const asked = stubHosts({ '192.168.1.10:47615': () => json(200, HEALTH) });
