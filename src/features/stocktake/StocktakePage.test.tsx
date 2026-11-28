@@ -274,6 +274,28 @@ describe('StocktakePage', () => {
     });
   });
 
+  it('hộp chọn lô đếm mù: thiếu stocktake.balance thì không hiện tồn từng lô; có thì hiện', async () => {
+    fakeApi(stocktake([]));
+    const view = renderPage(COUNTER);
+    await screen.findByText(f.noLines);
+    scan('8934673000017');
+    let dialog = await screen.findByRole('dialog', { name: f.lotDialog.title('Sữa tươi') });
+    await within(dialog).findByRole('radio', { name: /L02/ });
+    expect(dialog.querySelector('[data-lot-qty]')).toBeNull();
+    expect(dialog.textContent).not.toMatch(/\d+ hộp/);
+    view.unmount();
+
+    renderPage(MANAGER);
+    await screen.findByText(f.noLines);
+    scan('8934673000017');
+    dialog = await screen.findByRole('dialog', { name: f.lotDialog.title('Sữa tươi') });
+    await within(dialog).findByRole('radio', { name: /L02/ });
+    expect([...dialog.querySelectorAll('[data-lot-qty]')].map((e) => e.textContent)).toEqual([
+      '4 hộp',
+      '2 hộp',
+    ]);
+  });
+
   it('sửa số đếm gửi PATCH; xoá trắng là chưa đếm', async () => {
     const calls = fakeApi(stocktake([blind(coca)]), {
       'PATCH /api/v1/stocktakes/st1/lines/l1': () => stocktake([blind(coca)]),

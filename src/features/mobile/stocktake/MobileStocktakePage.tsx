@@ -526,6 +526,7 @@ function StocktakeContent({ id }: { id: string }) {
         <LotDialog
           product={openPrompt.product}
           initial={openPrompt.initial}
+          showQty={canBalance}
           onConfirm={confirmLot}
           onClose={() => setPrompt(null)}
         />

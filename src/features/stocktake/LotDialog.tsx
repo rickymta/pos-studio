@@ -21,12 +21,18 @@ const NEW = '__new__';
 export function LotDialog({
   product,
   initial,
+  showQty,
   onConfirm,
   onClose,
 }: {
   product: Product;
   /** Lô vừa đếm của hàng này, chọn sẵn. */
   initial?: LotChoice;
+  /**
+   * Hiện tồn hệ thống của từng lô. Chỉ bật khi có `stocktake.balance`: người chỉ có
+   * `stocktake.count` đếm mù (M2), kể cả trong hộp chọn lô.
+   */
+  showQty: boolean;
   onConfirm: (c: LotChoice) => void;
   onClose: () => void;
 }) {
@@ -111,9 +117,11 @@ export function LotDialog({
                   l.expiry_date ? formatDay(l.expiry_date) : '—',
                 )}
               </span>
-              <span className="ml-auto text-slate-500">
-                {formatQty(l.qty_milli, product.base_unit)}
-              </span>
+              {showQty && (
+                <span data-lot-qty className="ml-auto text-slate-500">
+                  {formatQty(l.qty_milli, product.base_unit)}
+                </span>
+              )}
             </label>
           ))}
           <label className={radioCls}>

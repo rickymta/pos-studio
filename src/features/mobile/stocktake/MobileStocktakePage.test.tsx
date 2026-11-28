@@ -334,7 +334,10 @@ describe('MobileStocktakePage', () => {
     expect(document.documentElement.classList.contains('scanning')).toBe(false);
     expect(scans(srv)).toHaveLength(0);
 
+    // Đếm mù (thủ kho, thiếu stocktake.balance): hộp chọn lô không lộ tồn từng lô.
     fireEvent.click(await within(dialog).findByRole('radio', { name: /L01/ }));
+    expect(dialog.querySelector('[data-lot-qty]')).toBeNull();
+    expect(dialog.textContent).not.toContain('200');
     fireEvent.click(
       within(dialog).getByRole('button', { name: t.stocktake.form.lotDialog.confirm }),
     );
