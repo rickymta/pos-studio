@@ -35,6 +35,9 @@ pub struct HubConfig {
     pub revalidate_every: Duration,
     /// Gộp các lần yêu cầu kiểm lại trong khoảng này.
     pub revalidate_debounce: Duration,
+    /// Chu kỳ dọn `applied_requests` cũ hơn 7 ngày trong lúc server chạy (A10), ngoài lần dọn
+    /// khi khởi động; máy chính có thể chạy liền nhiều tuần.
+    pub prune_every: Duration,
 }
 
 impl Default for HubConfig {
@@ -46,6 +49,7 @@ impl Default for HubConfig {
             hello_timeout: Duration::from_secs(5),
             revalidate_every: Duration::from_secs(60),
             revalidate_debounce: Duration::from_millis(200),
+            prune_every: Duration::from_secs(24 * 60 * 60),
         }
     }
 }
@@ -104,6 +108,8 @@ pub struct EventHub {
     emptied: Notify,
     /// Báo khi thông tin cửa hàng đổi (quảng bá mDNS lại) hoặc hub tắt.
     store_changed: Notify,
+    /// Báo mọi bên đang chờ khi hub tắt.
+    closed: Notify,
 }
 
 impl Default for EventHub {
@@ -133,6 +139,7 @@ impl EventHub {
             wake: Notify::new(),
             emptied: Notify::new(),
             store_changed: Notify::new(),
+            closed: Notify::new(),
         }
     }
 
@@ -269,10 +276,22 @@ impl EventHub {
         drop(reg);
         self.wake.notify_one();
         self.store_changed.notify_one();
+        self.closed.notify_waiters();
     }
 
     pub fn is_closed(&self) -> bool {
         self.lock().closed
+    }
+
+    /// Chờ tới khi hub tắt (trả ngay nếu đã tắt).
+    pub async fn closed(&self) {
+        let notified = self.closed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if self.is_closed() {
+            return;
+        }
+        notified.await;
     }
 
     /// Chờ tới khi mọi kết nối đã đóng (tối đa `timeout`); `true` nếu đã trống.

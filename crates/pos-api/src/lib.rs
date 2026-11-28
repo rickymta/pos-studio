@@ -740,6 +740,8 @@ pub struct ServerHandle {
     state: AppState,
     /// Tác vụ giữ quảng bá mDNS (gỡ quảng bá khi hub tắt).
     advert: Option<tokio::task::JoinHandle<()>>,
+    /// Tác vụ dọn `applied_requests` định kỳ (dừng khi hub tắt).
+    pruner: tokio::task::JoinHandle<()>,
 }
 
 impl ServerHandle {
@@ -756,6 +758,7 @@ impl ServerHandle {
             mut task,
             state,
             advert,
+            mut pruner,
             ..
         } = self;
         state.closing.store(true, Ordering::SeqCst);
@@ -767,6 +770,9 @@ impl ServerHandle {
             && tokio::time::timeout(timeout, &mut advert).await.is_err()
         {
             advert.abort();
+        }
+        if tokio::time::timeout(timeout, &mut pruner).await.is_err() {
+            pruner.abort();
         }
         let _ = shutdown.send(());
         if tokio::time::timeout(timeout, &mut task).await.is_err() {
@@ -860,8 +866,10 @@ pub async fn serve_with_hub(
     if let Err(e) = pos_core::requests::prune_applied_requests(&mut db, now_ms()) {
         eprintln!("[pos-api] không dọn được applied_requests: {e}");
     }
+    let prune_every = hub.prune_every;
     let mut state = AppState::with_hub(db, config.data_dir, hub);
     state.dev_cors_origins = config.dev_cors_origins;
+    let pruner = start_pruning(&state, prune_every);
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     let local_addr = listener.local_addr()?;
     state.port = Some(local_addr.port());
@@ -891,6 +899,33 @@ pub async fn serve_with_hub(
         task,
         state,
         advert,
+        pruner,
+    })
+}
+
+/// Dọn `applied_requests` cũ mỗi `every` cho tới khi hub tắt (A10). Tác vụ chỉ giữ `Weak` tới
+/// DB; DB đã đóng thì bỏ qua. Lỗi chỉ ghi log (bảng chỉ dài thêm).
+fn start_pruning(state: &AppState, every: std::time::Duration) -> tokio::task::JoinHandle<()> {
+    let hub = Arc::clone(&state.hub);
+    let db = Arc::downgrade(&state.db);
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = hub.closed() => break,
+                _ = tokio::time::sleep(every) => {}
+            }
+            let Some(db) = db.upgrade() else { break };
+            let _ = tokio::task::spawn_blocking(move || {
+                let mut guard = db.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.is_closed() {
+                    return;
+                }
+                if let Err(e) = pos_core::requests::prune_applied_requests(&mut guard, now_ms()) {
+                    eprintln!("[pos-api] không dọn được applied_requests: {e}");
+                }
+            })
+            .await;
+        }
     })
 }
 

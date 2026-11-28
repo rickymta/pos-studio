@@ -82,7 +82,7 @@ pub(crate) fn claim(
 }
 
 /// Xoá các `request_id` cũ hơn 7 ngày so với `now_ms` (mili-giây Unix); trả số dòng đã xoá.
-/// `pos_api::serve` gọi một lần khi khởi động.
+/// `pos_api::serve` gọi khi khởi động và định kỳ (mặc định mỗi ngày) trong lúc chạy.
 pub fn prune_applied_requests(db: &mut Db, now_ms: i64) -> Result<usize, CoreError> {
     let cutoff = DateTime::from_timestamp_millis(now_ms.saturating_sub(RETENTION_MS))
         .ok_or_else(|| CoreError::Database(format!("thời điểm không hợp lệ: {now_ms}")))?

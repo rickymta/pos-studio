@@ -213,3 +213,64 @@ async fn shutdown_with_open_ws_is_fast() {
     assert!(tokio_tungstenite::connect_async(url).await.is_ok());
     again.shutdown_and_wait(Duration::from_secs(5)).await;
 }
+
+#[tokio::test]
+async fn applied_requests_are_pruned_periodically_and_pruner_stops_on_shutdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = pos_api::serve_with_hub(
+        ServerConfig {
+            data_dir: dir.path().to_path_buf(),
+            bind: "127.0.0.1:0".parse().unwrap(),
+            advertise: false,
+            dev_cors_origins: Vec::new(),
+        },
+        pos_api::hub::HubConfig {
+            prune_every: Duration::from_millis(50),
+            ..pos_api::hub::HubConfig::default()
+        },
+    )
+    .await
+    .unwrap();
+    let db = server.db_for_test();
+    // Ghi sau lần dọn lúc khởi động: một id quá 7 ngày, một id mới.
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    db.lock()
+        .unwrap()
+        .conn()
+        .execute(
+            "INSERT INTO applied_requests(id, kind, doc_id, created_at) VALUES \
+             ('0b6f5f3e-8c3a-4f7e-9d2a-1c4e5f6a7b8c', 'stocktake.scan', 'st1', '2020-01-01T00:00:00.000Z'), \
+             ('1b6f5f3e-8c3a-4f7e-9d2a-1c4e5f6a7b8c', 'stocktake.scan', 'st1', ?1)",
+            [&now],
+        )
+        .unwrap();
+    let ids = || -> Vec<String> {
+        let guard = db.lock().unwrap();
+        let mut stmt = guard
+            .conn()
+            .prepare("SELECT id FROM applied_requests ORDER BY id")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ids().len() == 2 {
+        assert!(Instant::now() < deadline, "applied_requests chưa được dọn");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        ids(),
+        vec!["1b6f5f3e-8c3a-4f7e-9d2a-1c4e5f6a7b8c".to_string()]
+    );
+
+    // Tác vụ dọn dừng theo hub: tắt server không phải chờ hết `timeout`.
+    let started = Instant::now();
+    server.shutdown_and_wait(Duration::from_secs(5)).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+}
