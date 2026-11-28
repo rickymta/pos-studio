@@ -4,6 +4,8 @@ import { HomePage } from '@/features/mobile/HomePage';
 import { LookupPage } from '@/features/mobile/lookup/LookupPage';
 import { MorePage } from '@/features/mobile/MorePage';
 import { Placeholder } from '@/features/mobile/Placeholder';
+import { MobilePurchaseListPage } from '@/features/mobile/purchasing/MobilePurchaseListPage';
+import { MobilePurchasePage } from '@/features/mobile/purchasing/MobilePurchasePage';
 import { vi } from '@/locales/vi';
 import { MobileLayout } from './MobileLayout';
 import type { MobileHandle } from './MobileLayout';
@@ -22,8 +24,8 @@ export const mobileRoutes: RouteObject[] = [
     children: [
       { index: true, element: <HomePage />, handle: h(titles.home) },
       { path: 'lookup', element: <LookupPage />, handle: h(titles.lookup) },
-      { path: 'purchases', element: <Placeholder />, handle: h(titles.purchases) },
-      { path: 'purchases/:id', element: <Placeholder />, handle: h(titles.purchase) },
+      { path: 'purchases', element: <MobilePurchaseListPage />, handle: h(titles.purchases) },
+      { path: 'purchases/:id', element: <MobilePurchasePage />, handle: h(titles.purchase) },
       { path: 'stocktakes', element: <Placeholder />, handle: h(titles.stocktakes) },
       { path: 'stocktakes/:id', element: <Placeholder />, handle: h(titles.stocktake) },
       { path: 'photos', element: <Placeholder />, handle: h(titles.photos) },

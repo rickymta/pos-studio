@@ -25,6 +25,12 @@ export interface ScanBarProps {
   placeholder?: string;
   /** Chữ trên nút gửi của ô nhập tay (mặc định "Thêm"). */
   submitLabel?: string;
+  /**
+   * Điều khiển lớp phủ camera từ bên ngoài (vd. mở lại camera sau khi thêm hàng, "Quét tiếp").
+   * Không truyền thì ScanBar tự giữ trạng thái.
+   */
+  camera?: boolean;
+  onCameraChange?: (open: boolean) => void;
 }
 
 /**
@@ -40,8 +46,15 @@ export function ScanBar({
   overlay,
   placeholder,
   submitLabel,
+  camera: cameraProp,
+  onCameraChange,
 }: ScanBarProps) {
-  const [camera, setCamera] = useState(false);
+  const [cameraState, setCameraState] = useState(false);
+  const camera = cameraProp ?? cameraState;
+  const setCamera = (open: boolean) => {
+    setCameraState(open);
+    onCameraChange?.(open);
+  };
   useBarcodeScanner((code) => void onCode(code, 'keyboard'), { enabled: !disabled && !camera });
 
   return (
