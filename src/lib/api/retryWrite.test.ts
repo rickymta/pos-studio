@@ -43,4 +43,27 @@ describe('sendWithRetry', () => {
     const echo = vi.fn<(id: string) => Promise<string>>((id) => Promise.resolve(id));
     expect(await sendWithRetry(echo)).not.toBe(await sendWithRetry(echo));
   });
+
+  it('đã có NETWORK_ERROR thì lỗi sau (OFFLINE, 401, 503, 4xx) đều là WRITE_UNCERTAIN, không gửi thêm', async () => {
+    const sleep = vi.fn(() => Promise.resolve());
+    for (const later of [
+      new ApiError('OFFLINE', 'mất kết nối', 0),
+      new ApiError('UNAUTHORIZED', 'hết phiên', 401),
+      new ApiError('SERVER_SHUTTING_DOWN', 'đang tắt', 503),
+      new ApiError('VALIDATION_FAILED', 'sai', 400, {
+        field: 'status',
+        reason: 'phiếu kiểm kho không còn ở trạng thái đang đếm',
+      }),
+      new Error('lạ'),
+    ]) {
+      const run = vi
+        .fn<(id: string) => Promise<void>>()
+        .mockRejectedValueOnce(net())
+        .mockRejectedValueOnce(later);
+      const err = await sendWithRetry(run, { sleep }).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: 'WRITE_UNCERTAIN', status: 0 });
+      expect((err as ApiError).details).toEqual({ cause: later });
+      expect(run).toHaveBeenCalledTimes(2);
+    }
+  });
 });

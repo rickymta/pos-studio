@@ -18,8 +18,14 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 /**
  * Gửi một lệnh ghi cộng dồn (quét kiểm kho, quét / thêm dòng nhập) an toàn khi Wi-Fi chập chờn
  * (RF2): `request_id` sinh **một lần** cho mọi lần gửi, nên máy chính chỉ ghi một lần. Chỉ gửi lại
- * khi `NETWORK_ERROR` (không biết request đã tới chưa); `OFFLINE` (chưa gửi) và lỗi máy chính trả
- * về (`status > 0`) ném ngay. Hết lượt → `ApiError(WRITE_UNCERTAIN)`, bên gọi nên tải lại chứng từ.
+ * khi `NETWORK_ERROR` (không biết request đã tới chưa); ở lần gửi **đầu**, `OFFLINE` (chưa gửi) và
+ * lỗi máy chính trả về (`status > 0`) ném nguyên. Hết lượt → `ApiError(WRITE_UNCERTAIN)`, bên gọi
+ * nên tải lại chứng từ.
+ *
+ * Một khi đã có lần `NETWORK_ERROR`, mọi lỗi sau đó cũng là `WRITE_UNCERTAIN`: lần đầu có thể đã
+ * ghi, còn lỗi sau (`OFFLINE` của khoá ghi, 401, 503 đang tắt, hay 4xx vì phiếu vừa bị cân bằng /
+ * hoàn thành — máy chính kiểm trạng thái phiếu **trước** khi xét `request_id`) không cho biết gì về
+ * lần đầu. Báo "chưa lưu" lúc đó thì người dùng làm lại với id mới → đếm / gộp hai lần.
  */
 export async function sendWithRetry<T>(
   run: (requestId: string) => Promise<T>,
@@ -32,11 +38,18 @@ export async function sendWithRetry<T>(
     try {
       return await run(requestId);
     } catch (e) {
-      if (!(e instanceof ApiError) || e.code !== 'NETWORK_ERROR') throw e;
-      if (attempt >= delays.length) {
-        throw new ApiError(WRITE_UNCERTAIN, vi.error.WRITE_UNCERTAIN, 0);
+      const network = e instanceof ApiError && e.code === 'NETWORK_ERROR';
+      if (!network) {
+        // Lần trước (attempt > 0) đã lỗi mạng: chưa rõ kết quả, bất kể lỗi lần này là gì.
+        if (attempt > 0) throw uncertain(e);
+        throw e;
       }
+      if (attempt >= delays.length) throw uncertain(e);
       await sleep(delays[attempt]!);
     }
   }
+}
+
+function uncertain(cause: unknown): ApiError {
+  return new ApiError(WRITE_UNCERTAIN, vi.error.WRITE_UNCERTAIN, 0, { cause });
 }
