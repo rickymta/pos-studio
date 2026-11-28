@@ -2,13 +2,17 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use pos_core::catalog::DEFAULT_PAGE_LIMIT;
+use pos_core::catalog::barcodes;
 use pos_core::catalog::products;
 use pos_core::catalog::search::{self, ProductQuery};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
 use crate::AppState;
-use crate::dto::{BarcodeHitDto, ProductDto, ProductPage, ProductRequest};
+use crate::dto::{
+    AssignInternalDto, BarcodeHitDto, InternalBarcodeDto, ProductDto, ProductPage, ProductRequest,
+    UnitIdsRequest,
+};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, ApiQuery, Auth};
 
@@ -204,4 +208,56 @@ pub async fn barcode(
         .db(move |db| search::lookup_barcode(db, &actor, &code))
         .await?;
     hit.map(|h| Json(h.into())).ok_or_else(ApiError::not_found)
+}
+
+/// Cấp một mã vạch nội bộ EAN-13 (tiền tố `internal_prefix`, mặc định `29`, rời mã cân), **chỉ
+/// giữ chỗ** cho form hàng đang sửa: mã được gắn khi lưu hàng. Cần `product.edit`. Cài đặt có
+/// tiền tố nội bộ trùng mã cân thì 400 field `scale.prefixes`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/barcodes/internal/next",
+    tag = "catalog",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    responses(
+        (status = 200, body = InternalBarcodeDto),
+        (status = 400, body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+    )
+)]
+pub async fn next_internal_barcode(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+) -> Result<Json<InternalBarcodeDto>, ApiError> {
+    let barcode = state
+        .db(move |db| barcodes::next_internal(db, &actor))
+        .await?;
+    Ok(Json(InternalBarcodeDto { barcode }))
+}
+
+/// Gán mã vạch nội bộ cho các đơn vị chưa có mã (một giao dịch, tối đa 500). Cần `product.edit`
+/// (không cần `product.edit_price`). Đơn vị đã có mã, của hàng cân, đã xoá hoặc không tồn tại bị
+/// bỏ qua kèm lý do. Cài đặt có tiền tố nội bộ trùng mã cân thì 400 field `scale.prefixes`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/barcodes/internal",
+    tag = "catalog",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    request_body = UnitIdsRequest,
+    responses(
+        (status = 200, body = AssignInternalDto),
+        (status = 400, body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+    )
+)]
+pub async fn assign_internal_barcodes(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+    ApiJson(req): ApiJson<UnitIdsRequest>,
+) -> Result<Json<AssignInternalDto>, ApiError> {
+    let (assigned, skipped) = state
+        .db(move |db| barcodes::assign_internal(db, &actor, &req.unit_ids))
+        .await?;
+    Ok(Json(AssignInternalDto::new(assigned, skipped)))
 }

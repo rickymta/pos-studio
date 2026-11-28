@@ -58,6 +58,48 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/barcodes/internal': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Gán mã vạch nội bộ cho các đơn vị chưa có mã (một giao dịch, tối đa 500). Cần `product.edit`
+     *     (không cần `product.edit_price`). Đơn vị đã có mã, của hàng cân, đã xoá hoặc không tồn tại bị
+     *     bỏ qua kèm lý do. Cài đặt có tiền tố nội bộ trùng mã cân thì 400 field `scale.prefixes`.
+     */
+    post: operations['assign_internal_barcodes'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/barcodes/internal/next': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cấp một mã vạch nội bộ EAN-13 (tiền tố `internal_prefix`, mặc định `29`, rời mã cân), **chỉ
+     *     giữ chỗ** cho form hàng đang sửa: mã được gắn khi lưu hàng. Cần `product.edit`. Cài đặt có
+     *     tiền tố nội bộ trùng mã cân thì 400 field `scale.prefixes`.
+     */
+    post: operations['next_internal_barcode'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/barcodes/{code}': {
     parameters: {
       query?: never;
@@ -649,6 +691,26 @@ export interface paths {
     get: operations['receipt'];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/labels/items': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Dữ liệu tem của các đơn vị tính theo **đúng thứ tự gửi** (id lạ / đã xoá bị bỏ qua, tối đa
+     *     500): tên hàng, đơn vị, giá bán, mã vạch đầu tiên (`null` khi chưa có). Cần `product.view`.
+     */
+    post: operations['items'];
     delete?: never;
     options?: never;
     head?: never;
@@ -1919,6 +1981,15 @@ export interface components {
        */
       unit_price?: number | null;
     };
+    AssignInternalDto: {
+      assigned: components['schemas']['AssignedBarcodeDto'][];
+      skipped: components['schemas']['SkippedUnitDto'][];
+    };
+    AssignedBarcodeDto: {
+      barcode: string;
+      product_id: string;
+      unit_id: string;
+    };
     BalanceMismatchDto: {
       /** Format: int64 */
       actual_qty_milli: number;
@@ -2489,6 +2560,10 @@ export interface components {
       /** Format: int64 */
       sort: number;
     };
+    /** @description Một mã vạch nội bộ EAN-13 vừa cấp (chỉ giữ chỗ, chưa gắn vào hàng). */
+    InternalBarcodeDto: {
+      barcode: string;
+    };
     InventorySettingsDto: {
       block_expired_sale: boolean;
       /**
@@ -2628,6 +2703,24 @@ export interface components {
       status: components['schemas']['InvoiceStatusDto'];
       /** Format: int64 */
       total: number;
+    };
+    /** @description Dữ liệu in tem của một đơn vị tính. */
+    LabelItemDto: {
+      /** @description Hàng đang kinh doanh. */
+      active: boolean;
+      /** @description Mã vạch đầu tiên (theo thứ tự tạo) của đơn vị; `null` khi chưa có. */
+      barcode?: string | null;
+      /** Format: int64 */
+      factor_milli: number;
+      for_sale: boolean;
+      is_weighed: boolean;
+      product_id: string;
+      product_name: string;
+      /** Format: int64 */
+      sale_price: number;
+      sku: string;
+      unit_id: string;
+      unit_name: string;
     };
     LedgerEntryDto: {
       /**
@@ -3464,6 +3557,11 @@ export interface components {
     SalesSettingsDto: {
       /** @description Cho phép bán vượt tồn (người bán còn cần quyền `sale.sell_out_of_stock`). */
       allow_sell_beyond_stock: boolean;
+      /**
+       * @description Tiền tố mã vạch nội bộ (2 chữ số, bắt đầu bằng 2; mặc định `29`), không được trùng tiền
+       *     tố mã cân. Không gửi thì là `29`.
+       */
+      internal_prefix: string;
       receipt: components['schemas']['ReceiptSettingsDto'];
       scale: components['schemas']['ScaleSettingsDto'];
       vietqr?: null | components['schemas']['VietQrSettingsDto'];
@@ -3703,6 +3801,11 @@ export interface components {
     };
     /** @enum {string} */
     SizeParam: 'full' | 'thumb';
+    SkippedUnitDto: {
+      /** @description Lý do (hiện nguyên văn): đã có mã vạch, hàng cân, đã xoá, không tìm thấy. */
+      reason: string;
+      unit_id: string;
+    };
     StockPage: {
       items: components['schemas']['StockRowDto'][];
       /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
@@ -3833,6 +3936,10 @@ export interface components {
        */
       factor_milli: number;
       name: string;
+    };
+    /** @description Danh sách id đơn vị tính, tối đa 500. */
+    UnitIdsRequest: {
+      unit_ids: string[];
     };
     /** @description Vắng `parent_id` thì giữ nguyên; `parent_id: null` đưa danh mục về gốc. */
     UpdateCategoryRequest: {
@@ -4100,6 +4207,96 @@ export interface operations {
         };
       };
       401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  assign_internal_barcodes: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UnitIdsRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AssignInternalDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  next_internal_barcode: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['InternalBarcodeDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -5942,6 +6139,53 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  items: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UnitIdsRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LabelItemDto'][];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
         headers: {
           [name: string]: unknown;
         };

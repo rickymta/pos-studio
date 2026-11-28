@@ -9,6 +9,7 @@ export interface SalesForm {
   allowBeyondStock: boolean;
   scaleEnabled: boolean;
   prefixes: string;
+  internalPrefix: string;
   pluLen: string;
   valueKind: ScaleValueKind;
   decimals: string;
@@ -28,6 +29,7 @@ export function formFromSettings(s: SalesSettings): SalesForm {
     allowBeyondStock: s.allow_sell_beyond_stock,
     scaleEnabled: s.scale.enabled,
     prefixes: s.scale.prefixes.join(', '),
+    internalPrefix: s.internal_prefix,
     pluLen: String(s.scale.plu_len),
     valueKind: s.scale.value_kind,
     decimals: String(s.scale.value_decimals),
@@ -79,6 +81,8 @@ export function validateSales(
   t: {
     prefixes: string;
     prefixesEmpty: string;
+    internalPrefix: string;
+    internalOverlap: (prefix: string) => string;
     pluLen: string;
     decimals: string;
     bin: string;
@@ -92,6 +96,11 @@ export function validateSales(
   if (prefixes.some((p) => !/^2\d$/.test(p)) || new Set(prefixes).size !== prefixes.length)
     errors['scale.prefixes'] = t.prefixes;
   else if (f.scaleEnabled && prefixes.length === 0) errors['scale.prefixes'] = t.prefixesEmpty;
+  // Tiền tố mã nội bộ rời mọi tiền tố mã cân, kể cả khi mã cân đang tắt (như máy chính).
+  const internalPrefix = f.internalPrefix.trim();
+  if (!/^2\d$/.test(internalPrefix)) errors['internal_prefix'] = t.internalPrefix;
+  else if (!errors['scale.prefixes'] && prefixes.includes(internalPrefix))
+    errors['scale.prefixes'] = t.internalOverlap(internalPrefix);
   const pluLen = intIn(f.pluLen, 4, 6);
   if (pluLen === null) errors['scale.plu_len'] = t.pluLen;
   const decimals = intIn(f.decimals, 0, 3);
@@ -122,6 +131,7 @@ export function validateSales(
         value_kind: f.valueKind,
         value_decimals: decimals,
       },
+      internal_prefix: internalPrefix,
       vietqr: hasQr ? { bank_bin: bin, account_no: accountNo, account_name: accountName } : null,
       receipt: {
         footer,

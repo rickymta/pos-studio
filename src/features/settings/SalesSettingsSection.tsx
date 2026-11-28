@@ -181,6 +181,18 @@ export function SalesSettingsSection({ initial }: { initial: SalesSettings }) {
             className={cls('scale.prefixes')}
           />
         </Field>
+        <Field
+          label={t.scale.internalPrefix}
+          error={err('internal_prefix')}
+          hint={t.scale.internalPrefixHint}
+        >
+          <input
+            inputMode="numeric"
+            value={form.internalPrefix}
+            onChange={(e) => set('internalPrefix', e.target.value)}
+            className={cls('internal_prefix', 'w-24')}
+          />
+        </Field>
         <div className="grid grid-cols-3 gap-3">
           <Field label={t.scale.pluLen} error={err('scale.plu_len')}>
             <input

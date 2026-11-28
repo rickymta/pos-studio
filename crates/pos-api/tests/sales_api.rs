@@ -36,7 +36,8 @@ async fn sales_settings_endpoints() {
     assert_eq!(body["allow_sell_beyond_stock"], true);
     assert_eq!(body["scale"]["plu_len"], 5);
     assert_eq!(body["scale"]["value_kind"], "weight");
-    assert_eq!(body["scale"]["prefixes"].as_array().unwrap().len(), 10);
+    assert_eq!(body["scale"]["prefixes"].as_array().unwrap().len(), 9);
+    assert_eq!(body["internal_prefix"], "29");
     assert_eq!(body["vietqr"], serde_json::Value::Null);
     assert_eq!(body["receipt"]["show_barcode"], true);
 
@@ -78,11 +79,14 @@ async fn sales_settings_endpoints() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body, settings_body(4));
+    // Không gửi `internal_prefix` (client cũ): giữ mặc định `29`.
+    let mut expected = settings_body(4);
+    expected["internal_prefix"] = json!("29");
+    assert_eq!(body, expected);
     let (_, body) = app
         .call(Method::GET, "/api/v1/settings/sales", None, Some(&ngan))
         .await;
-    assert_eq!(body, settings_body(4));
+    assert_eq!(body, expected);
 }
 
 #[tokio::test]

@@ -273,6 +273,9 @@ impl Modify for SecuritySchemes {
         routes::products::update,
         routes::products::delete,
         routes::products::barcode,
+        routes::products::next_internal_barcode,
+        routes::products::assign_internal_barcodes,
+        routes::labels::items,
         routes::images::upload,
         routes::images::delete,
         routes::images::reorder,
@@ -406,6 +409,12 @@ impl Modify for SecuritySchemes {
         dto::ProductListItemDto,
         dto::ProductPage,
         dto::BarcodeHitDto,
+        dto::InternalBarcodeDto,
+        dto::UnitIdsRequest,
+        dto::AssignedBarcodeDto,
+        dto::SkippedUnitDto,
+        dto::AssignInternalDto,
+        dto::LabelItemDto,
         dto::ProductUnitRequest,
         dto::ProductRequest,
         dto::UploadImageRequest,
@@ -613,8 +622,9 @@ async fn not_found() -> ApiError {
 pub fn build_router(state: AppState) -> Router {
     use routes::{
         auth, cash_entries, categories, customers, devices, events, health, images, imports,
-        industries, invoices, products, purchase_returns, purchases, reports, roles, sale_returns,
-        sales, setup, shifts, stock, stocktakes, store, supplier_debt, suppliers, users,
+        industries, invoices, labels, products, purchase_returns, purchases, reports, roles,
+        sale_returns, sales, setup, shifts, stock, stocktakes, store, supplier_debt, suppliers,
+        users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -709,6 +719,15 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/images/{image_id}", get(images::get))
         .route("/api/v1/barcodes/{code}", get(products::barcode))
+        .route(
+            "/api/v1/barcodes/internal",
+            post(products::assign_internal_barcodes),
+        )
+        .route(
+            "/api/v1/barcodes/internal/next",
+            post(products::next_internal_barcode),
+        )
+        .route("/api/v1/labels/items", post(labels::items))
         .route("/api/v1/stock", get(stock::list))
         .route("/api/v1/stock/expiring", get(stock::expiring))
         .route("/api/v1/stock/verify", get(stock::verify))

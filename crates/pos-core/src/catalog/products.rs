@@ -488,7 +488,7 @@ fn insert_unit(
     Ok(())
 }
 
-fn insert_barcode(
+pub(crate) fn insert_barcode(
     ctx: &WriteCtx,
     product_id: &str,
     unit_id: &str,

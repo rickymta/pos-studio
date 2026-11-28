@@ -149,6 +149,132 @@
         ]
       }
     },
+    "/api/v1/barcodes/internal": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Gán mã vạch nội bộ cho các đơn vị chưa có mã (một giao dịch, tối đa 500). Cần `product.edit`\n(không cần `product.edit_price`). Đơn vị đã có mã, của hàng cân, đã xoá hoặc không tồn tại bị\nbỏ qua kèm lý do. Cài đặt có tiền tố nội bộ trùng mã cân thì 400 field `scale.prefixes`.",
+        "operationId": "assign_internal_barcodes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnitIdsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignInternalDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/barcodes/internal/next": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Cấp một mã vạch nội bộ EAN-13 (tiền tố `internal_prefix`, mặc định `29`, rời mã cân), **chỉ\ngiữ chỗ** cho form hàng đang sửa: mã được gắn khi lưu hàng. Cần `product.edit`. Cài đặt có\ntiền tố nội bộ trùng mã cân thì 400 field `scale.prefixes`.",
+        "operationId": "next_internal_barcode",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalBarcodeDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/barcodes/{code}": {
       "get": {
         "tags": [
@@ -2900,6 +3026,77 @@
             }
           },
           "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/items": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Dữ liệu tem của các đơn vị tính theo **đúng thứ tự gửi** (id lạ / đã xoá bị bỏ qua, tối đa\n500): tên hàng, đơn vị, giá bán, mã vạch đầu tiên (`null` khi chưa có). Cần `product.view`.",
+        "operationId": "items",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnitIdsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LabelItemDto"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
             "description": "",
             "content": {
               "application/json": {
@@ -9572,6 +9769,46 @@
           }
         }
       },
+      "AssignInternalDto": {
+        "type": "object",
+        "required": [
+          "assigned",
+          "skipped"
+        ],
+        "properties": {
+          "assigned": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssignedBarcodeDto"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkippedUnitDto"
+            }
+          }
+        }
+      },
+      "AssignedBarcodeDto": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "unit_id",
+          "barcode"
+        ],
+        "properties": {
+          "barcode": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "unit_id": {
+            "type": "string"
+          }
+        }
+      },
       "BalanceMismatchDto": {
         "type": "object",
         "required": [
@@ -11163,6 +11400,18 @@
           }
         }
       },
+      "InternalBarcodeDto": {
+        "type": "object",
+        "description": "Một mã vạch nội bộ EAN-13 vừa cấp (chỉ giữ chỗ, chưa gắn vào hàng).",
+        "required": [
+          "barcode"
+        ],
+        "properties": {
+          "barcode": {
+            "type": "string"
+          }
+        }
+      },
       "InventorySettingsDto": {
         "type": "object",
         "required": [
@@ -11543,6 +11792,64 @@
           "total": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "LabelItemDto": {
+        "type": "object",
+        "description": "Dữ liệu in tem của một đơn vị tính.",
+        "required": [
+          "product_id",
+          "unit_id",
+          "sku",
+          "product_name",
+          "unit_name",
+          "factor_milli",
+          "sale_price",
+          "is_weighed",
+          "active",
+          "for_sale"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Hàng đang kinh doanh."
+          },
+          "barcode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Mã vạch đầu tiên (theo thứ tự tạo) của đơn vị; `null` khi chưa có."
+          },
+          "factor_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "for_sale": {
+            "type": "boolean"
+          },
+          "is_weighed": {
+            "type": "boolean"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": "string"
+          },
+          "sale_price": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "unit_id": {
+            "type": "string"
+          },
+          "unit_name": {
+            "type": "string"
           }
         }
       },
@@ -14111,12 +14418,17 @@
         "required": [
           "allow_sell_beyond_stock",
           "scale",
+          "internal_prefix",
           "receipt"
         ],
         "properties": {
           "allow_sell_beyond_stock": {
             "type": "boolean",
             "description": "Cho phép bán vượt tồn (người bán còn cần quyền `sale.sell_out_of_stock`)."
+          },
+          "internal_prefix": {
+            "type": "string",
+            "description": "Tiền tố mã vạch nội bộ (2 chữ số, bắt đầu bằng 2; mặc định `29`), không được trùng tiền\ntố mã cân. Không gửi thì là `29`."
           },
           "receipt": {
             "$ref": "#/components/schemas/ReceiptSettingsDto"
@@ -14701,6 +15013,22 @@
           "thumb"
         ]
       },
+      "SkippedUnitDto": {
+        "type": "object",
+        "required": [
+          "unit_id",
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Lý do (hiện nguyên văn): đã có mã vạch, hàng cân, đã xoá, không tìm thấy."
+          },
+          "unit_id": {
+            "type": "string"
+          }
+        }
+      },
       "StockPage": {
         "type": "object",
         "required": [
@@ -15117,6 +15445,21 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "UnitIdsRequest": {
+        "type": "object",
+        "description": "Danh sách id đơn vị tính, tối đa 500.",
+        "required": [
+          "unit_ids"
+        ],
+        "properties": {
+          "unit_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

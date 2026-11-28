@@ -1,4 +1,4 @@
-import { Plus, Trash2, X } from 'lucide-react';
+import { Barcode, Plus, Trash2, X } from 'lucide-react';
 import { Checkbox, RadioGroup } from 'radix-ui';
 import { useState } from 'react';
 import { MilliInput, MoneyInput } from '@/components/NumberInputs';
@@ -35,6 +35,13 @@ interface UnitsEditorProps {
   restricted: boolean;
   /** Ô mã vạch nào đang được focus (để máy quét nhập vào đúng đơn vị). */
   onBarcodeFocus: (key: string | null) => void;
+  /**
+   * Cấp mã vạch nội bộ cho đơn vị chưa có mã (M6). Vắng = ẩn nút "Tạo mã nội bộ" (thiếu
+   * `product.edit`, hoặc hàng cân — dùng tem của cân).
+   */
+  onGenerateBarcode?: (key: string) => void;
+  /** Key của đơn vị đang chờ cấp mã nội bộ. */
+  generatingKey?: string | null;
 }
 
 const cell = 'px-2 py-2 align-top';
@@ -121,6 +128,8 @@ export function UnitsEditor({
   canViewCost,
   restricted,
   onBarcodeFocus,
+  onGenerateBarcode,
+  generatingKey = null,
 }: UnitsEditorProps) {
   const patch = (key: string, p: Partial<UnitDraft>) =>
     onChange(units.map((u) => (u.key === key ? { ...u, ...p } : u)));
@@ -275,6 +284,18 @@ export function UnitsEditor({
                       onChange={(codes) => patch(u.key, { barcodes: codes })}
                       onFocusChange={(f) => onBarcodeFocus(f ? u.key : null)}
                     />
+                    {onGenerateBarcode && u.barcodes.length === 0 && (
+                      <button
+                        type="button"
+                        title={t.generateInternalHint}
+                        disabled={generatingKey !== null}
+                        onClick={() => onGenerateBarcode(u.key)}
+                        className="mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-blue-700 hover:bg-blue-50 disabled:opacity-40"
+                      >
+                        <Barcode size={12} />
+                        {t.generateInternal}
+                      </button>
+                    )}
                     {errors[`${u.key}.barcodes`] && (
                       <p role="alert" className="mt-1 text-red-600">
                         {errors[`${u.key}.barcodes`]}

@@ -11,6 +11,7 @@ use pos_core::cash::book::{CashBook, CashBookEntry};
 use pos_core::cash::shifts::{Shift, ShiftSummary};
 use pos_core::cash::{CashEntry, CashSource, PayMethod};
 use pos_core::catalog::Page;
+use pos_core::catalog::barcodes::{Assigned, LabelItem, Skipped};
 use pos_core::catalog::categories::Category;
 use pos_core::catalog::customers::Customer;
 use pos_core::catalog::industries::Industry;
@@ -1000,6 +1001,98 @@ impl From<BarcodeHit> for BarcodeHitDto {
             sale_price: h.sale_price,
             product_name: h.product_name,
             primary_image_id: h.primary_image_id,
+        }
+    }
+}
+
+// ===== Mã vạch nội bộ, dữ liệu tem (M6) =====
+
+/// Một mã vạch nội bộ EAN-13 vừa cấp (chỉ giữ chỗ, chưa gắn vào hàng).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InternalBarcodeDto {
+    pub barcode: String,
+}
+
+/// Danh sách id đơn vị tính, tối đa 500.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UnitIdsRequest {
+    pub unit_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AssignedBarcodeDto {
+    pub product_id: String,
+    pub unit_id: String,
+    pub barcode: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SkippedUnitDto {
+    pub unit_id: String,
+    /// Lý do (hiện nguyên văn): đã có mã vạch, hàng cân, đã xoá, không tìm thấy.
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AssignInternalDto {
+    pub assigned: Vec<AssignedBarcodeDto>,
+    pub skipped: Vec<SkippedUnitDto>,
+}
+
+impl AssignInternalDto {
+    pub fn new(assigned: Vec<Assigned>, skipped: Vec<Skipped>) -> AssignInternalDto {
+        AssignInternalDto {
+            assigned: assigned
+                .into_iter()
+                .map(|a| AssignedBarcodeDto {
+                    product_id: a.product_id,
+                    unit_id: a.unit_id,
+                    barcode: a.barcode,
+                })
+                .collect(),
+            skipped: skipped
+                .into_iter()
+                .map(|s| SkippedUnitDto {
+                    unit_id: s.unit_id,
+                    reason: s.reason,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Dữ liệu in tem của một đơn vị tính.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LabelItemDto {
+    pub product_id: String,
+    pub unit_id: String,
+    pub sku: String,
+    pub product_name: String,
+    pub unit_name: String,
+    pub factor_milli: i64,
+    pub sale_price: i64,
+    /// Mã vạch đầu tiên (theo thứ tự tạo) của đơn vị; `null` khi chưa có.
+    pub barcode: Option<String>,
+    pub is_weighed: bool,
+    /// Hàng đang kinh doanh.
+    pub active: bool,
+    pub for_sale: bool,
+}
+
+impl From<LabelItem> for LabelItemDto {
+    fn from(i: LabelItem) -> Self {
+        LabelItemDto {
+            product_id: i.product_id,
+            unit_id: i.unit_id,
+            sku: i.sku,
+            product_name: i.product_name,
+            unit_name: i.unit_name,
+            factor_milli: i.factor_milli,
+            sale_price: i.sale_price,
+            barcode: i.barcode,
+            is_weighed: i.is_weighed,
+            active: i.active,
+            for_sale: i.for_sale,
         }
     }
 }
@@ -2463,9 +2556,18 @@ pub struct SalesSettingsDto {
     /// Cho phép bán vượt tồn (người bán còn cần quyền `sale.sell_out_of_stock`).
     pub allow_sell_beyond_stock: bool,
     pub scale: ScaleSettingsDto,
+    /// Tiền tố mã vạch nội bộ (2 chữ số, bắt đầu bằng 2; mặc định `29`), không được trùng tiền
+    /// tố mã cân. Không gửi thì là `29`.
+    #[serde(default = "default_internal_prefix")]
+    #[schema(required = true)]
+    pub internal_prefix: String,
     /// Không có = chưa cấu hình VietQR.
     pub vietqr: Option<VietQrSettingsDto>,
     pub receipt: ReceiptSettingsDto,
+}
+
+fn default_internal_prefix() -> String {
+    pos_core::sales::settings::DEFAULT_INTERNAL_PREFIX.to_string()
 }
 
 impl From<SalesSettings> for SalesSettingsDto {
@@ -2482,6 +2584,7 @@ impl From<SalesSettings> for SalesSettingsDto {
                 },
                 value_decimals: s.scale.value_decimals,
             },
+            internal_prefix: s.internal_prefix,
             vietqr: s.vietqr.map(|q| VietQrSettingsDto {
                 bank_bin: q.bank_bin,
                 account_no: q.account_no,
@@ -2510,6 +2613,7 @@ impl From<SalesSettingsDto> for SalesSettings {
                 },
                 value_decimals: s.scale.value_decimals,
             },
+            internal_prefix: s.internal_prefix,
             vietqr: s.vietqr.map(|q| VietQrSettings {
                 bank_bin: q.bank_bin,
                 account_no: q.account_no,

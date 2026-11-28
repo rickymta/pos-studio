@@ -490,8 +490,11 @@ export const vi = {
       scale: {
         title: 'Mã cân',
         enabled: 'Đọc mã cân trên tem cân điện tử',
-        prefixes: 'Tiền tố',
+        prefixes: 'Tiền tố mã cân',
         prefixesHint: 'Cách nhau bằng dấu phẩy, mỗi tiền tố 2 chữ số bắt đầu bằng 2 (vd. 20, 21)',
+        internalPrefix: 'Tiền tố mã nội bộ',
+        internalPrefixHint:
+          'Mã vạch nội bộ (tạo cho hàng chưa có mã để in tem) bắt đầu bằng tiền tố này; không được trùng tiền tố của mã cân, kể cả khi đang tắt mã cân',
         pluLen: 'Độ dài mã PLU',
         valueKind: 'Phần giá trị là',
         valueKinds: { weight: 'Khối lượng (kg)', price: 'Thành tiền (đ)' },
@@ -508,6 +511,8 @@ export const vi = {
         errors: {
           prefixes: 'Mỗi tiền tố gồm đúng 2 chữ số và bắt đầu bằng 2, không lặp',
           prefixesEmpty: 'Bật mã cân thì cần ít nhất một tiền tố',
+          internalPrefix: 'Tiền tố mã nội bộ gồm đúng 2 chữ số và bắt đầu bằng 2',
+          internalOverlap: (p: string) => `Tiền tố ${p} đang dành cho mã nội bộ`,
           pluLen: 'Mã PLU dài từ 4 đến 6 chữ số',
           decimals: 'Số chữ số thập phân từ 0 đến 3',
         },
@@ -1501,6 +1506,9 @@ export const vi = {
       priceLocked: 'Cần quyền sửa giá bán',
       duplicateBarcode: (name: string) => `Mã đang dùng cho ${name}`,
       openProduct: 'Mở hàng hoá đó',
+      generateInternal: 'Tạo mã nội bộ',
+      generateInternalHint:
+        'Cấp một mã vạch nội bộ EAN-13 cho đơn vị chưa có mã (để in tem); mã được gắn khi bấm Lưu',
       errors: {
         needOne: 'Cần ít nhất một đơn vị tính',
         name: 'Tên đơn vị dài 1–20 ký tự',

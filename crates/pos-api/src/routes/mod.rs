@@ -11,6 +11,7 @@ pub mod images;
 pub mod imports;
 pub mod industries;
 pub mod invoices;
+pub mod labels;
 pub mod products;
 pub mod purchase_returns;
 pub mod purchases;

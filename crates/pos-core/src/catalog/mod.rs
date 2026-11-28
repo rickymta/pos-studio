@@ -1,5 +1,6 @@
 //! Danh mục: ngành hàng, danh mục, hàng hoá, nhà cung cấp, khách hàng.
 
+pub mod barcodes;
 pub mod categories;
 pub mod customers;
 pub mod images;

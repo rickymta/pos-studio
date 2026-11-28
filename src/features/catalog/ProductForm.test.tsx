@@ -62,6 +62,8 @@ function fakeApi(onPut?: () => Response) {
   const f = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const method = init?.method ?? 'GET';
+    if (url.pathname === '/api/v1/barcodes/internal/next' && method === 'POST')
+      return Promise.resolve(json(200, { barcode: '2900000000017' }));
     if (url.pathname === '/api/v1/products/p1' && method === 'GET')
       return Promise.resolve(json(200, product));
     if (url.pathname === '/api/v1/products/p1' && method === 'PUT')
@@ -171,6 +173,38 @@ describe('ProductForm', () => {
     expect(dels.map((c) => c.hasAttribute('disabled'))).toEqual([true, false, false]);
     const prices = screen.getAllByLabelText(t.catalog.units.salePrice) as HTMLInputElement[];
     expect(prices.every((p) => !p.disabled)).toBe(true);
+  });
+
+  it('Tạo mã nội bộ: điền mã từ /barcodes/internal/next vào đơn vị chưa có mã, chưa lưu tới khi bấm Lưu', async () => {
+    useSession.setState({ permissions: ['product.view', 'product.edit', 'product.edit_price'] });
+    const f = fakeApi();
+    renderForm();
+    const user = await openUnitsTab();
+    // Chỉ đơn vị chưa có mã (thùng) mới có nút.
+    const buttons = screen.getAllByRole('button', { name: t.catalog.units.generateInternal });
+    expect(buttons).toHaveLength(1);
+    await user.click(buttons[0]!);
+    expect(await screen.findByText('2900000000017')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: t.catalog.units.generateInternal })).toBeNull();
+    const methods = () => f.mock.calls.map(([, init]) => init?.method ?? 'GET');
+    expect(methods()).not.toContain('PUT');
+
+    await user.click(screen.getByRole('button', { name: t.common.save }));
+    await waitFor(() => expect(methods()).toContain('PUT'));
+    const put = f.mock.calls.find(([, init]) => init?.method === 'PUT')!;
+    const body = JSON.parse(String(put[1]!.body)) as {
+      units: { id?: string; barcodes: string[] }[];
+    };
+    expect(body.units.find((u) => u.id === 'u2')!.barcodes).toEqual(['2900000000017']);
+    expect(body.units.find((u) => u.id === 'u1')!.barcodes).toEqual(['8935049500469']);
+  });
+
+  it('ẩn nút Tạo mã nội bộ khi thiếu product.edit', async () => {
+    useSession.setState({ permissions: ['product.view'] });
+    fakeApi();
+    renderForm();
+    await openUnitsTab();
+    expect(screen.queryByRole('button', { name: t.catalog.units.generateInternal })).toBeNull();
   });
 
   it("hiện 'Mã đang dùng cho Coca lon' khi server trả DUPLICATE_BARCODE", async () => {

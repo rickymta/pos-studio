@@ -15,11 +15,12 @@ const DEFAULTS: SalesSettings = {
   allow_sell_beyond_stock: true,
   scale: {
     enabled: true,
-    prefixes: ['20', '21', '22', '23', '24', '25', '26', '27', '28', '29'],
+    prefixes: ['20', '21', '22', '23', '24', '25', '26', '27', '28'],
     plu_len: 5,
     value_kind: 'weight',
     value_decimals: 3,
   },
+  internal_prefix: '29',
   vietqr: null,
   receipt: { footer: '', show_barcode: true, show_transfer_qr: false },
 };
@@ -114,6 +115,7 @@ describe('SalesSettingsSection', () => {
     expect(put.body).toEqual({
       allow_sell_beyond_stock: false,
       scale: { ...DEFAULTS.scale, plu_len: 6 },
+      internal_prefix: '29',
       vietqr: { bank_bin: '970436', account_no: '0071000123456', account_name: 'NGUYEN VAN DUC' },
       receipt: { footer: '', show_barcode: true, show_transfer_qr: true },
     });
@@ -151,6 +153,48 @@ describe('SalesSettingsSection', () => {
     expect(within(form).getByLabelText(s.scale.prefixes, { exact: false }).className).toContain(
       'border-red-500',
     );
+  });
+
+  it('ô tiền tố mã nội bộ: lỗi scale.prefixes hiện nguyên văn ở ô tiền tố mã cân', async () => {
+    const calls = fakeApi({
+      putError: {
+        code: 'VALIDATION_FAILED',
+        message: 'Dữ liệu không hợp lệ',
+        details: { field: 'scale.prefixes', reason: 'tiền tố 27 đang dành cho mã nội bộ' },
+      },
+    });
+    const form = renderSection();
+    const user = userEvent.setup();
+    const internal = within(form).getByLabelText(s.scale.internalPrefix, { exact: false });
+    expect((internal as HTMLInputElement).value).toBe('29');
+    const prefixes = within(form).getByLabelText(s.scale.prefixes, { exact: false });
+
+    // Kiểm ở máy khách: tiền tố sai dạng báo trên ô mã nội bộ; trùng mã cân báo trên ô mã cân.
+    await user.clear(internal);
+    await user.type(internal, '19');
+    await user.click(within(form).getByRole('button', { name: t.common.save }));
+    expect(within(form).getByRole('alert').textContent).toBe(s.scale.errors.internalPrefix);
+    expect(internal.className).toContain('border-red-500');
+    await user.clear(internal);
+    await user.type(internal, '28');
+    await user.click(within(form).getByRole('button', { name: t.common.save }));
+    expect(within(form).getByRole('alert').textContent).toBe(s.scale.errors.internalOverlap('28'));
+    expect(prefixes.className).toContain('border-red-500');
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+
+    // Lỗi của máy chính hiện nguyên văn ở ô tiền tố mã cân; DTO gửi đúng tiền tố nội bộ.
+    await user.clear(internal);
+    await user.type(internal, '27');
+    await user.clear(prefixes);
+    await user.type(prefixes, '20, 21');
+    await user.click(within(form).getByRole('button', { name: t.common.save }));
+    expect((await within(form).findByRole('alert')).textContent).toBe(
+      'tiền tố 27 đang dành cho mã nội bộ',
+    );
+    expect(prefixes.className).toContain('border-red-500');
+    const put = calls.find((c) => c.method === 'PUT')!;
+    expect((put.body as SalesSettings).internal_prefix).toBe('27');
+    expect((put.body as SalesSettings).scale.prefixes).toEqual(['20', '21']);
   });
 
   it('ô thử mã cân đọc theo cài đặt đang nhập; Tra trên máy chính gọi /sales/lookup', async () => {

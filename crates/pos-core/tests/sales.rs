@@ -62,7 +62,7 @@ fn sales_settings_defaults_validation_audit() {
         d.scale,
         ScaleSettings {
             enabled: true,
-            prefixes: (20..=29).map(|n| n.to_string()).collect(),
+            prefixes: (20..=28).map(|n| n.to_string()).collect(),
             plu_len: 5,
             value_kind: ScaleValueKind::Weight,
             value_decimals: 3,
@@ -156,6 +156,7 @@ fn sales_settings_defaults_validation_audit() {
             value_kind: ScaleValueKind::Price,
             value_decimals: 0,
         },
+        internal_prefix: "29".into(),
         vietqr: Some(VietQrSettings {
             account_name: " nguyen  van a ".into(),
             ..vietqr()

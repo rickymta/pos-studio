@@ -10,7 +10,7 @@ import { btnPrimary, btnSecondary, inputCls, inputErrCls } from '@/components/st
 import { LedgerTab } from '@/features/stock/LedgerTab';
 import { LotsTab } from '@/features/stock/LotsTab';
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
-import { ApiError } from '@/lib/api/errors';
+import { ApiError, reasonMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { toast } from '@/lib/toast';
 import { vi } from '@/locales/vi';
@@ -181,6 +181,27 @@ function ProductFormBody({
     setDraft((d) => ({ ...d, units }));
     setDuplicate(null);
     clearServerError('units');
+  }
+
+  // Mã nội bộ chỉ được giữ chỗ ở máy chính; nó vào hàng khi bấm Lưu như mã nhập tay.
+  const [generatingKey, setGeneratingKey] = useState<string | null>(null);
+  async function generateBarcode(key: string) {
+    setGeneratingKey(key);
+    try {
+      const { barcode } = await api.post<{ barcode: string }>('/api/v1/barcodes/internal/next');
+      setDraft((d) => ({
+        ...d,
+        units: d.units.map((u) =>
+          u.key === key && u.barcodes.length === 0 ? { ...u, barcodes: [barcode] } : u,
+        ),
+      }));
+      setDuplicate(null);
+      clearServerError('units');
+    } catch (e) {
+      toast.error(reasonMessage(e));
+    } finally {
+      setGeneratingKey(null);
+    }
   }
 
   // Máy quét chỉ nhận khi con trỏ đang ở một ô mã vạch.
@@ -430,6 +451,8 @@ function ProductFormBody({
                 canViewCost={canViewCost}
                 restricted={restricted}
                 onBarcodeFocus={setFocusedUnit}
+                onGenerateBarcode={canEdit && !draft.is_weighed ? generateBarcode : undefined}
+                generatingKey={generatingKey}
               />
             </fieldset>
           </Tabs.Content>

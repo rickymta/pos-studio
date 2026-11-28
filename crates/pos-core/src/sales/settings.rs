@@ -1,4 +1,5 @@
-//! Cài đặt bán hàng, lưu ở `settings` khoá `sales`: bán vượt tồn, mã cân, VietQR, hoá đơn in.
+//! Cài đặt bán hàng, lưu ở `settings` khoá `sales`: bán vượt tồn, mã cân, tiền tố mã nội bộ,
+//! VietQR, hoá đơn in.
 //!
 //! `block_expired_sale` vẫn nằm ở cài đặt kho (`inventory::settings`).
 
@@ -13,6 +14,13 @@ use crate::error::CoreError;
 use crate::ids::new_id;
 
 const KEY: &str = "sales";
+
+/// Tiền tố mặc định của mã vạch nội bộ (T15); mã cân mặc định dùng 20–28.
+pub const DEFAULT_INTERNAL_PREFIX: &str = "29";
+
+fn default_internal_prefix() -> String {
+    DEFAULT_INTERNAL_PREFIX.to_string()
+}
 
 /// Phần giá trị trên tem cân là khối lượng hay thành tiền.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,7 +48,8 @@ impl Default for ScaleSettings {
     fn default() -> Self {
         ScaleSettings {
             enabled: true,
-            prefixes: (20..=29).map(|n| n.to_string()).collect(),
+            // `29` dành cho mã nội bộ ([`DEFAULT_INTERNAL_PREFIX`]).
+            prefixes: (20..=28).map(|n| n.to_string()).collect(),
             plu_len: 5,
             value_kind: ScaleValueKind::Weight,
             value_decimals: 3,
@@ -83,6 +92,10 @@ pub struct SalesSettings {
     /// Cho phép bán vượt tồn (còn cần quyền `sale.sell_out_of_stock`), mặc định bật.
     pub allow_sell_beyond_stock: bool,
     pub scale: ScaleSettings,
+    /// Tiền tố (2 chữ số, bắt đầu bằng `2`) của mã vạch nội bộ EAN-13; không được nằm trong
+    /// `scale.prefixes` (kể cả khi mã cân đang tắt).
+    #[serde(default = "default_internal_prefix")]
+    pub internal_prefix: String,
     /// `None` = chưa cấu hình VietQR.
     pub vietqr: Option<VietQrSettings>,
     pub receipt: ReceiptSettings,
@@ -93,6 +106,7 @@ impl Default for SalesSettings {
         SalesSettings {
             allow_sell_beyond_stock: true,
             scale: ScaleSettings::default(),
+            internal_prefix: default_internal_prefix(),
             vietqr: None,
             receipt: ReceiptSettings::default(),
         }
@@ -130,6 +144,29 @@ fn validate_scale(s: &ScaleSettings) -> Result<(), CoreError> {
         return Err(CoreError::validation(
             "scale.value_decimals",
             "số chữ số thập phân từ 0 đến 3",
+        ));
+    }
+    Ok(())
+}
+
+fn valid_internal_prefix(p: &str) -> bool {
+    p.len() == 2 && p.starts_with('2') && p.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Tiền tố mã nội bộ đúng dạng (field `internal_prefix`) và không trùng tiền tố mã cân (field
+/// `scale.prefixes`), kể cả khi mã cân đang tắt (bật lại sẽ trùng). Kiểm khi lưu cài đặt và khi
+/// cấp mã nội bộ; cài đặt đã lưu từ trước (có `29` trong mã cân) không bị sửa tự động.
+pub(crate) fn check_internal_prefix(s: &SalesSettings) -> Result<(), CoreError> {
+    if !valid_internal_prefix(&s.internal_prefix) {
+        return Err(CoreError::validation(
+            "internal_prefix",
+            "tiền tố mã nội bộ gồm đúng 2 chữ số và bắt đầu bằng 2",
+        ));
+    }
+    if s.scale.prefixes.contains(&s.internal_prefix) {
+        return Err(CoreError::validation(
+            "scale.prefixes",
+            &format!("tiền tố {} đang dành cho mã nội bộ", s.internal_prefix),
         ));
     }
     Ok(())
@@ -186,6 +223,8 @@ fn normalize(mut s: SalesSettings) -> Result<SalesSettings, CoreError> {
         .map(|p| p.trim().to_string())
         .collect();
     validate_scale(&s.scale)?;
+    s.internal_prefix = s.internal_prefix.trim().to_string();
+    check_internal_prefix(&s)?;
     if let Some(q) = &mut s.vietqr {
         q.bank_bin = q.bank_bin.trim().to_string();
         q.account_no = q.account_no.trim().to_ascii_uppercase();
@@ -220,6 +259,11 @@ fn from_json(v: &Value) -> SalesSettings {
             .and_then(Value::as_bool)
             .unwrap_or(d.allow_sell_beyond_stock),
         scale: section(v, "scale", validate_scale).unwrap_or(d.scale),
+        internal_prefix: v
+            .get("internal_prefix")
+            .and_then(Value::as_str)
+            .filter(|p| valid_internal_prefix(p))
+            .map_or(d.internal_prefix, str::to_string),
         vietqr: section(v, "vietqr", validate_vietqr),
         receipt: section(v, "receipt", validate_receipt).unwrap_or(d.receipt),
     }
