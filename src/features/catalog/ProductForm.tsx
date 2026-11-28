@@ -453,6 +453,14 @@ function ProductFormBody({
                 onBarcodeFocus={setFocusedUnit}
                 onGenerateBarcode={canEdit && !draft.is_weighed ? generateBarcode : undefined}
                 generatingKey={generatingKey}
+                onPrintLabel={
+                  product && !draft.is_weighed
+                    ? (unitId) =>
+                        attemptLeave(() => {
+                          window.location.hash = `#/labels?unit=${encodeURIComponent(unitId)}`;
+                        })
+                    : undefined
+                }
               />
             </fieldset>
           </Tabs.Content>

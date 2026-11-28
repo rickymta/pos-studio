@@ -265,3 +265,26 @@ export function listPrinters(): Promise<string[]> {
 export function receiptPreview(receipt: ReceiptData, paper: Paper): Promise<string> {
   return printCommand<string>('receipt_preview', { receipt, paper });
 }
+
+// ===== In trang qua hộp thoại in của hệ điều hành (tem, phiếu A4) =====
+
+/** Có hộp thoại in trang không: trình duyệt và vỏ desktop; điện thoại thì không (A1). */
+export function canPrintPage(): boolean {
+  const p = currentPlatform();
+  return p === 'browser' || p === 'desktop';
+}
+
+/**
+ * Mở hộp thoại in cho trang hiện tại (T17): vỏ desktop gọi lệnh `print_page`
+ * (`Webview::print()`: WebView2 chạy `window.print()`, macOS mở hộp in của WKWebView vốn bỏ qua
+ * `window.print()`); trình duyệt gọi `window.print()`; vỏ Android không in (nút in bị ẩn, ở đây
+ * không làm gì).
+ */
+export function printPage(): Promise<void> {
+  if (!isTauri()) {
+    window.print();
+    return Promise.resolve();
+  }
+  if (!canPrint()) return Promise.resolve();
+  return invoke<void>('print_page');
+}

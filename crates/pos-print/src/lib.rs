@@ -39,6 +39,7 @@ use std::io::Cursor;
 use base64::Engine;
 use image::GrayImage;
 
+pub use barcode::{code128_modules, ean8_modules, ean13_modules};
 pub use escpos::{DRAWER_KICK, drawer_job, escpos_raster, print_job};
 pub use font::{font_has_glyph, render_text_line};
 pub use receipt::{Paper, ReceiptData, ReceiptLine, render, render_test_page};

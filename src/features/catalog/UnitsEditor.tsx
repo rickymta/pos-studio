@@ -1,4 +1,4 @@
-import { Barcode, Plus, Trash2, X } from 'lucide-react';
+import { Barcode, Plus, Printer, Trash2, X } from 'lucide-react';
 import { Checkbox, RadioGroup } from 'radix-ui';
 import { useState } from 'react';
 import { MilliInput, MoneyInput } from '@/components/NumberInputs';
@@ -42,6 +42,11 @@ interface UnitsEditorProps {
   onGenerateBarcode?: (key: string) => void;
   /** Key của đơn vị đang chờ cấp mã nội bộ. */
   generatingKey?: string | null;
+  /**
+   * Mở trang In tem cho một đơn vị đã lưu (M6). Vắng = ẩn liên kết "In tem" (hàng cân, hàng
+   * chưa lưu). Là liên kết nên vẫn bấm được khi bảng bị khoá vì thiếu `product.edit`.
+   */
+  onPrintLabel?: (unitId: string) => void;
 }
 
 const cell = 'px-2 py-2 align-top';
@@ -130,6 +135,7 @@ export function UnitsEditor({
   onBarcodeFocus,
   onGenerateBarcode,
   generatingKey = null,
+  onPrintLabel,
 }: UnitsEditorProps) {
   const patch = (key: string, p: Partial<UnitDraft>) =>
     onChange(units.map((u) => (u.key === key ? { ...u, ...p } : u)));
@@ -295,6 +301,20 @@ export function UnitsEditor({
                         <Barcode size={12} />
                         {t.generateInternal}
                       </button>
+                    )}
+                    {onPrintLabel && u.id && (
+                      <a
+                        href={`#/labels?unit=${encodeURIComponent(u.id)}`}
+                        title={vi.labels.printUnitLabel}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onPrintLabel(u.id!);
+                        }}
+                        className="mt-1 ml-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-blue-700 hover:bg-blue-50"
+                      >
+                        <Printer size={12} />
+                        {vi.labels.printLabels}
+                      </a>
                     )}
                     {errors[`${u.key}.barcodes`] && (
                       <p role="alert" className="mt-1 text-red-600">

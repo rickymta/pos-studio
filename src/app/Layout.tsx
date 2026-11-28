@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import {
+  Barcode,
   BookOpen,
   ClipboardCheck,
   Clock,
@@ -62,6 +63,7 @@ const items: { to: string; label: string; icon: typeof Package; perm: string | s
   },
   { to: '/stocktakes', label: vi.nav.stocktakes, icon: ClipboardCheck, perm: 'stocktake.count' },
   { to: '/stock', label: vi.nav.stock, icon: Warehouse, perm: 'product.view' },
+  { to: '/labels', label: vi.nav.labels, icon: Barcode, perm: 'product.view' },
   { to: '/import', label: vi.nav.import, icon: FileSpreadsheet, perm: 'product.import' },
   { to: '/users', label: vi.nav.users, icon: Users, perm: 'system.users' },
   { to: '/roles', label: vi.nav.roles, icon: ShieldCheck, perm: 'system.users' },

@@ -51,3 +51,14 @@ pub async fn list_printers() -> Vec<String> {
 pub async fn receipt_preview(receipt: ReceiptData, paper: Paper) -> Result<String, String> {
     blocking(move || pos_print::receipt_preview(&receipt, paper)).await
 }
+
+/// Mở hộp thoại in của hệ điều hành cho trang đang hiện (tem mã vạch, phiếu A4; T17):
+/// `Webview::print()` — WebView2 chạy `window.print()`, macOS mở hộp in của WKWebView (vốn bỏ
+/// qua `window.print()`), Linux hộp in GTK. Lệnh đồng bộ nên chạy trên luồng chính như webview
+/// đòi hỏi; trên Windows lệnh trả về ngay, hộp thoại hiện sau đó.
+#[tauri::command]
+pub fn print_page(webview: tauri::Webview) -> Result<(), String> {
+    webview
+        .print()
+        .map_err(|_| PrintError::Failed(String::new()).code().to_string())
+}

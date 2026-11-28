@@ -201,7 +201,7 @@ fn device_hostname() -> String {
     )
 }
 
-/// Desktop: đủ 13 lệnh của M4 (server nhúng, mDNS, in).
+/// Desktop: 13 lệnh của M4 (server nhúng, mDNS, in hoá đơn) và `print_page` (hộp thoại in, M6).
 #[cfg(desktop)]
 fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
@@ -218,6 +218,7 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         printing::open_cash_drawer,
         printing::list_printers,
         printing::receipt_preview,
+        printing::print_page,
     ]
 }
 

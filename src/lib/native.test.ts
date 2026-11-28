@@ -19,7 +19,9 @@ import {
   isClientMode,
   listPrinters,
   openCashDrawer,
+  printPage,
   printReceipt,
+  canPrintPage,
   printTest,
   receiptPreview,
   rediscoverServer,
@@ -260,5 +262,49 @@ describe('kết nối (trình duyệt, N15)', () => {
     await deviceHostname();
     expect(tauri.invoke).toHaveBeenLastCalledWith('device_hostname');
     expect(localStorage.length).toBe(0);
+  });
+});
+
+describe('in trang (hộp thoại hệ điều hành, RF7)', () => {
+  beforeEach(() => {
+    tauri.isTauri.mockReset();
+    tauri.invoke.mockReset();
+    tauri.invoke.mockResolvedValue(undefined);
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('printPage: desktop gọi invoke print_page; trình duyệt gọi window.print; android không gọi gì', async () => {
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+
+    // Trình duyệt.
+    tauri.isTauri.mockReturnValue(false);
+    expect(canPrintPage()).toBe(true);
+    await printPage();
+    expect(print).toHaveBeenCalledTimes(1);
+    expect(tauri.invoke).not.toHaveBeenCalled();
+
+    // Vỏ desktop.
+    tauri.isTauri.mockReturnValue(true);
+    tauri.invoke.mockResolvedValueOnce({ mode: 'main', base_url: 'http://x', platform: 'desktop' });
+    await getConnection();
+    tauri.invoke.mockClear();
+    expect(canPrintPage()).toBe(true);
+    await printPage();
+    expect(tauri.invoke.mock.calls).toEqual([['print_page']]);
+    expect(print).toHaveBeenCalledTimes(1);
+
+    // Vỏ Android: không in.
+    tauri.invoke.mockResolvedValueOnce({
+      mode: 'mobile',
+      base_url: 'http://x',
+      platform: 'android',
+    });
+    await getConnection();
+    tauri.invoke.mockClear();
+    expect(canPrintPage()).toBe(false);
+    await printPage();
+    expect(tauri.invoke).not.toHaveBeenCalled();
+    expect(print).toHaveBeenCalledTimes(1);
+    print.mockRestore();
   });
 });

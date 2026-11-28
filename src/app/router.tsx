@@ -7,6 +7,7 @@ import { SuppliersPage } from '@/features/catalog/SuppliersPage';
 import { CustomersPage } from '@/features/customers/CustomersPage';
 import { DevicesPage } from '@/features/devices/DevicesPage';
 import { ImportPage } from '@/features/import/ImportPage';
+import { LabelsPage } from '@/features/labels/LabelsPage';
 import { PosPage } from '@/features/pos/PosPage';
 import { PurchaseFormPage } from '@/features/purchasing/PurchaseFormPage';
 import { PurchaseListPage } from '@/features/purchasing/PurchaseListPage';
@@ -62,6 +63,7 @@ export function createAppRouter() {
         { path: 'stocktakes', element: <StocktakeListPage /> },
         { path: 'stocktakes/:id', element: <StocktakePage /> },
         { path: 'stock', element: <StockPage /> },
+        { path: 'labels', element: <LabelsPage /> },
         { path: 'import', element: <ImportPage /> },
         { path: 'users', element: <UsersPage /> },
         { path: 'roles', element: <RolesPage /> },

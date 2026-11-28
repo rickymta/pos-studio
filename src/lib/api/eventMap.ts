@@ -2,7 +2,8 @@
 // màn hình tự gọi lại API theo quyền của mình. Làm mới theo cả loại (không lọc theo id).
 import type { EventKind, ServerEvent } from './events';
 
-const PRODUCT = ['products', 'product', 'product-picker', 'barcode'];
+// `label-items`: dữ liệu tem (tên, giá, mã vạch của đơn vị).
+const PRODUCT = ['products', 'product', 'product-picker', 'barcode', 'label-items'];
 const SETTINGS = ['sales-settings', 'inventory-settings', 'store-settings', 'vietqr', 'health'];
 
 /**

@@ -42,3 +42,34 @@ html.scanning [data-scan-overlay],
 html.scanning [data-scan-overlay] * {
   visibility: visible;
 }
+
+/* In qua hộp thoại của hệ điều hành (T17): `printDocument` dựng nội dung vào `#print-root` (con
+   trực tiếp của body); khi in chỉ vùng này hiện ra, khổ giấy theo `@page` của mẫu. */
+#print-root {
+  display: none;
+}
+
+@media print {
+  html,
+  body {
+    height: auto !important;
+    background: #fff !important;
+  }
+
+  body > :not(#print-root) {
+    display: none !important;
+  }
+
+  #print-root {
+    display: block;
+  }
+
+  #print-root .print-page {
+    break-after: page;
+    break-inside: avoid;
+  }
+
+  #print-root .print-page:last-child {
+    break-after: auto;
+  }
+}

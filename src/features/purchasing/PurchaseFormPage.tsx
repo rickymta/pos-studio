@@ -1,5 +1,5 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Trash2, Undo2 } from 'lucide-react';
+import { ArrowLeft, Barcode, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { RequirePermission } from '@/app/RequirePermission';
@@ -109,6 +109,7 @@ function PurchaseFormContent({ id }: { id: string }) {
   const canEditCost = useSession((s) => s.can('purchase.edit_cost'));
   const canComplete = useSession((s) => s.can('purchase.complete'));
   const canReturn = useSession((s) => s.can('purchase.return'));
+  const canLabels = useSession((s) => s.can('product.view'));
   const key = ['purchase', id];
   const base = `/api/v1/purchases/${id}`;
 
@@ -408,6 +409,16 @@ function PurchaseFormContent({ id }: { id: string }) {
           {t.createdBy(o.created_by_name ?? '', formatDate(o.created_at))}
         </span>
         <span className="mr-auto text-slate-400">{isDraft && (saving ? t.saving : t.saved)}</span>
+        {o.status === 'completed' && canLabels && (
+          <button
+            type="button"
+            onClick={() => void navigate(`/labels?purchase=${encodeURIComponent(o.id)}`)}
+            className={`${btnSecondary} inline-flex items-center gap-1`}
+          >
+            <Barcode size={14} />
+            {vi.labels.printLabels}
+          </button>
+        )}
         {o.status === 'completed' && canReturn && (
           <button
             type="button"
