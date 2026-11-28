@@ -507,6 +507,7 @@ fn round_up(x: i64, step: i64) -> i64 {
 /// 15–40 hoá đơn từ hàng có sẵn (có lốc / thùng, giảm giá dòng và cả đơn, chuyển khoản, ghi nợ
 /// khách), cứ 3 ngày 1 phiếu trả, 1 hoá đơn huỷ ở ngày giữa đợt, chốt ca 21:30; cứ 7 ngày nhập bổ
 /// sung hàng sắp hết (ghi nợ NCC đầu tiên). Ca hôm nay để mở và chỉ có hoá đơn tới giờ hiện tại.
+/// Tồn đầu kỳ và nợ đầu kỳ đã nhập từ Excel được lùi về 18:00 hôm trước ngày đầu tiên.
 ///
 /// Chỉ chủ cửa hàng (`PERMISSION_DENIED` `system.settings`), `days` trong `1..=365` (field
 /// `days`), cửa hàng phải có hàng (field `catalog`) và chưa có hoá đơn (field `sales`).
@@ -565,6 +566,23 @@ pub fn demo_sales(
         ..DemoSalesReport::default()
     };
     let first = today - Duration::days(i64::from(days) - 1);
+    // Tồn đầu kỳ / nợ đầu kỳ của lần nhập Excel (`load_sample`) ghi "bây giờ": lùi về tối hôm
+    // trước ngày bán đầu tiên, để xuất nhập tồn và công nợ của các ngày mẫu có số đầu kỳ đúng.
+    let opening_at = local_utc(first - Duration::days(1), 18 * 60);
+    let batches: Vec<String> = {
+        let mut stmt = db.conn().prepare(
+            "SELECT ref_id FROM stock_ledger WHERE ref_type = 'import' AND ref_id IS NOT NULL \
+             UNION SELECT ref_id FROM customer_debt_ledger \
+               WHERE ref_type = 'import' AND ref_id IS NOT NULL \
+             UNION SELECT ref_id FROM supplier_debt_ledger \
+               WHERE ref_type = 'import' AND ref_id IS NOT NULL",
+        )?;
+        stmt.query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?
+    };
+    for batch in &batches {
+        backdate(db.conn(), Doc::Import, batch, &opening_at)?;
+    }
     let cancel_day = days / 2;
     for idx in 0..days {
         let day = first + Duration::days(i64::from(idx));

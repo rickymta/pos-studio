@@ -23,6 +23,9 @@ pub enum Doc {
     /// `id` phiếu chi (`cash_entries`) của lần trả nợ NCC.
     SupplierPayment,
     Shift,
+    /// `ref_id` (lô nhập) của một lần nhập Excel: bút toán tồn đầu kỳ, nợ đầu kỳ khách / NCC,
+    /// cùng lô / tồn theo lô / giá vốn của các hàng có tồn đầu kỳ trong lần nhập đó.
+    Import,
 }
 
 /// `(bảng, điều kiện theo ?1 = id, cột thời gian thêm)` của mọi dòng thuộc chứng từ.
@@ -129,6 +132,34 @@ fn targets(doc: Doc) -> &'static [(&'static str, &'static str, &'static [&'stati
         Doc::Shift => &[
             ("shifts", "id = ?1", &["opened_at", "closed_at"]),
             ("cash_entries", "ref_type = 'shift' AND ref_id = ?1", &[]),
+        ],
+        Doc::Import => &[
+            (
+                "lots",
+                "id IN (SELECT lot_id FROM stock_ledger WHERE ref_type = 'import' AND ref_id = ?1)",
+                &[],
+            ),
+            (
+                "stock_lots",
+                "product_id IN (SELECT product_id FROM stock_ledger                  WHERE ref_type = 'import' AND ref_id = ?1)",
+                &[],
+            ),
+            (
+                "product_cost",
+                "product_id IN (SELECT product_id FROM stock_ledger                  WHERE ref_type = 'import' AND ref_id = ?1)",
+                &[],
+            ),
+            ("stock_ledger", "ref_type = 'import' AND ref_id = ?1", &[]),
+            (
+                "customer_debt_ledger",
+                "ref_type = 'import' AND ref_id = ?1",
+                &[],
+            ),
+            (
+                "supplier_debt_ledger",
+                "ref_type = 'import' AND ref_id = ?1",
+                &[],
+            ),
         ],
     }
 }

@@ -2219,6 +2219,96 @@ fn invariants_hold_on_demo_sales() {
     assert_movement_matches_current(&db, &owner, r.from);
 }
 
+/// Tồn đầu kỳ và nợ đầu kỳ của `load_sample` nằm **trước** ngày bán đầu tiên: xuất nhập tồn của
+/// khoảng ngày mẫu không có tồn đầu / cuối âm, nợ đầu kỳ của ngày đầu là nợ nhập từ Excel.
+#[test]
+fn demo_sales_opening_before_first_day() {
+    let (db, _ids, owner, _report) = demo_db(10);
+    let clock = ReportClock::local_now();
+    let first = clock.today - chrono::Duration::days(9);
+    let all = MovementQuery {
+        range: DateRange {
+            from: first,
+            to: clock.today,
+        },
+        category_id: None,
+        q: None,
+        only_active: false,
+        cursor: None,
+        limit: 0,
+    };
+    for from in [first, first + chrono::Duration::days(4), clock.today] {
+        let r = movement_report(
+            db.conn(),
+            &owner,
+            &clock,
+            &MovementQuery {
+                range: DateRange {
+                    from,
+                    to: clock.today,
+                },
+                ..all.clone()
+            },
+        )
+        .unwrap();
+        for row in &r.page.items {
+            assert!(row.opening.qty_milli >= 0, "{from} {row:?}");
+            assert!(row.opening.value.unwrap() >= 0, "{from} {row:?}");
+            assert!(row.closing.qty_milli >= 0, "{from} {row:?}");
+        }
+    }
+    let r = movement_report(db.conn(), &owner, &clock, &all).unwrap();
+    let opening_import = count(
+        &db,
+        "SELECT COALESCE(SUM(qty_delta_milli), 0) FROM stock_ledger WHERE ref_type = 'import'",
+    );
+    assert!(opening_import > 0);
+    assert_eq!(r.totals.opening.qty_milli, opening_import);
+    let first_lo = bounds(
+        &DateRange {
+            from: first,
+            to: first,
+        },
+        &clock,
+    )
+    .0;
+    assert_eq!(
+        count(
+            &db,
+            &format!(
+                "SELECT COUNT(*) FROM stock_ledger WHERE ref_type = 'import' \
+                 AND created_at >= '{first_lo}'"
+            )
+        ),
+        0
+    );
+    // Nợ đầu kỳ của khách / NCC (nhập từ Excel) là số đầu kỳ của ngày bán đầu tiên.
+    for (party, table) in [
+        (Party::Customer, "customer_debt_ledger"),
+        (Party::Supplier, "supplier_debt_ledger"),
+    ] {
+        let imported = count(
+            &db,
+            &format!("SELECT COALESCE(SUM(delta), 0) FROM {table} WHERE ref_type = 'import'"),
+        );
+        assert!(imported > 0, "{table}");
+        let d = debt_report(
+            db.conn(),
+            &owner,
+            &clock,
+            &DebtQuery {
+                party,
+                range: all.range,
+                q: None,
+                only_nonzero: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(d.totals.opening, imported, "{party:?}");
+        assert!(d.rows.iter().all(|r| r.opening >= 0), "{party:?}");
+    }
+}
+
 // ===== Task 3: công nợ theo kỳ =====
 
 fn new_customer(db: &mut Db, owner: &Actor, name: &str) -> String {
