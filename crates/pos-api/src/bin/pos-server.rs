@@ -1,7 +1,7 @@
 //! Máy chủ POS Studio chạy độc lập:
 //! `pos-server --data-dir <dir> [--port 47615] [--mdns] [--print-openapi]
 //! [--print-pairing-code] [--dev-cors-origin <origin>]… [--seed-demo [--force]
-//! [--perf-products <n>]]`.
+//! [--perf-products <n> [--perf-sales-days <n>]] [--demo-sales <n>]]`.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -15,13 +15,17 @@ use pos_core::auth::session::{Credential, authenticate, login, logout};
 use pos_core::auth::setup::{SetupInput, setup_store};
 use pos_core::auth::users::{NewUser, create_user};
 use pos_core::db::Db;
-use pos_core::import::{ImportReport, commit_bytes, load_sample, perf_xlsx};
+use pos_core::import::{
+    DemoSalesReport, ImportReport, PerfSales, commit_bytes, demo_sales, load_sample, perf_sales,
+    perf_xlsx,
+};
 
 const DEFAULT_PORT: u16 = 47615;
 const USAGE: &str = "Cách dùng: pos-server --data-dir <dir> [--port 47615] [--mdns] \
                      [--print-openapi] [--print-pairing-code] \
                      [--dev-cors-origin http://<ip>:1420]... \
-                     [--seed-demo [--force] [--perf-products <n>]]";
+                     [--seed-demo [--force] [--perf-products <n> \
+                     [--perf-sales-days <n>]] [--demo-sales <n>]]";
 
 /// Mật khẩu dev của các tài khoản demo do `--seed-demo` tạo.
 const DEMO_PASSWORD: &str = "matkhau123";
@@ -41,6 +45,30 @@ struct Args {
     force: bool,
     /// Số hàng thử hiệu năng nạp thêm sau dữ liệu mẫu (`--perf-products`), tối đa 20.000.
     perf_products: Option<usize>,
+    /// Số ngày bán hàng thử hiệu năng chèn thẳng (`--perf-sales-days`), tối đa 730.
+    perf_sales_days: Option<u32>,
+    /// Số ngày bán hàng mẫu bán thật qua thanh toán (`--demo-sales`), tối đa 365.
+    demo_sales: Option<u32>,
+}
+
+/// Đọc giá trị số nguyên của `flag` trong `range`.
+fn parse_count<T>(
+    it: &mut impl Iterator<Item = String>,
+    flag: &str,
+    range: std::ops::RangeInclusive<T>,
+) -> Result<T, String>
+where
+    T: std::str::FromStr + PartialOrd + std::fmt::Display,
+{
+    let n: T = it
+        .next()
+        .ok_or_else(|| format!("{flag} cần một giá trị"))?
+        .parse()
+        .map_err(|_| format!("{flag} phải là số nguyên dương"))?;
+    if !range.contains(&n) {
+        return Err(format!("{flag} từ {} đến {}", range.start(), range.end()));
+    }
+    Ok(n)
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -54,6 +82,8 @@ fn parse_args() -> Result<Args, String> {
         seed_demo: false,
         force: false,
         perf_products: None,
+        perf_sales_days: None,
+        demo_sales: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -78,15 +108,13 @@ fn parse_args() -> Result<Args, String> {
             "--seed-demo" => args.seed_demo = true,
             "--force" => args.force = true,
             "--perf-products" => {
-                let n: usize = it
-                    .next()
-                    .ok_or("--perf-products cần một giá trị")?
-                    .parse()
-                    .map_err(|_| "--perf-products phải là số nguyên dương")?;
-                if !(1..=20_000).contains(&n) {
-                    return Err("--perf-products từ 1 đến 20000".into());
-                }
-                args.perf_products = Some(n);
+                args.perf_products = Some(parse_count(&mut it, "--perf-products", 1..=20_000)?);
+            }
+            "--perf-sales-days" => {
+                args.perf_sales_days = Some(parse_count(&mut it, "--perf-sales-days", 1..=730)?);
+            }
+            "--demo-sales" => {
+                args.demo_sales = Some(parse_count(&mut it, "--demo-sales", 1..=365)?);
             }
             other => return Err(format!("tham số không hợp lệ: {other}")),
         }
@@ -96,6 +124,16 @@ fn parse_args() -> Result<Args, String> {
     }
     if args.perf_products.is_some() && !args.seed_demo {
         return Err("--perf-products chỉ dùng cùng --seed-demo".into());
+    }
+    if args.demo_sales.is_some() && !args.seed_demo {
+        return Err("--demo-sales chỉ dùng cùng --seed-demo".into());
+    }
+    if args.perf_sales_days.is_some() && args.perf_products.is_none() {
+        return Err("--perf-sales-days chỉ dùng cùng --perf-products".into());
+    }
+    if args.perf_sales_days.is_some() && args.demo_sales.is_some() {
+        // Bán mẫu thật và dữ liệu chèn thẳng (sổ kho không khớp) không trộn chung một CSDL.
+        return Err("--perf-sales-days không dùng cùng --demo-sales".into());
     }
     if args.print_pairing_code && args.seed_demo {
         return Err("--print-pairing-code không dùng cùng --seed-demo".into());
@@ -133,14 +171,27 @@ fn wipe_data_dir(dir: &Path) -> std::io::Result<()> {
 /// trên trình duyệt để giao diện đăng nhập được (trên trình duyệt không có bước setup trao token).
 const DEV_DEVICE_TOKEN_FILE: &str = "device-token.txt";
 
+/// Phần thêm của dữ liệu demo ngoài dữ liệu mẫu.
+#[derive(Clone, Copy)]
+struct DemoExtras {
+    /// Số hàng thử hiệu năng ([`perf_xlsx`]).
+    perf_products: Option<usize>,
+    /// Số ngày bán hàng thử hiệu năng chèn thẳng ([`perf_sales`], sổ kho không khớp).
+    perf_sales_days: Option<u32>,
+    /// Số ngày bán hàng mẫu qua thanh toán thật ([`demo_sales`]).
+    demo_sales: Option<u32>,
+}
+
+/// Hoá đơn / ngày của `--perf-sales-days` (như phép đo hiệu năng một năm của lõi).
+const PERF_INVOICES_PER_DAY: u32 = 500;
+
 /// Tạo thư mục dữ liệu demo: cửa hàng "Tạp hoá Mẫu", chủ `chu`, `thu_ngan`, `thu_kho`, rồi nạp
-/// dữ liệu mẫu bằng actor của chủ; có `perf_products` thì nạp thêm chừng ấy hàng thử hiệu năng
-/// ([`perf_xlsx`]).
+/// dữ liệu mẫu bằng actor của chủ; rồi các phần thêm của `extras`.
 fn seed_demo(
     dir: &Path,
     force: bool,
-    perf_products: Option<usize>,
-) -> Result<ImportReport, String> {
+    extras: DemoExtras,
+) -> Result<(ImportReport, Option<DemoSalesReport>), String> {
     let db_path = dir.join("pos.db");
     if db_path.exists() {
         if !force {
@@ -153,7 +204,7 @@ fn seed_demo(
     }
     std::fs::create_dir_all(dir.join("images"))
         .map_err(|e| format!("không tạo được thư mục dữ liệu: {e}"))?;
-    let result = populate_demo(dir, &db_path, perf_products);
+    let result = populate_demo(dir, &db_path, extras);
     if result.is_err() {
         // Không để lại pos.db dở dang (lần sau phải dùng --force, máy chủ dev chạy trên CSDL thiếu).
         // CSDL đã đóng khi `populate_demo` trả về nên xoá được cả trên Windows.
@@ -165,8 +216,8 @@ fn seed_demo(
 fn populate_demo(
     dir: &Path,
     db_path: &Path,
-    perf_products: Option<usize>,
-) -> Result<ImportReport, String> {
+    extras: DemoExtras,
+) -> Result<(ImportReport, Option<DemoSalesReport>), String> {
     let fail = |what: &str, e: pos_core::error::CoreError| format!("{what}: {e}");
     let mut db = Db::open(db_path).map_err(|e| fail("không mở được CSDL", e))?;
     let setup = setup_store(
@@ -224,10 +275,11 @@ fn populate_demo(
         .map_err(|e| fail(&format!("không tạo được tài khoản {username}"), e))?;
     }
 
-    let report = load_sample(&mut db, &owner, chrono::Local::now().date_naive())
-        .map_err(|e| fail("không nạp được dữ liệu mẫu", e))?;
+    let today = chrono::Local::now().date_naive();
+    let report =
+        load_sample(&mut db, &owner, today).map_err(|e| fail("không nạp được dữ liệu mẫu", e))?;
     check_report("dữ liệu mẫu", &report)?;
-    if let Some(n) = perf_products {
+    if let Some(n) = extras.perf_products {
         let perf = commit_bytes(&mut db, &owner, &perf_xlsx(n))
             .map_err(|e| fail("không nạp được hàng thử hiệu năng", e))?;
         check_report("hàng thử hiệu năng", &perf)?;
@@ -236,10 +288,34 @@ fn populate_demo(
             perf.counts.products_created
         );
     }
+    if let Some(days) = extras.perf_sales_days {
+        perf_sales(
+            &mut db,
+            &PerfSales {
+                days,
+                invoices_per_day: PERF_INVOICES_PER_DAY,
+                lines_per_invoice: 4,
+                return_pct: 2.0,
+                cancel_pct: 0.5,
+            },
+        )
+        .map_err(|e| fail("không chèn được bán hàng thử hiệu năng", e))?;
+        println!(
+            "Đã chèn {days} ngày bán hàng thử hiệu năng ({PERF_INVOICES_PER_DAY} hoá đơn / ngày; \
+             sổ kho không khớp, chỉ để đo tốc độ)"
+        );
+    }
+    let sales = match extras.demo_sales {
+        Some(days) => Some(
+            demo_sales(&mut db, &owner, today, days)
+                .map_err(|e| fail("không tạo được bán hàng mẫu", e))?,
+        ),
+        None => None,
+    };
     logout(&mut db, &session.session_token).map_err(|e| fail("không đăng xuất được", e))?;
     std::fs::write(dir.join(DEV_DEVICE_TOKEN_FILE), &setup.device_token)
         .map_err(|e| format!("không ghi được token thiết bị: {e}"))?;
-    Ok(report)
+    Ok((report, sales))
 }
 
 /// Tạo một mã ghép nối mới bằng actor hệ thống của máy chính (chỉ để dev / e2e: ghép quầy phụ
@@ -299,7 +375,7 @@ fn check_report(what: &str, report: &ImportReport) -> Result<(), String> {
     Ok(())
 }
 
-fn print_seed_summary(dir: &Path, r: &ImportReport) {
+fn print_seed_summary(dir: &Path, r: &ImportReport, sales: Option<&DemoSalesReport>) {
     let c = &r.counts;
     println!("Đã tạo dữ liệu demo tại {}", dir.display());
     println!("  Cửa hàng: Tạp hoá Mẫu");
@@ -309,6 +385,12 @@ fn print_seed_summary(dir: &Path, r: &ImportReport) {
     println!("  Hàng hoá mới: {}", c.products_created);
     println!("  Dòng tồn đầu kỳ: {}", c.opening_stock_rows);
     println!("  Nhà cung cấp có nợ đầu kỳ: {}", c.opening_debt_rows);
+    if let Some(s) = sales {
+        println!(
+            "  Bán hàng mẫu {} ngày: {} hoá đơn ({} ghi nợ, {} huỷ), {} phiếu trả, {} phiếu nhập bổ sung",
+            s.days, s.invoices, s.debt_invoices, s.cancelled, s.returns, s.purchases
+        );
+    }
     println!("Tài khoản đăng nhập (mật khẩu đều là {DEMO_PASSWORD}):");
     println!("  chu       Chủ cửa hàng");
     println!("  thu_ngan  Thu ngân (PIN {DEMO_CASHIER_PIN})");
@@ -345,9 +427,14 @@ async fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     if args.seed_demo {
-        return match seed_demo(&data_dir, args.force, args.perf_products) {
-            Ok(report) => {
-                print_seed_summary(&data_dir, &report);
+        let extras = DemoExtras {
+            perf_products: args.perf_products,
+            perf_sales_days: args.perf_sales_days,
+            demo_sales: args.demo_sales,
+        };
+        return match seed_demo(&data_dir, args.force, extras) {
+            Ok((report, sales)) => {
+                print_seed_summary(&data_dir, &report, sales.as_ref());
                 ExitCode::SUCCESS
             }
             Err(e) => {

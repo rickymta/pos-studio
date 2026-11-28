@@ -4732,6 +4732,626 @@
         ]
       }
     },
+    "/api/v1/reports/debts": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Công nợ khách hàng / NCC theo kỳ: đầu kỳ, phát sinh tăng / giảm, cuối kỳ. Cần\n`partner.view`; công nợ NCC cần thêm `product.view_cost` (như lịch sử công nợ NCC).",
+        "operationId": "debts",
+        "parameters": [
+          {
+            "name": "party",
+            "in": "query",
+            "description": "`customer` (mặc định) hoặc `supplier`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Một đoạn của tên / mã / điện thoại.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "only_nonzero",
+            "in": "query",
+            "description": "Bỏ đối tác không có số nào khác 0 (mặc định `true`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebtReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/overview": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Tổng quan: doanh thu hôm nay / hôm qua / 30 ngày (`report.sales`, lợi nhuận theo\n`report.profit`), hàng dưới mức tối thiểu và lô sắp hết hạn (`product.view`), ca đang mở\n(`cash.view_all_shifts`: mọi quầy; `cash.shift`: quầy này). Ai đăng nhập cũng gọi được; phần\nthiếu quyền vắng khỏi JSON.",
+        "operationId": "overview_route",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/products": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Hàng bán chạy theo hàng hoặc danh mục; cần `report.sales`. `cogs` / `profit` / `margin_bp`\nchỉ có khi có `report.profit`; `sort=profit` thiếu quyền đó thì 403.",
+        "operationId": "products",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "description": "`product` (mặc định) hoặc `category` (danh mục hiện tại của hàng).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`revenue` (mặc định), `qty` hoặc `profit` (cần `report.profit`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Theo hàng: tên / mã / mã vạch; theo danh mục: một phần tên danh mục. Không đổi `totals`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shift_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cashier_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng, mặc định 50, tối đa 500.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductsReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/sales": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Báo cáo doanh thu theo kỳ, theo thu ngân, theo quầy; cần `report.sales`. `cogs` / `profit`\nchỉ có khi có `report.profit`.",
+        "operationId": "sales",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay. Tối đa 3 năm.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "description": "`day` (mặc định, tối đa 186 ngày), `week` (bắt đầu thứ Hai) hoặc `month`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shift_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cashier_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category_id",
+            "in": "query",
+            "description": "Gồm cả danh mục con; khi lọc danh mục thì không có `payments`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/shifts": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Báo cáo ca: ca mở trong khoảng, mới mở trước, kèm doanh thu và tiền mặt phải có / đếm được /\nchênh lệch; cần `cash.view_all_shifts`.",
+        "operationId": "shifts",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày **mở** ca từ (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày mở ca đến (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/stock-movement": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Xuất – nhập – tồn theo kỳ (tồn đầu, nhập, trả NCC, bán, khách trả, kiểm kho, tồn cuối); cần\n`product.view`. Giá trị (`value`, `cost_adjust`) chỉ có khi có `product.view_cost`.",
+        "operationId": "stock_movement",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category_id",
+            "in": "query",
+            "description": "Gồm cả danh mục con.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Tên / mã hàng hoặc đúng mã vạch.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "only_active",
+            "in": "query",
+            "description": "Bỏ hàng không có số nào khác 0 (mặc định `true`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 500.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovementReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/roles": {
       "get": {
         "tags": [
@@ -6285,6 +6905,75 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/shifts/{id}/summary": {
+      "get": {
+        "tags": [
+          "cash"
+        ],
+        "summary": "Tóm tắt chốt ca để in phiếu chốt ca (doanh thu, tiền theo phương thức, phiếu quỹ của ca,\nthông tin cửa hàng); không có giá vốn. Quyền như `GET /shifts/{id}`: `cash.shift` và ca của\nkét này / ca mình mở, hoặc `cash.view_all_shifts`. Không cần quyền báo cáo.",
+        "operationId": "summary",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID ca",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftSummaryDto"
                 }
               }
             }
@@ -8572,6 +9261,38 @@
           }
         }
       },
+      "CashLineDto": {
+        "type": "object",
+        "description": "Phiếu quỹ của ca gộp theo loại / phương thức / nhóm.",
+        "required": [
+          "kind",
+          "method",
+          "category",
+          "count",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "category": {
+            "type": "string",
+            "description": "`sale`, `sale_return`, `customer_payment`, `other_receipt`, `other_payment`, ..."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`receipt` (thu) hoặc `payment` (chi)."
+          },
+          "method": {
+            "$ref": "#/components/schemas/PayMethodDto"
+          }
+        }
+      },
       "CashSourceDto": {
         "type": "string",
         "enum": [
@@ -9215,6 +9936,123 @@
           }
         }
       },
+      "DebtPartyDto": {
+        "type": "string",
+        "enum": [
+          "customer",
+          "supplier"
+        ]
+      },
+      "DebtReportDto": {
+        "type": "object",
+        "required": [
+          "party",
+          "from",
+          "to",
+          "rows",
+          "totals"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "party": {
+            "$ref": "#/components/schemas/DebtPartyDto"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DebtRowDto"
+            },
+            "description": "Nợ cuối kỳ giảm dần."
+          },
+          "to": {
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/DebtTotalsDto"
+          }
+        }
+      },
+      "DebtRowDto": {
+        "type": "object",
+        "description": "Công nợ của một khách hàng / NCC trong kỳ. Số dương: khách nợ cửa hàng / cửa hàng nợ NCC.\n`opening + increase − decrease = closing`.",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "phone",
+          "opening",
+          "increase",
+          "decrease",
+          "closing"
+        ],
+        "properties": {
+          "closing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "code": {
+            "type": "string"
+          },
+          "decrease": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "increase": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_activity_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bút toán công nợ gần nhất trước cuối kỳ (UTC ISO)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Đối tác đã xoá có hậu tố \"(đã xoá)\"."
+          },
+          "opening": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "phone": {
+            "type": "string"
+          }
+        }
+      },
+      "DebtTotalsDto": {
+        "type": "object",
+        "required": [
+          "opening",
+          "increase",
+          "decrease",
+          "closing"
+        ],
+        "properties": {
+          "closing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "decrease": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "increase": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "opening": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "DeviceDto": {
         "type": "object",
         "required": [
@@ -9505,6 +10343,38 @@
           },
           "sku": {
             "type": "string"
+          }
+        }
+      },
+      "ExpiringSummaryDto": {
+        "type": "object",
+        "required": [
+          "expired_count",
+          "expiring_count",
+          "threshold_days",
+          "top"
+        ],
+        "properties": {
+          "expired_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lô còn tồn đã hết hạn."
+          },
+          "expiring_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lô còn tồn hết hạn trong `threshold_days` ngày tới."
+          },
+          "threshold_days": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "top": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExpiringLotDto"
+            },
+            "description": "Tối đa 10 lô, hạn gần nhất trước."
           }
         }
       },
@@ -10282,6 +11152,27 @@
           }
         }
       },
+      "LowStockDto": {
+        "type": "object",
+        "required": [
+          "count",
+          "top"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số hàng dưới mức tồn tối thiểu."
+          },
+          "top": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockRowDto"
+            },
+            "description": "Tối đa 10 hàng, thiếu nhiều nhất trước."
+          }
+        }
+      },
       "ManualCashEntryRequest": {
         "type": "object",
         "description": "Phiếu thu / chi lập tay. Không huỷ được: ghi sai thì lập phiếu ngược kèm ghi chú.",
@@ -10367,6 +11258,156 @@
           }
         }
       },
+      "MovementReportDto": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "items",
+          "totals"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MovementRowDto"
+            },
+            "description": "Theo mã hàng."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          },
+          "to": {
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/MovementTotalsDto"
+          }
+        }
+      },
+      "MovementRowDto": {
+        "type": "object",
+        "description": "Xuất – nhập – tồn của một hàng. Cột xuất (`purchase_return`, `sale`) là số dương;\n`opening + purchase − purchase_return − sale + sale_return + adjust = closing`.",
+        "required": [
+          "product_id",
+          "sku",
+          "name",
+          "base_unit",
+          "display_units",
+          "opening",
+          "purchase",
+          "purchase_return",
+          "sale",
+          "sale_return",
+          "adjust",
+          "closing"
+        ],
+        "properties": {
+          "adjust": {
+            "$ref": "#/components/schemas/QvDto",
+            "description": "Kiểm kho (có dấu)."
+          },
+          "base_unit": {
+            "type": "string"
+          },
+          "closing": {
+            "$ref": "#/components/schemas/QvDto"
+          },
+          "cost_adjust": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Điều chỉnh giá vốn (chỉ giá trị); chỉ có khi có quyền `product.view_cost`."
+          },
+          "display_units": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnitFactorDto"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "opening": {
+            "$ref": "#/components/schemas/QvDto"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "purchase": {
+            "$ref": "#/components/schemas/QvDto",
+            "description": "Nhập (gồm tồn đầu kỳ nhập Excel, trừ phiếu nhập huỷ)."
+          },
+          "purchase_return": {
+            "$ref": "#/components/schemas/QvDto",
+            "description": "Trả nhà cung cấp."
+          },
+          "sale": {
+            "$ref": "#/components/schemas/QvDto",
+            "description": "Bán (trừ hoá đơn huỷ, ghi vào ngày huỷ)."
+          },
+          "sale_return": {
+            "$ref": "#/components/schemas/QvDto",
+            "description": "Khách trả."
+          },
+          "sku": {
+            "type": "string"
+          }
+        }
+      },
+      "MovementTotalsDto": {
+        "type": "object",
+        "description": "Tổng của mọi hàng khớp bộ lọc (không chỉ trang hiện tại).",
+        "required": [
+          "opening",
+          "purchase",
+          "purchase_return",
+          "sale",
+          "sale_return",
+          "adjust",
+          "closing"
+        ],
+        "properties": {
+          "adjust": {
+            "$ref": "#/components/schemas/QvDto"
+          },
+          "closing": {
+            "$ref": "#/components/schemas/QvDto"
+          },
+          "cost_adjust": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Chỉ có khi có quyền `product.view_cost`."
+          },
+          "opening": {
+            "$ref": "#/components/schemas/QvDto"
+          },
+          "purchase": {
+            "$ref": "#/components/schemas/QvDto"
+          },
+          "purchase_return": {
+            "$ref": "#/components/schemas/QvDto"
+          },
+          "sale": {
+            "$ref": "#/components/schemas/QvDto"
+          },
+          "sale_return": {
+            "$ref": "#/components/schemas/QvDto"
+          }
+        }
+      },
       "OpenShiftRequest": {
         "type": "object",
         "required": [
@@ -10383,6 +11424,115 @@
             "type": "integer",
             "format": "int64",
             "description": "Tiền đầu ca trong két (VND, >= 0)."
+          }
+        }
+      },
+      "OverviewDayDto": {
+        "type": "object",
+        "description": "Một ngày của biểu đồ 30 ngày (từ tổng chứng từ; không có tiền hàng / giảm giá / giá vốn).",
+        "required": [
+          "period",
+          "invoice_count",
+          "sales",
+          "return_count",
+          "returns",
+          "net"
+        ],
+        "properties": {
+          "invoice_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "net": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`sales − returns`."
+          },
+          "period": {
+            "$ref": "#/components/schemas/PeriodDto"
+          },
+          "return_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "returns": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sales": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Doanh thu (sau mọi giảm giá)."
+          }
+        }
+      },
+      "OverviewDto": {
+        "type": "object",
+        "description": "Tổng quan; mỗi phần chỉ có khi có quyền (thiếu quyền thì vắng hẳn khỏi JSON).",
+        "properties": {
+          "expiring": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExpiringSummaryDto",
+                "description": "Cần `product.view`."
+              }
+            ]
+          },
+          "last_30_days": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/OverviewDayDto"
+            },
+            "description": "30 ngày tới hôm nay, kỳ cuối là hôm nay; cần `report.sales`."
+          },
+          "low_stock": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LowStockDto",
+                "description": "Cần `product.view`."
+              }
+            ]
+          },
+          "open_shifts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ShiftDto"
+            },
+            "description": "`cash.view_all_shifts`: mọi quầy; chỉ `cash.shift`: ca của quầy này."
+          },
+          "today": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SalesTotalsDto",
+                "description": "Doanh thu hôm nay (giờ máy chính); cần `report.sales` (giá vốn / lợi nhuận theo\n`report.profit`)."
+              }
+            ]
+          },
+          "yesterday": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SalesTotalsDto",
+                "description": "Cần `report.sales`."
+              }
+            ]
           }
         }
       },
@@ -10504,12 +11654,119 @@
           "mm80"
         ]
       },
+      "PartyRowDto": {
+        "type": "object",
+        "description": "Doanh thu của một thu ngân hoặc một quầy.",
+        "required": [
+          "name",
+          "totals"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` khi chứng từ không ghi người / quầy (tên \"Không rõ\")."
+          },
+          "name": {
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/SalesTotalsDto"
+          }
+        }
+      },
       "PayMethodDto": {
         "type": "string",
         "enum": [
           "cash",
           "transfer"
         ]
+      },
+      "PaymentBreakdownDto": {
+        "type": "object",
+        "description": "Tiền theo phương thức thanh toán (VND).",
+        "required": [
+          "cash",
+          "transfer",
+          "debt",
+          "refund_cash",
+          "refund_transfer",
+          "refund_debt"
+        ],
+        "properties": {
+          "cash": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tiền mặt thực nhận (khách đưa − tiền thối)."
+          },
+          "debt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ghi nợ khách."
+          },
+          "refund_cash": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refund_debt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Trả hàng trừ vào nợ khách."
+          },
+          "refund_transfer": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "transfer": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PeriodDto": {
+        "type": "object",
+        "description": "Một kỳ của báo cáo (ngày giờ máy chính); kỳ tuần / tháng bị cắt theo `from` / `to`.",
+        "required": [
+          "key",
+          "start",
+          "end",
+          "label"
+        ],
+        "properties": {
+          "end": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`, gồm cả ngày này."
+          },
+          "key": {
+            "type": "string",
+            "description": "Ngày `2026-11-03`; tuần là thứ Hai đầu tuần `2026-11-02`; tháng `2026-11`."
+          },
+          "label": {
+            "type": "string",
+            "description": "Nhãn ngắn để hiện: `03/11`, `02/11–08/11`, `11/2026`."
+          },
+          "start": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`."
+          }
+        }
+      },
+      "PeriodRowDto": {
+        "type": "object",
+        "required": [
+          "period",
+          "totals"
+        ],
+        "properties": {
+          "period": {
+            "$ref": "#/components/schemas/PeriodDto"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/SalesTotalsDto"
+          }
+        }
       },
       "PermissionGrantDto": {
         "type": "object",
@@ -10836,6 +12093,100 @@
           }
         }
       },
+      "ProductRowDto": {
+        "type": "object",
+        "description": "Một hàng (hoặc một danh mục) của báo cáo hàng bán chạy. Số lượng theo phần nghìn **đơn vị\ncơ bản**.",
+        "required": [
+          "name",
+          "display_units",
+          "sold_milli",
+          "returned_milli",
+          "net_milli",
+          "sales",
+          "returns",
+          "net"
+        ],
+        "properties": {
+          "base_unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cogs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Giá vốn; chỉ có khi có quyền `report.profit`."
+          },
+          "display_units": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnitFactorDto"
+            },
+            "description": "Đơn vị bán hoặc nhập được, hệ số giảm dần (nhóm theo hàng)."
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id hàng hoặc id danh mục; `null` = \"Chưa phân loại\"."
+          },
+          "margin_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Tỉ suất lợi nhuận (phần vạn của doanh thu thuần); chỉ có khi có quyền `report.profit`\nvà doanh thu thuần khác 0."
+          },
+          "name": {
+            "type": "string"
+          },
+          "net": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "net_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "profit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Lợi nhuận gộp; chỉ có khi có quyền `report.profit`."
+          },
+          "returned_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "returns": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sales": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sku": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chỉ có khi nhóm theo hàng."
+          },
+          "sold_milli": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ProductUnitDto": {
         "type": "object",
         "required": [
@@ -10953,6 +12304,39 @@
           "sale_price": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ProductsReportDto": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "rows",
+          "total_rows",
+          "totals"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductRowDto"
+            }
+          },
+          "to": {
+            "type": "string"
+          },
+          "total_rows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số dòng trước khi cắt theo `limit`."
+          },
+          "totals": {
+            "$ref": "#/components/schemas/SalesTotalsDto",
+            "description": "Tổng theo bộ lọc (như báo cáo doanh thu), không phụ thuộc `q` và `limit`."
           }
         }
       },
@@ -11300,6 +12684,27 @@
           }
         }
       },
+      "QvDto": {
+        "type": "object",
+        "description": "Số lượng (phần nghìn đơn vị cơ bản) và giá trị (VND).",
+        "required": [
+          "qty_milli"
+        ],
+        "properties": {
+          "qty_milli": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Giá trị theo giá vốn; chỉ có khi có quyền `product.view_cost`."
+          }
+        }
+      },
       "ReceiptDto": {
         "type": "object",
         "description": "Dữ liệu in hoá đơn nhiệt.",
@@ -11495,6 +12900,14 @@
             "description": "Đủ mọi id ảnh của sản phẩm; ảnh đứng đầu là ảnh đại diện."
           }
         }
+      },
+      "ReportGroupDto": {
+        "type": "string",
+        "enum": [
+          "day",
+          "week",
+          "month"
+        ]
       },
       "ReturnLineDto": {
         "type": "object",
@@ -12053,6 +13466,64 @@
           }
         }
       },
+      "SalesReportDto": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "group",
+          "totals",
+          "series",
+          "by_cashier",
+          "by_device"
+        ],
+        "properties": {
+          "by_cashier": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartyRowDto"
+            },
+            "description": "Doanh thu thuần giảm dần."
+          },
+          "by_device": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartyRowDto"
+            }
+          },
+          "from": {
+            "type": "string",
+            "description": "`YYYY-MM-DD` (giờ máy chính)."
+          },
+          "group": {
+            "$ref": "#/components/schemas/ReportGroupDto"
+          },
+          "payments": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PaymentBreakdownDto",
+                "description": "`null` khi lọc theo danh mục (tiền thanh toán gắn với cả hoá đơn)."
+              }
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeriodRowDto"
+            },
+            "description": "Đủ mọi kỳ trong khoảng (kỳ trống có số 0)."
+          },
+          "to": {
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/SalesTotalsDto"
+          }
+        }
+      },
       "SalesSettingsDto": {
         "type": "object",
         "required": [
@@ -12081,6 +13552,71 @@
                 "description": "Không có = chưa cấu hình VietQR."
               }
             ]
+          }
+        }
+      },
+      "SalesTotalsDto": {
+        "type": "object",
+        "description": "Tổng doanh thu (VND). Doanh thu thuần = doanh thu − trả hàng (theo ngày trả).",
+        "required": [
+          "invoice_count",
+          "gross",
+          "discount",
+          "sales",
+          "return_count",
+          "returns",
+          "net"
+        ],
+        "properties": {
+          "cogs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Giá vốn hàng bán (trừ phần trả lại); chỉ có khi có quyền `report.profit`."
+          },
+          "discount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Giảm giá = giảm giá dòng + giảm cả đơn."
+          },
+          "gross": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tiền hàng = Σ (thành tiền dòng + giảm giá dòng)."
+          },
+          "invoice_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số hoá đơn đã hoàn thành (lọc danh mục: hoá đơn có dòng thuộc danh mục)."
+          },
+          "net": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Doanh thu thuần."
+          },
+          "profit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Lợi nhuận gộp = thuần − giá vốn; chỉ có khi có quyền `report.profit`."
+          },
+          "return_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "returns": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Trả hàng (theo ngày trả)."
+          },
+          "sales": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Doanh thu (sau mọi giảm giá)."
           }
         }
       },
@@ -12441,6 +13977,99 @@
               "null"
             ],
             "description": "Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu."
+          }
+        }
+      },
+      "ShiftReportDto": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "rows"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShiftReportRowDto"
+            },
+            "description": "Mới mở trước."
+          },
+          "to": {
+            "type": "string"
+          }
+        }
+      },
+      "ShiftReportRowDto": {
+        "type": "object",
+        "required": [
+          "shift",
+          "sales",
+          "returns",
+          "net"
+        ],
+        "properties": {
+          "net": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "returns": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Σ phiếu trả của ca."
+          },
+          "sales": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Σ tổng hoá đơn đã hoàn thành của ca."
+          },
+          "shift": {
+            "$ref": "#/components/schemas/ShiftDto",
+            "description": "Ca kèm tiền đầu ca, tiền phải có / đếm được / chênh lệch."
+          }
+        }
+      },
+      "ShiftSummaryDto": {
+        "type": "object",
+        "description": "Tóm tắt chốt ca để in phiếu chốt ca; không có giá vốn.",
+        "required": [
+          "shift",
+          "sales",
+          "payments",
+          "cash_lines",
+          "store_name",
+          "store_address",
+          "store_phone"
+        ],
+        "properties": {
+          "cash_lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CashLineDto"
+            },
+            "description": "Không gồm phiếu nộp tiền về quỹ lúc chốt ca."
+          },
+          "payments": {
+            "$ref": "#/components/schemas/PaymentBreakdownDto"
+          },
+          "sales": {
+            "$ref": "#/components/schemas/SalesTotalsDto",
+            "description": "Doanh thu của ca (hoá đơn và phiếu trả của chính ca); không có `cogs` / `profit`."
+          },
+          "shift": {
+            "$ref": "#/components/schemas/ShiftDto"
+          },
+          "store_address": {
+            "type": "string"
+          },
+          "store_name": {
+            "type": "string"
+          },
+          "store_phone": {
+            "type": "string"
           }
         }
       },

@@ -1,5 +1,6 @@
 //! DTO của API (JSON) và chuyển đổi từ kiểu của `pos-core`.
 
+use chrono::NaiveDate;
 use pos_core::auth::devices::{DeviceInfo, DeviceKind, Paired, PairingCode};
 use pos_core::auth::roles::{PermissionGrant, RoleInfo};
 use pos_core::auth::session::LoginOutput;
@@ -7,7 +8,7 @@ use pos_core::auth::setup::SetupOutput;
 use pos_core::auth::users::UserInfo;
 use pos_core::auth::{Actor, Permission};
 use pos_core::cash::book::{CashBook, CashBookEntry};
-use pos_core::cash::shifts::Shift;
+use pos_core::cash::shifts::{Shift, ShiftSummary};
 use pos_core::cash::{CashEntry, CashSource, PayMethod};
 use pos_core::catalog::Page;
 use pos_core::catalog::categories::Category;
@@ -21,12 +22,21 @@ use pos_core::events::EventKind;
 use pos_core::import::ImportReport;
 use pos_core::inventory::ledger::BalanceMismatch;
 use pos_core::inventory::settings::InventorySettings;
-use pos_core::inventory::stock::{ExpiringLot, LedgerEntry, LotStatus, LotStock, StockRow};
+use pos_core::inventory::stock::{
+    ExpiringLot, LedgerEntry, LotStatus, LotStock, StockRow, UnitFactor,
+};
 use pos_core::purchasing::orders::{PurchaseLine, PurchaseOrder, PurchaseStatus, PurchaseSummary};
 use pos_core::purchasing::returns::{
     PurchaseReturn, RefundMethod, ReturnLine, ReturnStatus, ReturnSummary,
 };
 use pos_core::purchasing::supplier_debt::DebtEntry;
+use pos_core::reports::debts::{DebtReport, DebtRow, Party};
+use pos_core::reports::movement::{MovementReport, MovementRow, MovementTotals, Qv};
+use pos_core::reports::overview::Overview;
+use pos_core::reports::products::{ProductRow, ProductsReport};
+use pos_core::reports::sales::{PartyRow, PaymentBreakdown, PeriodRow, SalesReport};
+use pos_core::reports::shifts::ShiftReportRow;
+use pos_core::reports::{DateRange, Group, Period, SalesTotals};
 use pos_core::sales::invoices::{
     Checkout, CheckoutLine, CheckoutResult, DiscountInput, Invoice, InvoiceLine, InvoiceLineLot,
     InvoiceStatus, InvoiceSummary, Receipt, ReceiptLine,
@@ -3325,6 +3335,652 @@ impl From<Page<SaleReturnSummary>> for SaleReturnPage {
         SaleReturnPage {
             items: p.items.into_iter().map(Into::into).collect(),
             next_cursor: p.next_cursor,
+        }
+    }
+}
+
+// ===== Báo cáo (M6) =====
+
+fn unit_factors(units: Vec<UnitFactor>) -> Vec<UnitFactorDto> {
+    units
+        .into_iter()
+        .map(|u| UnitFactorDto {
+            name: u.name,
+            factor_milli: u.factor_milli,
+        })
+        .collect()
+}
+
+fn ymd(d: NaiveDate) -> String {
+    d.format("%Y-%m-%d").to_string()
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportGroupDto {
+    Day,
+    /// Tuần bắt đầu thứ Hai.
+    Week,
+    Month,
+}
+
+impl From<Group> for ReportGroupDto {
+    fn from(g: Group) -> Self {
+        match g {
+            Group::Day => ReportGroupDto::Day,
+            Group::Week => ReportGroupDto::Week,
+            Group::Month => ReportGroupDto::Month,
+        }
+    }
+}
+
+/// Một kỳ của báo cáo (ngày giờ máy chính); kỳ tuần / tháng bị cắt theo `from` / `to`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PeriodDto {
+    /// Ngày `2026-11-03`; tuần là thứ Hai đầu tuần `2026-11-02`; tháng `2026-11`.
+    pub key: String,
+    /// `YYYY-MM-DD`.
+    pub start: String,
+    /// `YYYY-MM-DD`, gồm cả ngày này.
+    pub end: String,
+    /// Nhãn ngắn để hiện: `03/11`, `02/11–08/11`, `11/2026`.
+    pub label: String,
+}
+
+fn period_dto(p: Period, group: Group) -> PeriodDto {
+    let label = match group {
+        Group::Day => p.start.format("%d/%m").to_string(),
+        Group::Week => format!("{}–{}", p.start.format("%d/%m"), p.end.format("%d/%m")),
+        Group::Month => p.start.format("%m/%Y").to_string(),
+    };
+    PeriodDto {
+        key: p.key,
+        start: ymd(p.start),
+        end: ymd(p.end),
+        label,
+    }
+}
+
+/// Tổng doanh thu (VND). Doanh thu thuần = doanh thu − trả hàng (theo ngày trả).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SalesTotalsDto {
+    /// Số hoá đơn đã hoàn thành (lọc danh mục: hoá đơn có dòng thuộc danh mục).
+    pub invoice_count: i64,
+    /// Tiền hàng = Σ (thành tiền dòng + giảm giá dòng).
+    pub gross: i64,
+    /// Giảm giá = giảm giá dòng + giảm cả đơn.
+    pub discount: i64,
+    /// Doanh thu (sau mọi giảm giá).
+    pub sales: i64,
+    pub return_count: i64,
+    /// Trả hàng (theo ngày trả).
+    pub returns: i64,
+    /// Doanh thu thuần.
+    pub net: i64,
+    /// Giá vốn hàng bán (trừ phần trả lại); chỉ có khi có quyền `report.profit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cogs: Option<i64>,
+    /// Lợi nhuận gộp = thuần − giá vốn; chỉ có khi có quyền `report.profit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profit: Option<i64>,
+}
+
+impl From<SalesTotals> for SalesTotalsDto {
+    fn from(t: SalesTotals) -> Self {
+        SalesTotalsDto {
+            invoice_count: t.invoice_count,
+            gross: t.gross,
+            discount: t.discount,
+            sales: t.sales,
+            return_count: t.return_count,
+            returns: t.returns,
+            net: t.net,
+            cogs: t.cogs,
+            profit: t.profit,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PeriodRowDto {
+    pub period: PeriodDto,
+    pub totals: SalesTotalsDto,
+}
+
+fn period_rows(rows: Vec<PeriodRow>, group: Group) -> Vec<PeriodRowDto> {
+    rows.into_iter()
+        .map(|r| PeriodRowDto {
+            period: period_dto(r.period, group),
+            totals: r.totals.into(),
+        })
+        .collect()
+}
+
+/// Tiền theo phương thức thanh toán (VND).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PaymentBreakdownDto {
+    /// Tiền mặt thực nhận (khách đưa − tiền thối).
+    pub cash: i64,
+    pub transfer: i64,
+    /// Ghi nợ khách.
+    pub debt: i64,
+    pub refund_cash: i64,
+    pub refund_transfer: i64,
+    /// Trả hàng trừ vào nợ khách.
+    pub refund_debt: i64,
+}
+
+impl From<PaymentBreakdown> for PaymentBreakdownDto {
+    fn from(p: PaymentBreakdown) -> Self {
+        PaymentBreakdownDto {
+            cash: p.cash,
+            transfer: p.transfer,
+            debt: p.debt,
+            refund_cash: p.refund_cash,
+            refund_transfer: p.refund_transfer,
+            refund_debt: p.refund_debt,
+        }
+    }
+}
+
+/// Doanh thu của một thu ngân hoặc một quầy.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PartyRowDto {
+    /// `null` khi chứng từ không ghi người / quầy (tên "Không rõ").
+    pub id: Option<String>,
+    pub name: String,
+    pub totals: SalesTotalsDto,
+}
+
+impl From<PartyRow> for PartyRowDto {
+    fn from(p: PartyRow) -> Self {
+        PartyRowDto {
+            id: p.id,
+            name: p.name,
+            totals: p.totals.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SalesReportDto {
+    /// `YYYY-MM-DD` (giờ máy chính).
+    pub from: String,
+    pub to: String,
+    pub group: ReportGroupDto,
+    pub totals: SalesTotalsDto,
+    /// Đủ mọi kỳ trong khoảng (kỳ trống có số 0).
+    pub series: Vec<PeriodRowDto>,
+    /// `null` khi lọc theo danh mục (tiền thanh toán gắn với cả hoá đơn).
+    pub payments: Option<PaymentBreakdownDto>,
+    /// Doanh thu thuần giảm dần.
+    pub by_cashier: Vec<PartyRowDto>,
+    pub by_device: Vec<PartyRowDto>,
+}
+
+impl From<SalesReport> for SalesReportDto {
+    fn from(r: SalesReport) -> Self {
+        SalesReportDto {
+            from: ymd(r.range.from),
+            to: ymd(r.range.to),
+            group: r.group.into(),
+            totals: r.totals.into(),
+            series: period_rows(r.series, r.group),
+            payments: r.payments.map(Into::into),
+            by_cashier: r.by_cashier.into_iter().map(Into::into).collect(),
+            by_device: r.by_device.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Một hàng (hoặc một danh mục) của báo cáo hàng bán chạy. Số lượng theo phần nghìn **đơn vị
+/// cơ bản**.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProductRowDto {
+    /// Id hàng hoặc id danh mục; `null` = "Chưa phân loại".
+    pub id: Option<String>,
+    /// Chỉ có khi nhóm theo hàng.
+    pub sku: Option<String>,
+    pub name: String,
+    pub base_unit: Option<String>,
+    /// Đơn vị bán hoặc nhập được, hệ số giảm dần (nhóm theo hàng).
+    pub display_units: Vec<UnitFactorDto>,
+    pub sold_milli: i64,
+    pub returned_milli: i64,
+    pub net_milli: i64,
+    pub sales: i64,
+    pub returns: i64,
+    pub net: i64,
+    /// Giá vốn; chỉ có khi có quyền `report.profit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cogs: Option<i64>,
+    /// Lợi nhuận gộp; chỉ có khi có quyền `report.profit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profit: Option<i64>,
+    /// Tỉ suất lợi nhuận (phần vạn của doanh thu thuần); chỉ có khi có quyền `report.profit`
+    /// và doanh thu thuần khác 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin_bp: Option<i64>,
+}
+
+impl From<ProductRow> for ProductRowDto {
+    fn from(r: ProductRow) -> Self {
+        ProductRowDto {
+            id: r.id,
+            sku: r.sku,
+            name: r.name,
+            base_unit: r.base_unit,
+            display_units: unit_factors(r.display_units),
+            sold_milli: r.sold_milli,
+            returned_milli: r.returned_milli,
+            net_milli: r.net_milli,
+            sales: r.sales,
+            returns: r.returns,
+            net: r.net,
+            cogs: r.cogs,
+            profit: r.profit,
+            margin_bp: r.margin_bp,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProductsReportDto {
+    pub from: String,
+    pub to: String,
+    pub rows: Vec<ProductRowDto>,
+    /// Số dòng trước khi cắt theo `limit`.
+    pub total_rows: i64,
+    /// Tổng theo bộ lọc (như báo cáo doanh thu), không phụ thuộc `q` và `limit`.
+    pub totals: SalesTotalsDto,
+}
+
+impl ProductsReportDto {
+    pub fn new(range: DateRange, r: ProductsReport) -> Self {
+        ProductsReportDto {
+            from: ymd(range.from),
+            to: ymd(range.to),
+            rows: r.rows.into_iter().map(Into::into).collect(),
+            total_rows: r.total_rows,
+            totals: r.totals.into(),
+        }
+    }
+}
+
+/// Số lượng (phần nghìn đơn vị cơ bản) và giá trị (VND).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct QvDto {
+    pub qty_milli: i64,
+    /// Giá trị theo giá vốn; chỉ có khi có quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<i64>,
+}
+
+impl From<Qv> for QvDto {
+    fn from(q: Qv) -> Self {
+        QvDto {
+            qty_milli: q.qty_milli,
+            value: q.value,
+        }
+    }
+}
+
+/// Xuất – nhập – tồn của một hàng. Cột xuất (`purchase_return`, `sale`) là số dương;
+/// `opening + purchase − purchase_return − sale + sale_return + adjust = closing`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MovementRowDto {
+    pub product_id: String,
+    pub sku: String,
+    pub name: String,
+    pub base_unit: String,
+    pub display_units: Vec<UnitFactorDto>,
+    pub opening: QvDto,
+    /// Nhập (gồm tồn đầu kỳ nhập Excel, trừ phiếu nhập huỷ).
+    pub purchase: QvDto,
+    /// Trả nhà cung cấp.
+    pub purchase_return: QvDto,
+    /// Bán (trừ hoá đơn huỷ, ghi vào ngày huỷ).
+    pub sale: QvDto,
+    /// Khách trả.
+    pub sale_return: QvDto,
+    /// Kiểm kho (có dấu).
+    pub adjust: QvDto,
+    /// Điều chỉnh giá vốn (chỉ giá trị); chỉ có khi có quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_adjust: Option<i64>,
+    pub closing: QvDto,
+}
+
+impl From<MovementRow> for MovementRowDto {
+    fn from(r: MovementRow) -> Self {
+        MovementRowDto {
+            product_id: r.product_id,
+            sku: r.sku,
+            name: r.name,
+            base_unit: r.base_unit,
+            display_units: unit_factors(r.display_units),
+            opening: r.opening.into(),
+            purchase: r.purchase.into(),
+            purchase_return: r.purchase_return.into(),
+            sale: r.sale.into(),
+            sale_return: r.sale_return.into(),
+            adjust: r.adjust.into(),
+            cost_adjust: r.cost_adjust,
+            closing: r.closing.into(),
+        }
+    }
+}
+
+/// Tổng của mọi hàng khớp bộ lọc (không chỉ trang hiện tại).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MovementTotalsDto {
+    pub opening: QvDto,
+    pub purchase: QvDto,
+    pub purchase_return: QvDto,
+    pub sale: QvDto,
+    pub sale_return: QvDto,
+    pub adjust: QvDto,
+    /// Chỉ có khi có quyền `product.view_cost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_adjust: Option<i64>,
+    pub closing: QvDto,
+}
+
+impl From<MovementTotals> for MovementTotalsDto {
+    fn from(t: MovementTotals) -> Self {
+        MovementTotalsDto {
+            opening: t.opening.into(),
+            purchase: t.purchase.into(),
+            purchase_return: t.purchase_return.into(),
+            sale: t.sale.into(),
+            sale_return: t.sale_return.into(),
+            adjust: t.adjust.into(),
+            cost_adjust: t.cost_adjust,
+            closing: t.closing.into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MovementReportDto {
+    pub from: String,
+    pub to: String,
+    /// Theo mã hàng.
+    pub items: Vec<MovementRowDto>,
+    /// Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu.
+    pub next_cursor: Option<String>,
+    pub totals: MovementTotalsDto,
+}
+
+impl MovementReportDto {
+    pub fn new(range: DateRange, r: MovementReport) -> Self {
+        MovementReportDto {
+            from: ymd(range.from),
+            to: ymd(range.to),
+            items: r.page.items.into_iter().map(Into::into).collect(),
+            next_cursor: r.page.next_cursor,
+            totals: r.totals.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DebtPartyDto {
+    Customer,
+    Supplier,
+}
+
+impl From<Party> for DebtPartyDto {
+    fn from(p: Party) -> Self {
+        match p {
+            Party::Customer => DebtPartyDto::Customer,
+            Party::Supplier => DebtPartyDto::Supplier,
+        }
+    }
+}
+
+/// Công nợ của một khách hàng / NCC trong kỳ. Số dương: khách nợ cửa hàng / cửa hàng nợ NCC.
+/// `opening + increase − decrease = closing`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DebtRowDto {
+    pub id: String,
+    pub code: String,
+    /// Đối tác đã xoá có hậu tố "(đã xoá)".
+    pub name: String,
+    pub phone: String,
+    pub opening: i64,
+    pub increase: i64,
+    pub decrease: i64,
+    pub closing: i64,
+    /// Bút toán công nợ gần nhất trước cuối kỳ (UTC ISO).
+    pub last_activity_at: Option<String>,
+}
+
+impl From<DebtRow> for DebtRowDto {
+    fn from(r: DebtRow) -> Self {
+        DebtRowDto {
+            id: r.id,
+            code: r.code,
+            name: r.name,
+            phone: r.phone,
+            opening: r.opening,
+            increase: r.increase,
+            decrease: r.decrease,
+            closing: r.closing,
+            last_activity_at: r.last_activity_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DebtTotalsDto {
+    pub opening: i64,
+    pub increase: i64,
+    pub decrease: i64,
+    pub closing: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DebtReportDto {
+    pub party: DebtPartyDto,
+    pub from: String,
+    pub to: String,
+    /// Nợ cuối kỳ giảm dần.
+    pub rows: Vec<DebtRowDto>,
+    pub totals: DebtTotalsDto,
+}
+
+impl From<DebtReport> for DebtReportDto {
+    fn from(r: DebtReport) -> Self {
+        DebtReportDto {
+            party: r.party.into(),
+            from: ymd(r.range.from),
+            to: ymd(r.range.to),
+            rows: r.rows.into_iter().map(Into::into).collect(),
+            totals: DebtTotalsDto {
+                opening: r.totals.opening,
+                increase: r.totals.increase,
+                decrease: r.totals.decrease,
+                closing: r.totals.closing,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShiftReportRowDto {
+    /// Ca kèm tiền đầu ca, tiền phải có / đếm được / chênh lệch.
+    pub shift: ShiftDto,
+    /// Σ tổng hoá đơn đã hoàn thành của ca.
+    pub sales: i64,
+    /// Σ phiếu trả của ca.
+    pub returns: i64,
+    pub net: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShiftReportDto {
+    pub from: String,
+    pub to: String,
+    /// Mới mở trước.
+    pub rows: Vec<ShiftReportRowDto>,
+}
+
+impl ShiftReportDto {
+    pub fn new(range: DateRange, rows: Vec<ShiftReportRow>) -> Self {
+        ShiftReportDto {
+            from: ymd(range.from),
+            to: ymd(range.to),
+            rows: rows
+                .into_iter()
+                .map(|r| ShiftReportRowDto {
+                    shift: r.shift.into(),
+                    sales: r.sales,
+                    returns: r.returns,
+                    net: r.net,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LowStockDto {
+    /// Số hàng dưới mức tồn tối thiểu.
+    pub count: i64,
+    /// Tối đa 10 hàng, thiếu nhiều nhất trước.
+    pub top: Vec<StockRowDto>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ExpiringSummaryDto {
+    /// Lô còn tồn đã hết hạn.
+    pub expired_count: i64,
+    /// Lô còn tồn hết hạn trong `threshold_days` ngày tới.
+    pub expiring_count: i64,
+    pub threshold_days: i64,
+    /// Tối đa 10 lô, hạn gần nhất trước.
+    pub top: Vec<ExpiringLotDto>,
+}
+
+/// Một ngày của biểu đồ 30 ngày (từ tổng chứng từ; không có tiền hàng / giảm giá / giá vốn).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OverviewDayDto {
+    pub period: PeriodDto,
+    pub invoice_count: i64,
+    /// Doanh thu (sau mọi giảm giá).
+    pub sales: i64,
+    pub return_count: i64,
+    pub returns: i64,
+    /// `sales − returns`.
+    pub net: i64,
+}
+
+/// Tổng quan; mỗi phần chỉ có khi có quyền (thiếu quyền thì vắng hẳn khỏi JSON).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OverviewDto {
+    /// Doanh thu hôm nay (giờ máy chính); cần `report.sales` (giá vốn / lợi nhuận theo
+    /// `report.profit`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub today: Option<SalesTotalsDto>,
+    /// Cần `report.sales`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub yesterday: Option<SalesTotalsDto>,
+    /// 30 ngày tới hôm nay, kỳ cuối là hôm nay; cần `report.sales`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_30_days: Option<Vec<OverviewDayDto>>,
+    /// Cần `product.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub low_stock: Option<LowStockDto>,
+    /// Cần `product.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expiring: Option<ExpiringSummaryDto>,
+    /// `cash.view_all_shifts`: mọi quầy; chỉ `cash.shift`: ca của quầy này.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_shifts: Option<Vec<ShiftDto>>,
+}
+
+impl From<Overview> for OverviewDto {
+    fn from(o: Overview) -> Self {
+        OverviewDto {
+            today: o.today.map(Into::into),
+            yesterday: o.yesterday.map(Into::into),
+            last_30_days: o.last_30_days.map(|s| {
+                s.into_iter()
+                    .map(|d| OverviewDayDto {
+                        period: period_dto(d.period, Group::Day),
+                        invoice_count: d.invoice_count,
+                        sales: d.sales,
+                        return_count: d.return_count,
+                        returns: d.returns,
+                        net: d.net,
+                    })
+                    .collect()
+            }),
+            low_stock: o.low_stock.map(|l| LowStockDto {
+                count: l.count,
+                top: l.top.into_iter().map(Into::into).collect(),
+            }),
+            expiring: o.expiring.map(|e| ExpiringSummaryDto {
+                expired_count: e.expired_count,
+                expiring_count: e.expiring_count,
+                threshold_days: e.threshold_days,
+                top: e.top.into_iter().map(Into::into).collect(),
+            }),
+            open_shifts: o
+                .open_shifts
+                .map(|s| s.into_iter().map(Into::into).collect()),
+        }
+    }
+}
+
+/// Phiếu quỹ của ca gộp theo loại / phương thức / nhóm.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CashLineDto {
+    /// `receipt` (thu) hoặc `payment` (chi).
+    pub kind: String,
+    pub method: PayMethodDto,
+    /// `sale`, `sale_return`, `customer_payment`, `other_receipt`, `other_payment`, ...
+    pub category: String,
+    pub count: i64,
+    pub amount: i64,
+}
+
+/// Tóm tắt chốt ca để in phiếu chốt ca; không có giá vốn.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShiftSummaryDto {
+    pub shift: ShiftDto,
+    /// Doanh thu của ca (hoá đơn và phiếu trả của chính ca); không có `cogs` / `profit`.
+    pub sales: SalesTotalsDto,
+    pub payments: PaymentBreakdownDto,
+    /// Không gồm phiếu nộp tiền về quỹ lúc chốt ca.
+    pub cash_lines: Vec<CashLineDto>,
+    pub store_name: String,
+    pub store_address: String,
+    pub store_phone: String,
+}
+
+impl ShiftSummaryDto {
+    pub fn new(s: ShiftSummary, store: StoreInfo) -> Self {
+        ShiftSummaryDto {
+            shift: s.shift.into(),
+            sales: s.sales.into(),
+            payments: s.payments.into(),
+            cash_lines: s
+                .cash_lines
+                .into_iter()
+                .map(|l| CashLineDto {
+                    kind: l.kind.as_str().to_string(),
+                    method: l.method.into(),
+                    category: l.category,
+                    count: l.count,
+                    amount: l.amount,
+                })
+                .collect(),
+            store_name: store.name,
+            store_address: store.address,
+            store_phone: store.phone,
         }
     }
 }

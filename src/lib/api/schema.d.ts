@@ -967,6 +967,128 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/reports/debts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Công nợ khách hàng / NCC theo kỳ: đầu kỳ, phát sinh tăng / giảm, cuối kỳ. Cần
+     *     `partner.view`; công nợ NCC cần thêm `product.view_cost` (như lịch sử công nợ NCC).
+     */
+    get: operations['debts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/reports/overview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Tổng quan: doanh thu hôm nay / hôm qua / 30 ngày (`report.sales`, lợi nhuận theo
+     *     `report.profit`), hàng dưới mức tối thiểu và lô sắp hết hạn (`product.view`), ca đang mở
+     *     (`cash.view_all_shifts`: mọi quầy; `cash.shift`: quầy này). Ai đăng nhập cũng gọi được; phần
+     *     thiếu quyền vắng khỏi JSON.
+     */
+    get: operations['overview_route'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/reports/products': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Hàng bán chạy theo hàng hoặc danh mục; cần `report.sales`. `cogs` / `profit` / `margin_bp`
+     *     chỉ có khi có `report.profit`; `sort=profit` thiếu quyền đó thì 403.
+     */
+    get: operations['products'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/reports/sales': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Báo cáo doanh thu theo kỳ, theo thu ngân, theo quầy; cần `report.sales`. `cogs` / `profit`
+     *     chỉ có khi có `report.profit`.
+     */
+    get: operations['sales'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/reports/shifts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Báo cáo ca: ca mở trong khoảng, mới mở trước, kèm doanh thu và tiền mặt phải có / đếm được /
+     *     chênh lệch; cần `cash.view_all_shifts`.
+     */
+    get: operations['shifts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/reports/stock-movement': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Xuất – nhập – tồn theo kỳ (tồn đầu, nhập, trả NCC, bán, khách trả, kiểm kho, tồn cuối); cần
+     *     `product.view`. Giá trị (`value`, `cost_adjust`) chỉ có khi có `product.view_cost`.
+     */
+    get: operations['stock_movement'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/roles': {
     parameters: {
       query?: never;
@@ -1279,6 +1401,27 @@ export interface paths {
      *     cùng két; ca của két khác cần thêm `cash.view_all_shifts`. Ca đã chốt thì lỗi field `status`.
      */
     post: operations['close'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/shifts/{id}/summary': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Tóm tắt chốt ca để in phiếu chốt ca (doanh thu, tiền theo phương thức, phiếu quỹ của ca,
+     *     thông tin cửa hàng); không có giá vốn. Quyền như `GET /shifts/{id}`: `cash.shift` và ca của
+     *     két này / ca mình mở, hoặc `cash.view_all_shifts`. Không cần quyền báo cáo.
+     */
+    get: operations['summary'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -1760,6 +1903,18 @@ export interface components {
       /** @description Ca của két; `null` = quỹ cửa hàng. */
       shift_id?: string | null;
     };
+    /** @description Phiếu quỹ của ca gộp theo loại / phương thức / nhóm. */
+    CashLineDto: {
+      /** Format: int64 */
+      amount: number;
+      /** @description `sale`, `sale_return`, `customer_payment`, `other_receipt`, `other_payment`, ... */
+      category: string;
+      /** Format: int64 */
+      count: number;
+      /** @description `receipt` (thu) hoặc `payment` (chi). */
+      kind: string;
+      method: components['schemas']['PayMethodDto'];
+    };
     /** @enum {string} */
     CashSourceDto: 'shift' | 'store_fund';
     CashTotalsDto: {
@@ -1958,6 +2113,47 @@ export interface components {
       /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
       next_cursor?: string | null;
     };
+    /** @enum {string} */
+    DebtPartyDto: 'customer' | 'supplier';
+    DebtReportDto: {
+      from: string;
+      party: components['schemas']['DebtPartyDto'];
+      /** @description Nợ cuối kỳ giảm dần. */
+      rows: components['schemas']['DebtRowDto'][];
+      to: string;
+      totals: components['schemas']['DebtTotalsDto'];
+    };
+    /**
+     * @description Công nợ của một khách hàng / NCC trong kỳ. Số dương: khách nợ cửa hàng / cửa hàng nợ NCC.
+     *     `opening + increase − decrease = closing`.
+     */
+    DebtRowDto: {
+      /** Format: int64 */
+      closing: number;
+      code: string;
+      /** Format: int64 */
+      decrease: number;
+      id: string;
+      /** Format: int64 */
+      increase: number;
+      /** @description Bút toán công nợ gần nhất trước cuối kỳ (UTC ISO). */
+      last_activity_at?: string | null;
+      /** @description Đối tác đã xoá có hậu tố "(đã xoá)". */
+      name: string;
+      /** Format: int64 */
+      opening: number;
+      phone: string;
+    };
+    DebtTotalsDto: {
+      /** Format: int64 */
+      closing: number;
+      /** Format: int64 */
+      decrease: number;
+      /** Format: int64 */
+      increase: number;
+      /** Format: int64 */
+      opening: number;
+    };
     DeviceDto: {
       /** @description Bản ứng dụng thiết bị báo lần cuối. */
       app_version?: string | null;
@@ -2092,6 +2288,22 @@ export interface components {
       /** Format: int64 */
       qty_milli: number;
       sku: string;
+    };
+    ExpiringSummaryDto: {
+      /**
+       * Format: int64
+       * @description Lô còn tồn đã hết hạn.
+       */
+      expired_count: number;
+      /**
+       * Format: int64
+       * @description Lô còn tồn hết hạn trong `threshold_days` ngày tới.
+       */
+      expiring_count: number;
+      /** Format: int64 */
+      threshold_days: number;
+      /** @description Tối đa 10 lô, hạn gần nhất trước. */
+      top: components['schemas']['ExpiringLotDto'][];
     };
     HealthResponse: {
       api_version: string;
@@ -2371,6 +2583,15 @@ export interface components {
       qty_milli: number;
       status: components['schemas']['LotStatusDto'];
     };
+    LowStockDto: {
+      /**
+       * Format: int64
+       * @description Số hàng dưới mức tồn tối thiểu.
+       */
+      count: number;
+      /** @description Tối đa 10 hàng, thiếu nhiều nhất trước. */
+      top: components['schemas']['StockRowDto'][];
+    };
     /** @description Phiếu thu / chi lập tay. Không huỷ được: ghi sai thì lập phiếu ngược kèm ghi chú. */
     ManualCashEntryRequest: {
       /**
@@ -2405,6 +2626,58 @@ export interface components {
       permissions: string[];
       user: components['schemas']['UserDto'];
     };
+    MovementReportDto: {
+      from: string;
+      /** @description Theo mã hàng. */
+      items: components['schemas']['MovementRowDto'][];
+      /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
+      next_cursor?: string | null;
+      to: string;
+      totals: components['schemas']['MovementTotalsDto'];
+    };
+    /**
+     * @description Xuất – nhập – tồn của một hàng. Cột xuất (`purchase_return`, `sale`) là số dương;
+     *     `opening + purchase − purchase_return − sale + sale_return + adjust = closing`.
+     */
+    MovementRowDto: {
+      /** @description Kiểm kho (có dấu). */
+      adjust: components['schemas']['QvDto'];
+      base_unit: string;
+      closing: components['schemas']['QvDto'];
+      /**
+       * Format: int64
+       * @description Điều chỉnh giá vốn (chỉ giá trị); chỉ có khi có quyền `product.view_cost`.
+       */
+      cost_adjust?: number | null;
+      display_units: components['schemas']['UnitFactorDto'][];
+      name: string;
+      opening: components['schemas']['QvDto'];
+      product_id: string;
+      /** @description Nhập (gồm tồn đầu kỳ nhập Excel, trừ phiếu nhập huỷ). */
+      purchase: components['schemas']['QvDto'];
+      /** @description Trả nhà cung cấp. */
+      purchase_return: components['schemas']['QvDto'];
+      /** @description Bán (trừ hoá đơn huỷ, ghi vào ngày huỷ). */
+      sale: components['schemas']['QvDto'];
+      /** @description Khách trả. */
+      sale_return: components['schemas']['QvDto'];
+      sku: string;
+    };
+    /** @description Tổng của mọi hàng khớp bộ lọc (không chỉ trang hiện tại). */
+    MovementTotalsDto: {
+      adjust: components['schemas']['QvDto'];
+      closing: components['schemas']['QvDto'];
+      /**
+       * Format: int64
+       * @description Chỉ có khi có quyền `product.view_cost`.
+       */
+      cost_adjust?: number | null;
+      opening: components['schemas']['QvDto'];
+      purchase: components['schemas']['QvDto'];
+      purchase_return: components['schemas']['QvDto'];
+      sale: components['schemas']['QvDto'];
+      sale_return: components['schemas']['QvDto'];
+    };
     OpenShiftRequest: {
       note?: string | null;
       /**
@@ -2412,6 +2685,37 @@ export interface components {
        * @description Tiền đầu ca trong két (VND, >= 0).
        */
       opening_cash: number;
+    };
+    /** @description Một ngày của biểu đồ 30 ngày (từ tổng chứng từ; không có tiền hàng / giảm giá / giá vốn). */
+    OverviewDayDto: {
+      /** Format: int64 */
+      invoice_count: number;
+      /**
+       * Format: int64
+       * @description `sales − returns`.
+       */
+      net: number;
+      period: components['schemas']['PeriodDto'];
+      /** Format: int64 */
+      return_count: number;
+      /** Format: int64 */
+      returns: number;
+      /**
+       * Format: int64
+       * @description Doanh thu (sau mọi giảm giá).
+       */
+      sales: number;
+    };
+    /** @description Tổng quan; mỗi phần chỉ có khi có quyền (thiếu quyền thì vắng hẳn khỏi JSON). */
+    OverviewDto: {
+      expiring?: null | components['schemas']['ExpiringSummaryDto'];
+      /** @description 30 ngày tới hôm nay, kỳ cuối là hôm nay; cần `report.sales`. */
+      last_30_days?: components['schemas']['OverviewDayDto'][] | null;
+      low_stock?: null | components['schemas']['LowStockDto'];
+      /** @description `cash.view_all_shifts`: mọi quầy; chỉ `cash.shift`: ca của quầy này. */
+      open_shifts?: components['schemas']['ShiftDto'][] | null;
+      today?: null | components['schemas']['SalesTotalsDto'];
+      yesterday?: null | components['schemas']['SalesTotalsDto'];
     };
     PairRequest: {
       /** @description Mã 6 chữ số hiện trên máy chính. */
@@ -2454,8 +2758,54 @@ export interface components {
     };
     /** @enum {string} */
     PaperDto: 'mm58' | 'mm80';
+    /** @description Doanh thu của một thu ngân hoặc một quầy. */
+    PartyRowDto: {
+      /** @description `null` khi chứng từ không ghi người / quầy (tên "Không rõ"). */
+      id?: string | null;
+      name: string;
+      totals: components['schemas']['SalesTotalsDto'];
+    };
     /** @enum {string} */
     PayMethodDto: 'cash' | 'transfer';
+    /** @description Tiền theo phương thức thanh toán (VND). */
+    PaymentBreakdownDto: {
+      /**
+       * Format: int64
+       * @description Tiền mặt thực nhận (khách đưa − tiền thối).
+       */
+      cash: number;
+      /**
+       * Format: int64
+       * @description Ghi nợ khách.
+       */
+      debt: number;
+      /** Format: int64 */
+      refund_cash: number;
+      /**
+       * Format: int64
+       * @description Trả hàng trừ vào nợ khách.
+       */
+      refund_debt: number;
+      /** Format: int64 */
+      refund_transfer: number;
+      /** Format: int64 */
+      transfer: number;
+    };
+    /** @description Một kỳ của báo cáo (ngày giờ máy chính); kỳ tuần / tháng bị cắt theo `from` / `to`. */
+    PeriodDto: {
+      /** @description `YYYY-MM-DD`, gồm cả ngày này. */
+      end: string;
+      /** @description Ngày `2026-11-03`; tuần là thứ Hai đầu tuần `2026-11-02`; tháng `2026-11`. */
+      key: string;
+      /** @description Nhãn ngắn để hiện: `03/11`, `02/11–08/11`, `11/2026`. */
+      label: string;
+      /** @description `YYYY-MM-DD`. */
+      start: string;
+    };
+    PeriodRowDto: {
+      period: components['schemas']['PeriodDto'];
+      totals: components['schemas']['SalesTotalsDto'];
+    };
     PermissionGrantDto: {
       /** @description Khoá quyền, ví dụ `sale.discount`. */
       permission: string;
@@ -2550,6 +2900,48 @@ export interface components {
       track_lot?: boolean;
       units: components['schemas']['ProductUnitRequest'][];
     };
+    /**
+     * @description Một hàng (hoặc một danh mục) của báo cáo hàng bán chạy. Số lượng theo phần nghìn **đơn vị
+     *     cơ bản**.
+     */
+    ProductRowDto: {
+      base_unit?: string | null;
+      /**
+       * Format: int64
+       * @description Giá vốn; chỉ có khi có quyền `report.profit`.
+       */
+      cogs?: number | null;
+      /** @description Đơn vị bán hoặc nhập được, hệ số giảm dần (nhóm theo hàng). */
+      display_units: components['schemas']['UnitFactorDto'][];
+      /** @description Id hàng hoặc id danh mục; `null` = "Chưa phân loại". */
+      id?: string | null;
+      /**
+       * Format: int64
+       * @description Tỉ suất lợi nhuận (phần vạn của doanh thu thuần); chỉ có khi có quyền `report.profit`
+       *     và doanh thu thuần khác 0.
+       */
+      margin_bp?: number | null;
+      name: string;
+      /** Format: int64 */
+      net: number;
+      /** Format: int64 */
+      net_milli: number;
+      /**
+       * Format: int64
+       * @description Lợi nhuận gộp; chỉ có khi có quyền `report.profit`.
+       */
+      profit?: number | null;
+      /** Format: int64 */
+      returned_milli: number;
+      /** Format: int64 */
+      returns: number;
+      /** Format: int64 */
+      sales: number;
+      /** @description Chỉ có khi nhóm theo hàng. */
+      sku?: string | null;
+      /** Format: int64 */
+      sold_milli: number;
+    };
     ProductUnitDto: {
       barcodes: string[];
       /**
@@ -2591,6 +2983,18 @@ export interface components {
       name: string;
       /** Format: int64 */
       sale_price: number;
+    };
+    ProductsReportDto: {
+      from: string;
+      rows: components['schemas']['ProductRowDto'][];
+      to: string;
+      /**
+       * Format: int64
+       * @description Số dòng trước khi cắt theo `limit`.
+       */
+      total_rows: number;
+      /** @description Tổng theo bộ lọc (như báo cáo doanh thu), không phụ thuộc `q` và `limit`. */
+      totals: components['schemas']['SalesTotalsDto'];
     };
     PurchaseDto: {
       code: string;
@@ -2695,6 +3099,16 @@ export interface components {
        */
       total?: number | null;
     };
+    /** @description Số lượng (phần nghìn đơn vị cơ bản) và giá trị (VND). */
+    QvDto: {
+      /** Format: int64 */
+      qty_milli: number;
+      /**
+       * Format: int64
+       * @description Giá trị theo giá vốn; chỉ có khi có quyền `product.view_cost`.
+       */
+      value?: number | null;
+    };
     /** @description Dữ liệu in hoá đơn nhiệt. */
     ReceiptDto: {
       cancelled: boolean;
@@ -2755,6 +3169,8 @@ export interface components {
       /** @description Đủ mọi id ảnh của sản phẩm; ảnh đứng đầu là ảnh đại diện. */
       ids: string[];
     };
+    /** @enum {string} */
+    ReportGroupDto: 'day' | 'week' | 'month';
     ReturnLineDto: {
       expiry_date?: string | null;
       id: string;
@@ -2930,12 +3346,70 @@ export interface components {
       sale_price: number;
       unit_id: string;
     };
+    SalesReportDto: {
+      /** @description Doanh thu thuần giảm dần. */
+      by_cashier: components['schemas']['PartyRowDto'][];
+      by_device: components['schemas']['PartyRowDto'][];
+      /** @description `YYYY-MM-DD` (giờ máy chính). */
+      from: string;
+      group: components['schemas']['ReportGroupDto'];
+      payments?: null | components['schemas']['PaymentBreakdownDto'];
+      /** @description Đủ mọi kỳ trong khoảng (kỳ trống có số 0). */
+      series: components['schemas']['PeriodRowDto'][];
+      to: string;
+      totals: components['schemas']['SalesTotalsDto'];
+    };
     SalesSettingsDto: {
       /** @description Cho phép bán vượt tồn (người bán còn cần quyền `sale.sell_out_of_stock`). */
       allow_sell_beyond_stock: boolean;
       receipt: components['schemas']['ReceiptSettingsDto'];
       scale: components['schemas']['ScaleSettingsDto'];
       vietqr?: null | components['schemas']['VietQrSettingsDto'];
+    };
+    /** @description Tổng doanh thu (VND). Doanh thu thuần = doanh thu − trả hàng (theo ngày trả). */
+    SalesTotalsDto: {
+      /**
+       * Format: int64
+       * @description Giá vốn hàng bán (trừ phần trả lại); chỉ có khi có quyền `report.profit`.
+       */
+      cogs?: number | null;
+      /**
+       * Format: int64
+       * @description Giảm giá = giảm giá dòng + giảm cả đơn.
+       */
+      discount: number;
+      /**
+       * Format: int64
+       * @description Tiền hàng = Σ (thành tiền dòng + giảm giá dòng).
+       */
+      gross: number;
+      /**
+       * Format: int64
+       * @description Số hoá đơn đã hoàn thành (lọc danh mục: hoá đơn có dòng thuộc danh mục).
+       */
+      invoice_count: number;
+      /**
+       * Format: int64
+       * @description Doanh thu thuần.
+       */
+      net: number;
+      /**
+       * Format: int64
+       * @description Lợi nhuận gộp = thuần − giá vốn; chỉ có khi có quyền `report.profit`.
+       */
+      profit?: number | null;
+      /** Format: int64 */
+      return_count: number;
+      /**
+       * Format: int64
+       * @description Trả hàng (theo ngày trả).
+       */
+      returns: number;
+      /**
+       * Format: int64
+       * @description Doanh thu (sau mọi giảm giá).
+       */
+      sales: number;
     };
     /** @description Phần đọc từ tem cân. */
     ScaleLineDto: {
@@ -3070,6 +3544,40 @@ export interface components {
       items: components['schemas']['ShiftDto'][];
       /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
       next_cursor?: string | null;
+    };
+    ShiftReportDto: {
+      from: string;
+      /** @description Mới mở trước. */
+      rows: components['schemas']['ShiftReportRowDto'][];
+      to: string;
+    };
+    ShiftReportRowDto: {
+      /** Format: int64 */
+      net: number;
+      /**
+       * Format: int64
+       * @description Σ phiếu trả của ca.
+       */
+      returns: number;
+      /**
+       * Format: int64
+       * @description Σ tổng hoá đơn đã hoàn thành của ca.
+       */
+      sales: number;
+      /** @description Ca kèm tiền đầu ca, tiền phải có / đếm được / chênh lệch. */
+      shift: components['schemas']['ShiftDto'];
+    };
+    /** @description Tóm tắt chốt ca để in phiếu chốt ca; không có giá vốn. */
+    ShiftSummaryDto: {
+      /** @description Không gồm phiếu nộp tiền về quỹ lúc chốt ca. */
+      cash_lines: components['schemas']['CashLineDto'][];
+      payments: components['schemas']['PaymentBreakdownDto'];
+      /** @description Doanh thu của ca (hoá đơn và phiếu trả của chính ca); không có `cogs` / `profit`. */
+      sales: components['schemas']['SalesTotalsDto'];
+      shift: components['schemas']['ShiftDto'];
+      store_address: string;
+      store_name: string;
+      store_phone: string;
     };
     ShiftTotalsDto: {
       /** Format: int64 */
@@ -6494,6 +7002,309 @@ export interface operations {
       };
     };
   };
+  debts: {
+    parameters: {
+      query?: {
+        /** @description `customer` (mặc định) hoặc `supplier`. */
+        party?: string;
+        /** @description Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay. */
+        from?: string;
+        /** @description Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay. */
+        to?: string;
+        /** @description Một đoạn của tên / mã / điện thoại. */
+        q?: string;
+        /** @description Bỏ đối tác không có số nào khác 0 (mặc định `true`). */
+        only_nonzero?: boolean;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DebtReportDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  overview_route: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['OverviewDto'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  products: {
+    parameters: {
+      query?: {
+        /** @description Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay. */
+        from?: string;
+        /** @description Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay. */
+        to?: string;
+        /** @description `product` (mặc định) hoặc `category` (danh mục hiện tại của hàng). */
+        group?: string;
+        /** @description `revenue` (mặc định), `qty` hoặc `profit` (cần `report.profit`). */
+        sort?: string;
+        /** @description Theo hàng: tên / mã / mã vạch; theo danh mục: một phần tên danh mục. Không đổi `totals`. */
+        q?: string;
+        shift_id?: string;
+        cashier_id?: string;
+        device_id?: string;
+        category_id?: string;
+        /** @description Số dòng, mặc định 50, tối đa 500. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProductsReportDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  sales: {
+    parameters: {
+      query?: {
+        /** @description Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay. */
+        from?: string;
+        /** @description Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay. Tối đa 3 năm. */
+        to?: string;
+        /** @description `day` (mặc định, tối đa 186 ngày), `week` (bắt đầu thứ Hai) hoặc `month`. */
+        group?: string;
+        shift_id?: string;
+        cashier_id?: string;
+        device_id?: string;
+        /** @description Gồm cả danh mục con; khi lọc danh mục thì không có `payments`. */
+        category_id?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SalesReportDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  shifts: {
+    parameters: {
+      query?: {
+        /** @description Ngày **mở** ca từ (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay. */
+        from?: string;
+        /** @description Ngày mở ca đến (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay. */
+        to?: string;
+        device_id?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShiftReportDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  stock_movement: {
+    parameters: {
+      query?: {
+        /** @description Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay. */
+        from?: string;
+        /** @description Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay. */
+        to?: string;
+        /** @description Gồm cả danh mục con. */
+        category_id?: string;
+        /** @description Tên / mã hàng hoặc đúng mã vạch. */
+        q?: string;
+        /** @description Bỏ hàng không có số nào khác 0 (mặc định `true`). */
+        only_active?: boolean;
+        /** @description `next_cursor` của trang trước. */
+        cursor?: string;
+        /** @description Số dòng mỗi trang, mặc định 50, tối đa 500. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MovementReportDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   list: {
     parameters: {
       query?: never;
@@ -7527,6 +8338,52 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  summary: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description ID ca */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ShiftSummaryDto'];
         };
       };
       401: {

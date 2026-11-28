@@ -14,6 +14,7 @@ pub mod invoices;
 pub mod products;
 pub mod purchase_returns;
 pub mod purchases;
+pub mod reports;
 pub mod roles;
 pub mod sale_returns;
 pub mod sales;

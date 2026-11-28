@@ -5,11 +5,12 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use pos_core::cash::shifts::{self, CloseShift, OpenShift, ShiftQuery};
 use pos_core::catalog::DEFAULT_PAGE_LIMIT;
+use pos_core::store::get_store_info;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
 use crate::AppState;
-use crate::dto::{CloseShiftRequest, OpenShiftRequest, ShiftDto, ShiftPage};
+use crate::dto::{CloseShiftRequest, OpenShiftRequest, ShiftDto, ShiftPage, ShiftSummaryDto};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, ApiQuery, Auth};
 
@@ -141,6 +142,36 @@ pub async fn get(
 ) -> Result<Json<ShiftDto>, ApiError> {
     let s = state.db(move |db| shifts::get(db, &actor, &id)).await?;
     Ok(Json(s.into()))
+}
+
+/// Tóm tắt chốt ca để in phiếu chốt ca (doanh thu, tiền theo phương thức, phiếu quỹ của ca,
+/// thông tin cửa hàng); không có giá vốn. Quyền như `GET /shifts/{id}`: `cash.shift` và ca của
+/// két này / ca mình mở, hoặc `cash.view_all_shifts`. Không cần quyền báo cáo.
+#[utoipa::path(
+    get,
+    path = "/api/v1/shifts/{id}/summary",
+    tag = "cash",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    params(("id" = String, Path, description = "ID ca")),
+    responses(
+        (status = 200, body = ShiftSummaryDto),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+    )
+)]
+pub async fn summary(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+    Path(id): Path<String>,
+) -> Result<Json<ShiftSummaryDto>, ApiError> {
+    let (s, store) = state
+        .db(move |db| {
+            let s = shifts::summary(db.conn(), &actor, &id)?;
+            Ok((s, get_store_info(db)))
+        })
+        .await?;
+    Ok(Json(ShiftSummaryDto::new(s, store)))
 }
 
 /// Chốt ca: tính tiền phải có, chênh lệch và nộp tiền về quỹ cửa hàng. Cần `cash.shift` trên

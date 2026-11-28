@@ -19,7 +19,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::routing::{get, patch, post, put};
 use pos_core::auth::devices;
-use pos_core::db::Db;
+use pos_core::db::{Connection, Db, ReadDb};
 use pos_core::error::CoreError;
 use tokio::sync::oneshot;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -48,6 +48,9 @@ pub struct AppState {
     pub proof_secret: Arc<str>,
     /// Origin CORS thêm ngoài danh sách cố định (chỉ `pos-server --dev-cors-origin`, A21).
     pub dev_cors_origins: Vec<String>,
+    /// Kết nối chỉ đọc riêng cho báo cáo (T10), khoá riêng với [`AppState::db`]. `None` (DB
+    /// trong bộ nhớ của test) thì [`AppState::read`] dùng kết nối chính.
+    pub reader: Option<Arc<Mutex<ReadDb>>>,
 }
 
 impl AppState {
@@ -65,6 +68,57 @@ impl AppState {
             port: None,
             proof_secret: pos_core::auth::token::new_token().into(),
             dev_cors_origins: Vec::new(),
+            reader: None,
+        }
+    }
+
+    /// Gắn kết nối đọc riêng cho báo cáo ([`AppState::read`]).
+    pub fn with_reader(mut self, reader: ReadDb) -> AppState {
+        self.reader = Some(Arc::new(Mutex::new(reader)));
+        self
+    }
+
+    /// Chạy `f` (chỉ đọc) trên luồng chặn. Có [`AppState::reader`] thì khoá kết nối đọc, **không**
+    /// đụng khoá ghi của [`AppState::db`] (quầy vẫn bán được trong lúc báo cáo nặng chạy); không
+    /// có thì khoá `db` và chạy trên kết nối chính. Server đang tắt thì 503 như
+    /// [`AppState::db`]. Không lấy sự kiện (không ghi gì).
+    pub async fn read<T, F>(&self, f: F) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, CoreError> + Send + 'static,
+    {
+        if self.closing.load(Ordering::SeqCst) {
+            return Err(ApiError::shutting_down());
+        }
+        let closing = Arc::clone(&self.closing);
+        let joined = match &self.reader {
+            Some(reader) => {
+                let reader = Arc::clone(reader);
+                tokio::task::spawn_blocking(move || {
+                    let guard = reader.lock().unwrap_or_else(|e| e.into_inner());
+                    if closing.load(Ordering::SeqCst) || guard.is_closed() {
+                        return None;
+                    }
+                    Some(f(guard.conn()))
+                })
+                .await
+            }
+            None => {
+                let db = Arc::clone(&self.db);
+                tokio::task::spawn_blocking(move || {
+                    let guard = db.lock().unwrap_or_else(|e| e.into_inner());
+                    if closing.load(Ordering::SeqCst) || guard.is_closed() {
+                        return None;
+                    }
+                    Some(f(guard.conn()))
+                })
+                .await
+            }
+        };
+        match joined {
+            Ok(Some(result)) => result.map_err(ApiError::from),
+            Ok(None) => Err(ApiError::shutting_down()),
+            Err(e) => Err(ApiError::internal(&e.to_string())),
         }
     }
 
@@ -274,6 +328,13 @@ impl Modify for SecuritySchemes {
         routes::shifts::open,
         routes::shifts::get,
         routes::shifts::close,
+        routes::shifts::summary,
+        routes::reports::overview_route,
+        routes::reports::sales,
+        routes::reports::products,
+        routes::reports::stock_movement,
+        routes::reports::debts,
+        routes::reports::shifts,
         routes::cash_entries::list,
         routes::cash_entries::create,
         routes::imports::template,
@@ -435,6 +496,31 @@ impl Modify for SecuritySchemes {
         dto::ImportIssueDto,
         dto::ImportCountsDto,
         dto::ImportReportDto,
+        dto::ReportGroupDto,
+        dto::PeriodDto,
+        dto::SalesTotalsDto,
+        dto::PeriodRowDto,
+        dto::PaymentBreakdownDto,
+        dto::PartyRowDto,
+        dto::SalesReportDto,
+        dto::ProductRowDto,
+        dto::ProductsReportDto,
+        dto::QvDto,
+        dto::MovementRowDto,
+        dto::MovementTotalsDto,
+        dto::MovementReportDto,
+        dto::DebtPartyDto,
+        dto::DebtRowDto,
+        dto::DebtTotalsDto,
+        dto::DebtReportDto,
+        dto::ShiftReportRowDto,
+        dto::ShiftReportDto,
+        dto::LowStockDto,
+        dto::ExpiringSummaryDto,
+        dto::OverviewDayDto,
+        dto::OverviewDto,
+        dto::CashLineDto,
+        dto::ShiftSummaryDto,
     )),
     modifiers(&SecuritySchemes)
 )]
@@ -522,8 +608,8 @@ async fn not_found() -> ApiError {
 pub fn build_router(state: AppState) -> Router {
     use routes::{
         auth, cash_entries, categories, customers, devices, events, health, images, imports,
-        industries, invoices, products, purchase_returns, purchases, roles, sale_returns, sales,
-        setup, shifts, stock, stocktakes, store, supplier_debt, suppliers, users,
+        industries, invoices, products, purchase_returns, purchases, reports, roles, sale_returns,
+        sales, setup, shifts, stock, stocktakes, store, supplier_debt, suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -696,6 +782,16 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/shifts/current", get(shifts::current))
         .route("/api/v1/shifts/{id}", get(shifts::get))
         .route("/api/v1/shifts/{id}/close", post(shifts::close))
+        .route("/api/v1/shifts/{id}/summary", get(shifts::summary))
+        .route("/api/v1/reports/overview", get(reports::overview_route))
+        .route("/api/v1/reports/sales", get(reports::sales))
+        .route("/api/v1/reports/products", get(reports::products))
+        .route(
+            "/api/v1/reports/stock-movement",
+            get(reports::stock_movement),
+        )
+        .route("/api/v1/reports/debts", get(reports::debts))
+        .route("/api/v1/reports/shifts", get(reports::shifts))
         .route(
             "/api/v1/cash-entries",
             get(cash_entries::list).post(cash_entries::create),
@@ -799,6 +895,20 @@ impl ServerHandle {
             Ok(Err(e)) => eprintln!("[pos-api] không đóng được DB khi tắt: {e}"),
             Err(e) => eprintln!("[pos-api] không đóng được DB khi tắt: {e}"),
         }
+        // Kết nối đọc: báo cáo đang chạy dở phải xong trước (giữ khoá); không có hạn chờ riêng vì
+        // file DB chỉ thật sự nhả khi cả hai kết nối đã đóng.
+        if let Some(reader) = state.reader.as_ref().map(Arc::clone) {
+            let closed = tokio::task::spawn_blocking(move || {
+                let mut guard = reader.lock().unwrap_or_else(|e| e.into_inner());
+                guard.close()
+            })
+            .await;
+            match closed {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => eprintln!("[pos-api] không đóng được kết nối đọc khi tắt: {e}"),
+                Err(e) => eprintln!("[pos-api] không đóng được kết nối đọc khi tắt: {e}"),
+            }
+        }
     }
 
     /// Token thiết bị máy chính cho vỏ ứng dụng (N3), chạy **trong tiến trình** (không có route
@@ -867,7 +977,19 @@ pub async fn serve_with_hub(
         eprintln!("[pos-api] không dọn được applied_requests: {e}");
     }
     let prune_every = hub.prune_every;
+    // Kết nối đọc riêng cho báo cáo (T10), mở sau khi `Db::open` đã migrate. Không mở được thì
+    // báo cáo chạy trên kết nối chính (chậm quầy hơn nhưng vẫn đúng).
+    let reader = match ReadDb::open(&config.data_dir.join("pos.db")) {
+        Ok(r) => Some(r),
+        Err(e) => {
+            eprintln!("[pos-api] không mở được kết nối đọc cho báo cáo, dùng kết nối chính: {e}");
+            None
+        }
+    };
     let mut state = AppState::with_hub(db, config.data_dir, hub);
+    if let Some(reader) = reader {
+        state = state.with_reader(reader);
+    }
     state.dev_cors_origins = config.dev_cors_origins;
     let pruner = start_pruning(&state, prune_every);
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
