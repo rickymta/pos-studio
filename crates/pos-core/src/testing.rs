@@ -216,3 +216,29 @@ pub fn open_shift_for_test(db: &mut Db, actor: &Actor, opening: i64) -> String {
     .expect("mở ca")
     .id
 }
+
+pub use crate::import::Doc;
+
+/// Lùi thời điểm của chứng từ `id` về `at_utc` (UTC ISO, vd. từ [`vn`]): mọi mốc thời gian
+/// muộn hơn `at_utc` của chứng từ và các dòng liên quan (dòng, lô, `stock_ledger` theo
+/// `ref_id`, `cash_entries`, `*_debt_ledger`) thành `at_utc`. Gọi theo thứ tự thời gian, sau
+/// mỗi thao tác (vd. bán → lùi về giờ bán; huỷ → lùi về giờ huỷ). Panic nếu lỗi.
+pub fn backdate_doc(db: &Db, doc: Doc, id: &str, at_utc: &str) {
+    crate::import::backdate(db.conn(), doc, id, at_utc).expect("lùi giờ chứng từ");
+}
+
+/// Giờ máy +07:00 `YYYY-MM-DD HH:MM[:SS[.mmm]]` → UTC ISO mili-giây `…Z` (cùng định dạng
+/// `created_at`). Panic nếu sai định dạng.
+pub fn vn(local: &str) -> String {
+    let t = [
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+    ]
+    .iter()
+    .find_map(|f| chrono::NaiveDateTime::parse_from_str(local, f).ok())
+    .unwrap_or_else(|| panic!("giờ sai định dạng: {local}"));
+    (t - chrono::Duration::hours(7))
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
+}

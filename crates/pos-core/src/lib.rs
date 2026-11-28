@@ -12,6 +12,7 @@ pub mod ids;
 pub mod import;
 pub mod inventory;
 pub mod purchasing;
+pub mod reports;
 pub mod requests;
 pub mod sales;
 pub mod stocktake;

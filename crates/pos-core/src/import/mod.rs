@@ -5,6 +5,7 @@
 //! `sample` sinh file dữ liệu mẫu từ CSV nhúng sẵn và nạp bằng chính `commit`.
 
 mod apply;
+mod backdate;
 mod export;
 mod read;
 mod sample;
@@ -14,6 +15,8 @@ use crate::auth::{Actor, Permission};
 use crate::db::Db;
 use crate::error::CoreError;
 
+pub use backdate::Doc;
+pub(crate) use backdate::backdate;
 pub use export::export_products_xlsx;
 pub use read::{ParsedWorkbook, parse};
 pub use sample::{load_sample, perf_xlsx, sample_xlsx};

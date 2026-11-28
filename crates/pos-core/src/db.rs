@@ -19,6 +19,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (4, include_str!("../migrations/0004_sales.sql")),
     (5, include_str!("../migrations/0005_devices.sql")),
     (6, include_str!("../migrations/0006_applied_requests.sql")),
+    (7, include_str!("../migrations/0007_reports.sql")),
 ];
 
 /// Khoá `settings` lưu `store_id` (giá trị là chuỗi JSON).

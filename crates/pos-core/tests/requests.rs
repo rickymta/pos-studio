@@ -461,7 +461,7 @@ fn migration_6_adds_local_table() {
         assert_eq!(n, 0);
     }
     let db = Db::open(&path).unwrap();
-    assert_eq!(db.schema_version(), 6);
+    assert_eq!(db.schema_version(), 7);
     let objects: Vec<(String, String)> = {
         let mut stmt = db
             .conn()

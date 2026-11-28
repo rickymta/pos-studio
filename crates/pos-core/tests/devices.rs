@@ -459,7 +459,7 @@ fn migration_5_adds_pairing_and_presence_columns() {
         count(&db, "SELECT COUNT(*) FROM change_log")
     };
     let db = Db::open(&path).unwrap();
-    assert_eq!(db.schema_version(), 6);
+    assert_eq!(db.schema_version(), 7);
     assert_eq!(
         count(
             &db,
