@@ -15,6 +15,8 @@ use crate::db::{Db, WriteCtx};
 use crate::error::CoreError;
 use crate::ids::new_id;
 use crate::inventory::ledger::valid_date;
+use crate::reports::sales::PaymentBreakdown;
+use crate::reports::{SalesTotals, read_tx};
 
 /// Tổng tiền của ca (không tính phiếu nộp quỹ lúc chốt ca).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -154,6 +156,45 @@ fn load(conn: &Connection, id: &str) -> Result<Shift, CoreError> {
         .ok_or(CoreError::NotFound)?;
     s.totals = totals(conn, &s.id, s.opening_cash)?;
     Ok(s)
+}
+
+/// Ca mở trong `[lo, hi)` (UTC ISO), mới mở trước, kèm tổng tiền; `device_id` lọc theo két.
+pub(crate) fn opened_between(
+    conn: &Connection,
+    lo: &str,
+    hi: &str,
+    device_id: Option<&str>,
+) -> Result<Vec<Shift>, CoreError> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {COLS} {FROM} WHERE s.deleted_at IS NULL \
+         AND s.opened_at >= ?1 AND s.opened_at < ?2 AND (?3 IS NULL OR s.device_id = ?3) \
+         ORDER BY s.opened_at DESC, s.id DESC"
+    ))?;
+    let mut items: Vec<Shift> = stmt
+        .query_map(params![lo, hi, device_id], row)?
+        .collect::<Result<_, _>>()?;
+    for s in &mut items {
+        s.totals = totals(conn, &s.id, s.opening_cash)?;
+    }
+    Ok(items)
+}
+
+/// Ca đang mở (mọi két, hoặc chỉ két `device_id`), theo tên két, kèm tổng tiền.
+pub(crate) fn open_shifts(
+    conn: &Connection,
+    device_id: Option<&str>,
+) -> Result<Vec<Shift>, CoreError> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {COLS} {FROM} WHERE s.deleted_at IS NULL AND s.closed_at IS NULL \
+         AND (?1 IS NULL OR s.device_id = ?1) ORDER BY d.name, s.opened_at, s.id"
+    ))?;
+    let mut items: Vec<Shift> = stmt
+        .query_map(params![device_id], row)?
+        .collect::<Result<_, _>>()?;
+    for s in &mut items {
+        s.totals = totals(conn, &s.id, s.opening_cash)?;
+    }
+    Ok(items)
 }
 
 fn can_see(actor: &Actor, s: &Shift) -> bool {
@@ -328,16 +369,133 @@ pub fn close(db: &mut Db, actor: &Actor, id: &str, input: CloseShift) -> Result<
 
 /// Chi tiết một ca (xem quyền đọc ở đầu module).
 pub fn get(db: &Db, actor: &Actor, id: &str) -> Result<Shift, CoreError> {
+    get_conn(db.conn(), actor, id)
+}
+
+fn get_conn(conn: &Connection, actor: &Actor, id: &str) -> Result<Shift, CoreError> {
     if !actor.permissions.contains(&Permission::CashViewAllShifts) {
         actor.require(Permission::CashShift)?;
     }
-    let s = load(db.conn(), id)?;
+    let s = load(conn, id)?;
     if !can_see(actor, &s) {
         return Err(CoreError::PermissionDenied {
             permission: Permission::CashViewAllShifts.as_str().to_string(),
         });
     }
     Ok(s)
+}
+
+/// Phiếu quỹ của ca gộp theo `(loại, phương thức, nhóm)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CashLine {
+    pub kind: CashKind,
+    pub method: PayMethod,
+    /// `sale`, `sale_return`, `customer_payment`, `other_payment`, ... (xem [`NewCashEntry`]).
+    pub category: String,
+    pub count: i64,
+    pub amount: i64,
+}
+
+/// Tóm tắt chốt ca (T20): doanh thu, tiền theo phương thức, phiếu quỹ của ca. Không có giá vốn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShiftSummary {
+    pub shift: Shift,
+    /// Hoá đơn theo `invoices.shift_id`, phiếu trả theo `sale_returns.shift_id`; `cogs` /
+    /// `profit` luôn `None`.
+    pub sales: SalesTotals,
+    pub payments: PaymentBreakdown,
+    /// Phiếu quỹ theo `cash_entries.shift_id` (không tính phiếu nộp quỹ lúc chốt ca, như
+    /// `totals`), theo `(kind, method, category)`.
+    pub cash_lines: Vec<CashLine>,
+}
+
+/// Tóm tắt một ca để in phiếu chốt ca. Quyền đọc như [`get`] (`cash.shift` + ca của két mình /
+/// mình mở, hoặc `cash.view_all_shifts`); không cần quyền báo cáo. Chạy trong một giao dịch đọc.
+pub fn summary(conn: &Connection, actor: &Actor, id: &str) -> Result<ShiftSummary, CoreError> {
+    read_tx(conn, |conn| {
+        let shift = get_conn(conn, actor, id)?;
+        let (invoice_count, gross, discount, sales): (i64, i64, i64, i64) = conn.query_row(
+            "SELECT COUNT(DISTINCT i.id), COALESCE(SUM(l.line_total + l.discount), 0), \
+                    COALESCE(SUM(l.discount + l.alloc_discount), 0), \
+                    COALESCE(SUM(l.net_total), 0) \
+             FROM invoices i JOIN invoice_lines l ON l.invoice_id = i.id \
+             WHERE i.shift_id = ?1 AND i.status = 'completed' AND i.deleted_at IS NULL",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        let (cash, transfer, debt): (i64, i64, i64) = conn.query_row(
+            "SELECT COALESCE(SUM(paid_cash - change_amount), 0), \
+                    COALESCE(SUM(paid_transfer), 0), COALESCE(SUM(debt_amount), 0) \
+             FROM invoices WHERE shift_id = ?1 AND status = 'completed' AND deleted_at IS NULL",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let (return_count, returns, refund_cash, refund_transfer, refund_debt): (
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+        ) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(total), 0), COALESCE(SUM(refund_cash), 0), \
+                    COALESCE(SUM(refund_transfer), 0), COALESCE(SUM(refund_debt), 0) \
+             FROM sale_returns WHERE shift_id = ?1 AND status = 'completed' \
+             AND deleted_at IS NULL",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT kind, method, category, COUNT(*), COALESCE(SUM(amount), 0) \
+             FROM cash_entries WHERE shift_id = ?1 AND deleted_at IS NULL \
+             AND NOT (category = 'fund_transfer' AND ref_type = 'shift' AND ref_id = ?1) \
+             GROUP BY kind, method, category ORDER BY kind, method, category",
+        )?;
+        let cash_lines = stmt
+            .query_map([id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })?
+            .map(|row| {
+                let (kind, method, category, count, amount) = row?;
+                let bad = || CoreError::Database(format!("phiếu quỹ lạ: {kind} / {method}"));
+                Ok(CashLine {
+                    kind: CashKind::parse(&kind).ok_or_else(bad)?,
+                    method: PayMethod::parse(&method).ok_or_else(bad)?,
+                    category,
+                    count,
+                    amount,
+                })
+            })
+            .collect::<Result<Vec<_>, CoreError>>()?;
+        Ok(ShiftSummary {
+            shift,
+            sales: SalesTotals {
+                invoice_count,
+                gross,
+                discount,
+                sales,
+                return_count,
+                returns,
+                net: sales - returns,
+                cogs: None,
+                profit: None,
+            },
+            payments: PaymentBreakdown {
+                cash,
+                transfer,
+                debt,
+                refund_cash,
+                refund_transfer,
+                refund_debt,
+            },
+            cash_lines,
+        })
+    })
 }
 
 /// Danh sách ca mới mở trước, phân trang bằng cursor `(opened_at, id)`.

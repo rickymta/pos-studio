@@ -5,10 +5,13 @@
 //! Quyền: `report.sales` cho doanh thu / hàng bán chạy; mọi trường giá vốn hàng bán / lợi nhuận
 //! chỉ có khi có `report.profit` (thiếu thì trường là `None`, không phải 0).
 
+pub mod debts;
 pub mod movement;
+pub mod overview;
 pub mod products;
 pub mod range;
 pub mod sales;
+pub mod shifts;
 
 use rusqlite::Connection;
 

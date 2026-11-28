@@ -3,12 +3,12 @@ use std::collections::BTreeSet;
 use pos_core::auth::Actor;
 use pos_core::auth::setup::{SetupInput, setup_store};
 use pos_core::catalog::products::{self, ProductInput, ProductUnitInput};
-use pos_core::db::{Db, next_code};
+use pos_core::db::{Db, ReadDb, next_code};
 use pos_core::error::CoreError;
 use pos_core::hlc::Hlc;
 use pos_core::ids::new_id;
 use pos_core::inventory::ledger::{LotRef, Movement, MovementKind};
-use pos_core::testing::{actor_for, post_for_test, seeded_db};
+use pos_core::testing::{actor_for, post_for_test, seeded_db, seeded_db_at};
 use uuid::Uuid;
 
 const COMMON: [&str; 7] = [
@@ -756,4 +756,64 @@ fn close_releases_file_and_is_idempotent() {
     drop(db);
     let db = Db::open(&path).unwrap();
     assert_eq!(db.schema_version(), version);
+}
+
+#[test]
+fn read_db_is_read_only_and_sees_commits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pos.db");
+    let (mut db, ids) = seeded_db_at(&path);
+    let reader = ReadDb::open(&path).unwrap();
+    let industries = |r: &ReadDb| -> i64 {
+        r.conn()
+            .query_row("SELECT COUNT(*) FROM industries", [], |r| r.get(0))
+            .unwrap()
+    };
+    let before = industries(&reader);
+    let owner = actor_for(&db, &ids.owner_user_id);
+    db.write(&owner, |ctx| insert_industry(ctx, &new_id(), "Ngành mới"))
+        .unwrap();
+    // Lần ghi đã commit thấy ngay ở kết nối đọc.
+    assert_eq!(industries(&reader), before + 1);
+    let query_only: i64 = reader
+        .conn()
+        .query_row("PRAGMA query_only", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(query_only, 1);
+    assert!(reader.conn().execute("DELETE FROM industries", []).is_err());
+    assert_eq!(industries(&reader), before + 1);
+    // Đang có giao dịch đọc mở trên ReadDb thì Db vẫn ghi được (WAL).
+    let tx = reader.conn().unchecked_transaction().unwrap();
+    assert_eq!(
+        tx.query_row("SELECT COUNT(*) FROM industries", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        before + 1
+    );
+    db.write(&owner, |ctx| insert_industry(ctx, &new_id(), "Ngành nữa"))
+        .unwrap();
+    // Ảnh chụp của giao dịch đọc không đổi.
+    assert_eq!(
+        tx.query_row("SELECT COUNT(*) FROM industries", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        before + 1
+    );
+    drop(tx);
+    assert_eq!(industries(&reader), before + 2);
+
+    let mut reader = reader;
+    reader.close().unwrap();
+    assert!(reader.is_closed());
+    reader.close().expect("đóng lần hai không làm gì");
+
+    // CSDL mới hơn ứng dụng → SCHEMA_TOO_NEW; chưa nâng cấp đủ → lỗi CSDL.
+    db.conn().pragma_update(None, "user_version", 99).unwrap();
+    assert!(matches!(
+        ReadDb::open(&path),
+        Err(CoreError::SchemaTooNew { found: 99, .. })
+    ));
+    let old = dir.path().join("old.db");
+    drop(Db::open_at_version_for_test(&old, 6).unwrap());
+    assert!(matches!(ReadDb::open(&old), Err(CoreError::Database(_))));
 }

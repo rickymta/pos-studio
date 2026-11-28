@@ -395,15 +395,41 @@ pub fn expiring_on(
         Some(n) => n,
         None => settings::get(db).expiry_warning_days,
     };
-    let mut stmt = db.conn().prepare(
-        "SELECT p.id, p.sku, p.name, l.id, l.lot_no, l.expiry_date, sl.qty_milli, p.base_unit \
-         FROM stock_lots sl \
-         JOIN lots l ON l.id = sl.lot_id AND l.deleted_at IS NULL \
-         JOIN products p ON p.id = sl.product_id AND p.deleted_at IS NULL \
-         WHERE sl.deleted_at IS NULL AND sl.qty_milli > 0 \
-         ORDER BY l.expiry_date, p.search_text, l.id",
-    )?;
-    let rows = stmt.query_map([], |r| {
+    let mut out = expiring_lots(db.conn(), within, query.include_expired, today)?;
+    let mut unit_stmt = db.conn().prepare(DISPLAY_UNITS_SQL)?;
+    for lot in &mut out {
+        lot.display_units = display_units(&mut unit_stmt, &lot.product_id)?;
+    }
+    Ok(out)
+}
+
+/// Lô còn tồn có hạn dùng `<= ?1` (và `>= ?2` khi `?2` khác NULL), hạn gần nhất trước.
+pub(crate) const EXPIRING_SQL: &str = "SELECT p.id, p.sku, p.name, l.id, l.lot_no, \
+       l.expiry_date, sl.qty_milli, p.base_unit \
+     FROM stock_lots sl \
+     CROSS JOIN lots l ON l.id = sl.lot_id AND l.deleted_at IS NULL \
+     JOIN products p ON p.id = sl.product_id AND p.deleted_at IS NULL \
+     WHERE sl.lot_id IS NOT NULL AND sl.qty_milli > 0 AND sl.deleted_at IS NULL \
+       AND l.expiry_date <= ?1 AND (?2 IS NULL OR l.expiry_date >= ?2) \
+     ORDER BY l.expiry_date, p.search_text, l.id";
+
+/// Lô còn tồn có `days_left <= within` (bỏ lô đã hết hạn nếu `!include_expired`), hạn gần nhất
+/// trước; `display_units` để trống (caller điền khi cần).
+pub(crate) fn expiring_lots(
+    conn: &rusqlite::Connection,
+    within: i64,
+    include_expired: bool,
+    today: NaiveDate,
+) -> Result<Vec<ExpiringLot>, CoreError> {
+    // Hạn dùng `YYYY-MM-DD` so sánh chuỗi được; lọc thêm bằng ngày đã parse ở dưới. Đi từ các lô
+    // **còn tồn** (chỉ mục một phần `stock_lots_in_stock_idx`, `CROSS JOIN` giữ thứ tự nối):
+    // bảng `lots` giữ cả lô đã bán hết từ nhiều năm, đi từ hạn dùng sẽ quét cả chúng.
+    let cutoff = (today + chrono::Duration::days(within))
+        .format("%Y-%m-%d")
+        .to_string();
+    let floor = (!include_expired).then(|| today.format("%Y-%m-%d").to_string());
+    let mut stmt = conn.prepare_cached(EXPIRING_SQL)?;
+    let rows = stmt.query_map(params![cutoff, floor], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
@@ -415,7 +441,6 @@ pub fn expiring_on(
             r.get::<_, String>(7)?,
         ))
     })?;
-    let mut unit_stmt = db.conn().prepare(DISPLAY_UNITS_SQL)?;
     let mut out = Vec::new();
     for row in rows {
         let (product_id, sku, name, lot_id, lot_no, expiry_date, qty_milli, base_unit) = row?;
@@ -423,10 +448,9 @@ pub fn expiring_on(
             continue;
         };
         let days_left = (date - today).num_days();
-        if days_left > within || (days_left < 0 && !query.include_expired) {
+        if days_left > within || (days_left < 0 && !include_expired) {
             continue;
         }
-        let display_units = display_units(&mut unit_stmt, &product_id)?;
         out.push(ExpiringLot {
             product_id,
             sku,
@@ -437,7 +461,7 @@ pub fn expiring_on(
             qty_milli,
             days_left,
             base_unit,
-            display_units,
+            display_units: Vec::new(),
         });
     }
     Ok(out)

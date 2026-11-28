@@ -2,11 +2,15 @@ use pos_core::auth::Actor;
 use pos_core::cash::book::{self, CashQuery, Fund};
 use pos_core::cash::shifts::{self, CloseShift, OpenShift, ShiftQuery};
 use pos_core::cash::{self, CashKind, CashSource, ManualCashEntry, PayMethod};
+use pos_core::catalog::customers::{self, NewCustomer};
 use pos_core::catalog::products::{self, ProductInput, ProductUnitInput};
 use pos_core::db::Db;
 use pos_core::error::CoreError;
+use pos_core::inventory::ledger::{LotRef, Movement, MovementKind};
 use pos_core::purchasing::orders::{self, NewPurchase, NewPurchaseLine, PurchaseHeaderPatch};
-use pos_core::testing::{SeedIds, actor_for, actor_on, add_device, seeded_db};
+use pos_core::sales::invoices::{self, Checkout, CheckoutLine, DiscountInput};
+use pos_core::sales::returns::{self, NewSaleReturn, NewSaleReturnLine, SaleRefundMethod};
+use pos_core::testing::{SeedIds, actor_for, actor_on, add_device, post_for_test, seeded_db};
 
 fn field_of(e: &CoreError) -> Option<&str> {
     match e {
@@ -845,4 +849,249 @@ fn fund_all_totals_skip_shift_handover_and_cashier_cannot_see_store_balance() {
     .unwrap();
     assert_eq!(own.store_fund_cash_balance, None);
     assert_eq!(own.totals.payments_cash, 80_000);
+}
+
+// ===== M6: tóm tắt chốt ca =====
+
+fn item(e: &mut Env, name: &str, price: i64) -> (String, String) {
+    let unit = ProductUnitInput {
+        id: None,
+        name: "cái".into(),
+        factor_milli: 1000,
+        sale_price: price,
+        last_purchase_price: None,
+        for_purchase: true,
+        for_sale: true,
+        is_default_purchase: true,
+        is_default_sale: true,
+        barcodes: vec![],
+    };
+    let p = products::create(
+        &mut e.db,
+        &e.owner.clone(),
+        ProductInput {
+            sku: None,
+            name: name.into(),
+            category_id: None,
+            brand: None,
+            base_unit: "cái".into(),
+            track_lot: false,
+            is_weighed: false,
+            scale_plu: None,
+            min_stock_milli: 0,
+            description: None,
+            active: true,
+            units: vec![unit],
+        },
+    )
+    .unwrap();
+    let owner = e.owner.clone();
+    post_for_test(
+        &mut e.db,
+        &owner,
+        Movement {
+            product_id: &p.id,
+            lot: LotRef::None,
+            qty_delta_milli: 100_000,
+            kind: MovementKind::Opening,
+            ref_type: "test",
+            ref_id: "opening",
+            ref_line_id: None,
+            amount: Some(100 * price / 2),
+        },
+    );
+    (p.id, p.units[0].id.clone())
+}
+
+fn sell_line(item: &(String, String), qty: i64, discount: Option<i64>) -> CheckoutLine {
+    CheckoutLine {
+        product_id: item.0.clone(),
+        unit_id: item.1.clone(),
+        qty_milli: qty * 1_000,
+        unit_price: None,
+        discount: discount.map(DiscountInput::Amount),
+        scale_code: None,
+    }
+}
+
+fn checkout(
+    lines: Vec<CheckoutLine>,
+    customer_id: Option<String>,
+    paid_cash: i64,
+    paid_transfer: i64,
+) -> Checkout {
+    Checkout {
+        id: pos_core::ids::new_id(),
+        customer_id,
+        lines,
+        discount: None,
+        paid_cash,
+        paid_transfer,
+        note: String::new(),
+        expected_total: None,
+    }
+}
+
+#[test]
+fn shift_summary_exact() {
+    let mut e = env();
+    let water = item(&mut e, "Nước suối", 10_000);
+    let cake = item(&mut e, "Bánh", 10_000);
+    let owner = e.owner.clone();
+    let k = customers::create(
+        &mut e.db,
+        &owner,
+        NewCustomer {
+            code: None,
+            name: "Khách K".into(),
+            phone: None,
+            address: None,
+            note: None,
+        },
+    )
+    .unwrap()
+    .id;
+    let s = open(&mut e.db, &owner, 500_000);
+    // HD1: 1 nước giảm 1.000 (9.000) + 20 bánh giảm 2.000 (198.000) = 207.000; đưa 210.000.
+    let hd1 = invoices::checkout(
+        &mut e.db,
+        &owner,
+        checkout(
+            vec![
+                sell_line(&water, 1, Some(1_000)),
+                sell_line(&cake, 20, Some(2_000)),
+            ],
+            None,
+            210_000,
+            0,
+        ),
+    )
+    .unwrap()
+    .invoice;
+    assert_eq!((hd1.total, hd1.change_amount), (207_000, 3_000));
+    // HD2: chuyển khoản 10.000; HD3: ghi nợ 30.000.
+    invoices::checkout(
+        &mut e.db,
+        &owner,
+        checkout(vec![sell_line(&water, 1, None)], None, 0, 10_000),
+    )
+    .unwrap();
+    let hd3 = invoices::checkout(
+        &mut e.db,
+        &owner,
+        checkout(vec![sell_line(&cake, 3, None)], Some(k), 0, 0),
+    )
+    .unwrap()
+    .invoice;
+    assert_eq!(hd3.debt_amount, 30_000);
+    // Trả nước của HD1: 9.000 tiền mặt.
+    returns::create(
+        &mut e.db,
+        &owner,
+        NewSaleReturn {
+            id: pos_core::ids::new_id(),
+            invoice_id: hd1.id.clone(),
+            lines: vec![NewSaleReturnLine {
+                invoice_line_id: hd1.lines[0].id.clone(),
+                qty_milli: 1_000,
+            }],
+            refund_method: SaleRefundMethod::Cash,
+            note: String::new(),
+        },
+    )
+    .unwrap();
+    // Phiếu chi tay 50.000 từ két.
+    cash::create_manual(
+        &mut e.db,
+        &owner,
+        manual(
+            CashKind::Payment,
+            PayMethod::Cash,
+            50_000,
+            CashSource::Shift,
+            "Mua đá",
+        ),
+    )
+    .unwrap();
+    // Chốt: đếm 640.000, nộp quỹ 100.000 (phiếu nộp quỹ không vào tóm tắt).
+    let closed = shifts::close(&mut e.db, &owner, &s.id, close(640_000, 100_000)).unwrap();
+    assert_eq!(
+        (closed.expected_cash, closed.diff),
+        (Some(648_000), Some(-8_000))
+    );
+
+    let sum = shifts::summary(e.db.conn(), &owner, &s.id).unwrap();
+    assert_eq!(sum.shift.id, s.id);
+    assert_eq!(sum.shift.expected_cash, Some(648_000));
+    assert_eq!(sum.shift.counted_cash, Some(640_000));
+    assert_eq!(sum.shift.diff, Some(-8_000));
+    assert_eq!(sum.shift.totals.expected_cash, 648_000);
+    let t = &sum.sales;
+    assert_eq!(
+        (t.invoice_count, t.gross, t.discount, t.sales),
+        (3, 250_000, 3_000, 247_000)
+    );
+    assert_eq!((t.return_count, t.returns, t.net), (1, 9_000, 238_000));
+    assert_eq!((t.cogs, t.profit), (None, None));
+    let p = &sum.payments;
+    assert_eq!(
+        (
+            p.cash,
+            p.transfer,
+            p.debt,
+            p.refund_cash,
+            p.refund_transfer,
+            p.refund_debt
+        ),
+        (207_000, 10_000, 30_000, 9_000, 0, 0)
+    );
+    let lines: Vec<(CashKind, PayMethod, &str, i64, i64)> = sum
+        .cash_lines
+        .iter()
+        .map(|l| (l.kind, l.method, l.category.as_str(), l.count, l.amount))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (
+                CashKind::Payment,
+                PayMethod::Cash,
+                "other_payment",
+                1,
+                50_000
+            ),
+            (CashKind::Payment, PayMethod::Cash, "sale_return", 1, 9_000),
+            (CashKind::Receipt, PayMethod::Cash, "sale", 1, 207_000),
+            (CashKind::Receipt, PayMethod::Transfer, "sale", 1, 10_000),
+        ]
+    );
+}
+
+#[test]
+fn shift_summary_visibility() {
+    let mut e = env();
+    let cashier = e.cashier.clone();
+    let s = open(&mut e.db, &cashier, 0);
+    let dev2 = add_device(&mut e.db, "Quầy 2");
+    let owner2 = actor_on(&e.db, &e.ids.owner_user_id, &dev2);
+    let s2 = open(&mut e.db, &owner2, 0);
+    // Thu ngân xem được ca két mình (không cần quyền báo cáo), không xem được ca két khác.
+    let mine = shifts::summary(e.db.conn(), &e.cashier, &s.id).unwrap();
+    assert_eq!(mine.sales.invoice_count, 0);
+    assert!(mine.cash_lines.is_empty());
+    let err = shifts::summary(e.db.conn(), &e.cashier, &s2.id).unwrap_err();
+    assert_eq!(denied(&err), Some("cash.view_all_shifts"));
+    assert_eq!(
+        shifts::summary(e.db.conn(), &e.owner, &s2.id)
+            .unwrap()
+            .shift
+            .id,
+        s2.id
+    );
+    let err = shifts::summary(e.db.conn(), &e.keeper, &s.id).unwrap_err();
+    assert_eq!(denied(&err), Some("cash.shift"));
+    assert_eq!(
+        shifts::summary(e.db.conn(), &e.owner, "khong-co").unwrap_err(),
+        CoreError::NotFound
+    );
 }

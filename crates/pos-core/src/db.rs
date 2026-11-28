@@ -4,7 +4,10 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use chrono::{SecondsFormat, Utc};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+/// Kết nối SQLite mà hàm báo cáo nhận (`ReadDb::conn`, `Db::conn`); xuất lại để crate gọi không cần
+/// phụ thuộc `rusqlite`.
+pub use rusqlite::Connection;
+use rusqlite::{OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::auth::Actor;
 use crate::error::CoreError;
@@ -292,6 +295,73 @@ impl Db {
     }
 }
 
+/// Số migration cao nhất ứng dụng hiểu (`PRAGMA user_version` của CSDL đã nâng cấp đủ).
+pub fn supported_schema_version() -> i64 {
+    MIGRATIONS.iter().map(|(v, _)| *v).max().unwrap_or(0)
+}
+
+/// Kết nối SQLite **chỉ đọc** thứ hai tới cùng file CSDL (T10): báo cáo nặng chạy ở đây, không
+/// giữ khoá của [`Db`] nên quầy vẫn bán được (WAL cho đọc song song với ghi). Mở **sau** khi
+/// [`Db::open`] đã chạy migration; CSDL chưa nâng cấp đủ (hoặc mới hơn ứng dụng) thì lỗi.
+pub struct ReadDb {
+    conn: Connection,
+    closed: bool,
+}
+
+impl ReadDb {
+    /// Mở `path` với `SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only = ON`, `busy_timeout` 5000;
+    /// `schema_version` phải đúng bằng của ứng dụng (lớn hơn → `SCHEMA_TOO_NEW`, nhỏ hơn → lỗi
+    /// CSDL).
+    pub fn open(path: &Path) -> Result<ReadDb, CoreError> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_URI,
+        )?;
+        conn.pragma_update(None, "busy_timeout", 5000)?;
+        conn.pragma_update(None, "query_only", "ON")?;
+        let found: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let supported = supported_schema_version();
+        if found > supported {
+            return Err(CoreError::SchemaTooNew { found, supported });
+        }
+        if found < supported {
+            return Err(CoreError::Database(format!(
+                "CSDL ở phiên bản {found}, chưa nâng cấp lên {supported}"
+            )));
+        }
+        Ok(ReadDb {
+            conn,
+            closed: false,
+        })
+    }
+
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// Đóng kết nối file (như [`Db::close`]): kết nối được thay bằng CSDL bộ nhớ trống, nên
+    /// tầng gọi phải kiểm [`ReadDb::is_closed`] trước. Gọi lần hai không làm gì.
+    pub fn close(&mut self) -> Result<(), CoreError> {
+        if self.closed {
+            return Ok(());
+        }
+        let old = std::mem::replace(&mut self.conn, Connection::open_in_memory()?);
+        if let Err((conn, e)) = old.close() {
+            self.conn = conn;
+            return Err(e.into());
+        }
+        self.closed = true;
+        Ok(())
+    }
+
+    /// `true` sau khi [`ReadDb::close`] thành công.
+    pub fn is_closed(&self) -> bool {
+        self.closed
+    }
+}
+
 /// Tăng số trong `doc_sequences` và trả mã dạng `{prefix}{n:06}` (ví dụ `SP000001`).
 pub fn next_code(ctx: &WriteCtx, prefix: &str) -> Result<String, CoreError> {
     let next: i64 = ctx.tx.query_row(
@@ -328,7 +398,7 @@ fn read_store_id(conn: &Connection) -> Result<Option<String>, CoreError> {
 /// Chạy các migration chưa áp dụng; `upto` giới hạn số migration cao nhất (chỉ dùng cho test).
 fn migrate(conn: &mut Connection, upto: Option<i64>) -> Result<(), CoreError> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    let supported = MIGRATIONS.iter().map(|(v, _)| *v).max().unwrap_or(0);
+    let supported = supported_schema_version();
     if current > supported {
         return Err(CoreError::SchemaTooNew {
             found: current,

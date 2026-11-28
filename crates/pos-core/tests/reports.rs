@@ -6,7 +6,9 @@ use std::collections::HashSet;
 
 use chrono::NaiveDate;
 use pos_core::auth::{Actor, Permission};
+use pos_core::cash::{CashSource, PayMethod};
 use pos_core::catalog::categories::{self, NewCategory};
+use pos_core::catalog::customers::{self, NewCustomer};
 use pos_core::catalog::industries;
 use pos_core::catalog::products::{self, ProductInput, ProductUnitInput};
 use pos_core::catalog::suppliers::{self, NewSupplier};
@@ -17,15 +19,20 @@ use pos_core::inventory::ledger::{LotRef, Movement, MovementKind, verify_balance
 use pos_core::purchasing::orders::{self, NewPurchase, NewPurchaseLine};
 use pos_core::purchasing::returns::RefundMethod;
 use pos_core::purchasing::returns::{self as purchase_returns, NewPurchaseReturn, NewReturnLine};
+use pos_core::purchasing::supplier_debt::{self, SupplierPayment};
+use pos_core::reports::debts::{DebtQuery, DebtReport, DebtRow, Party, debt_report};
 use pos_core::reports::movement::{
     MovementQuery, MovementReport, MovementRow, Qv, movement_report,
 };
+use pos_core::reports::overview::{explain_overview, overview};
 use pos_core::reports::products::{
     ProductGroup, ProductRow, ProductSort, ProductsQuery, ProductsReport, UNCATEGORIZED,
     products_report,
 };
 use pos_core::reports::sales::{SalesQuery, SalesReport, explain_sales, sales_report};
+use pos_core::reports::shifts::{ShiftReportQuery, shift_report};
 use pos_core::reports::{DateRange, Group, ReportClock, SalesFilter, SalesTotals, bounds};
+use pos_core::sales::customer_debt::{self, CustomerPayment};
 use pos_core::sales::invoices::{self, Checkout, CheckoutLine, DiscountInput};
 use pos_core::sales::returns::{self, NewSaleReturn, NewSaleReturnLine, SaleRefundMethod};
 use pos_core::stocktake::{self, NewStocktake, StocktakeScan};
@@ -1141,8 +1148,10 @@ fn migration_7_adds_only_indexes() {
         [
             "customer_debt_ledger_created_idx",
             "invoice_lines_report_idx",
+            "products_min_stock_idx",
             "sale_return_lines_report_idx",
             "stock_ledger_created_idx",
+            "stock_lots_in_stock_idx",
             "supplier_debt_ledger_created_idx",
         ]
     );
@@ -2210,6 +2219,592 @@ fn invariants_hold_on_demo_sales() {
     assert_movement_matches_current(&db, &owner, r.from);
 }
 
+// ===== Task 3: công nợ theo kỳ =====
+
+fn new_customer(db: &mut Db, owner: &Actor, name: &str) -> String {
+    customers::create(
+        db,
+        owner,
+        NewCustomer {
+            code: None,
+            name: name.into(),
+            phone: Some("0901234567".into()),
+            address: None,
+            note: None,
+        },
+    )
+    .unwrap()
+    .id
+}
+
+/// Bán `qty` lon Coca (10.000/lon) ghi nợ hết cho khách `customer`, lùi về `at`.
+fn debt_sale(db: &mut Db, owner: &Actor, coca: &Item, customer: &str, qty: i64, at: &str) {
+    sell_at(
+        db,
+        owner,
+        Checkout {
+            customer_id: Some(customer.into()),
+            ..sale(vec![line(coca, 0, qty * 1_000)], 0, 0)
+        },
+        at,
+    );
+}
+
+fn debts(db: &Db, actor: &Actor, party: Party, r: DateRange, only_nonzero: bool) -> DebtReport {
+    debt_report(
+        db.conn(),
+        actor,
+        &clock(),
+        &DebtQuery {
+            party,
+            range: r,
+            q: None,
+            only_nonzero,
+        },
+    )
+    .unwrap()
+}
+
+fn debt_nums(r: &DebtRow) -> [i64; 4] {
+    [r.opening, r.increase, r.decrease, r.closing]
+}
+
+/// Khách K: bán nợ 100.000 (01/11), bán nợ 50.000 (03/11), thu 30.000 (04/11), bán nợ 20.000
+/// (08/11). Khách L không phát sinh.
+fn debt_fixture() -> (Db, SeedIds, Actor, String, String) {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let coca = coca(&mut db, &owner, None);
+    stock_in(&mut db, &owner, &coca.id, 48_000, 336_000);
+    let shift = open_shift_for_test(&mut db, &owner, 0);
+    backdate_doc(&db, Doc::Shift, &shift, &vn("2026-11-01 07:00"));
+    let k = new_customer(&mut db, &owner, "Khách K");
+    let l = new_customer(&mut db, &owner, "Khách L");
+    debt_sale(&mut db, &owner, &coca, &k, 10, &vn("2026-11-01 10:00"));
+    debt_sale(&mut db, &owner, &coca, &k, 5, &vn("2026-11-03 10:00"));
+    let pay = customer_debt::collect(
+        &mut db,
+        &owner,
+        &k,
+        CustomerPayment {
+            id: None,
+            amount: 30_000,
+            method: PayMethod::Cash,
+            source: CashSource::StoreFund,
+            note: String::new(),
+        },
+    )
+    .unwrap();
+    backdate_doc(&db, Doc::CustomerPayment, &pay.id, &vn("2026-11-04 16:00"));
+    debt_sale(&mut db, &owner, &coca, &k, 2, &vn("2026-11-08 10:00"));
+    (db, ids, owner, k, l)
+}
+
+#[test]
+fn debt_report_fixture_exact() {
+    let (db, ids, owner, k, l) = debt_fixture();
+    let balance: i64 = db
+        .conn()
+        .query_row(
+            "SELECT debt_balance FROM customers WHERE id = ?1",
+            [&k],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(balance, 140_000);
+
+    let r = debts(
+        &db,
+        &owner,
+        Party::Customer,
+        range("2026-11-03", "2026-11-05"),
+        true,
+    );
+    assert_eq!(r.rows.len(), 1, "{r:?}");
+    let row = &r.rows[0];
+    assert_eq!(row.id, k);
+    assert_eq!(row.name, "Khách K");
+    assert_eq!(row.phone, "0901234567");
+    assert_eq!(debt_nums(row), [100_000, 50_000, 30_000, 120_000]);
+    assert_eq!(
+        row.last_activity_at.as_deref(),
+        Some(vn("2026-11-04 16:00").as_str())
+    );
+    assert_eq!(
+        (
+            r.totals.opening,
+            r.totals.increase,
+            r.totals.decrease,
+            r.totals.closing
+        ),
+        (100_000, 50_000, 30_000, 120_000)
+    );
+
+    // Sau lần bán nợ cuối: cuối kỳ = số dư hiện tại.
+    let r = debts(
+        &db,
+        &owner,
+        Party::Customer,
+        range("2026-11-08", "2026-11-10"),
+        true,
+    );
+    assert_eq!(debt_nums(&r.rows[0]), [120_000, 20_000, 0, 140_000]);
+    // Trước mọi phát sinh: không ai có số, nhưng only_nonzero = false vẫn liệt kê cả hai.
+    let r = debts(
+        &db,
+        &owner,
+        Party::Customer,
+        range("2026-10-01", "2026-10-31"),
+        true,
+    );
+    assert!(r.rows.is_empty());
+    let r = debts(
+        &db,
+        &owner,
+        Party::Customer,
+        range("2026-11-03", "2026-11-05"),
+        false,
+    );
+    assert_eq!(r.rows.len(), 2);
+    assert_eq!(r.rows[1].id, l);
+    assert_eq!(debt_nums(&r.rows[1]), [0, 0, 0, 0]);
+    assert_eq!(r.rows[1].last_activity_at, None);
+
+    // Tìm theo tên (bỏ dấu).
+    let r = debt_report(
+        db.conn(),
+        &owner,
+        &clock(),
+        &DebtQuery {
+            party: Party::Customer,
+            range: range("2026-11-03", "2026-11-05"),
+            q: Some("khach l".into()),
+            only_nonzero: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(r.rows.iter().map(|r| &r.id).collect::<Vec<_>>(), [&l]);
+
+    // Thu ngân (partner.view) xem được công nợ khách; thiếu partner.view thì không.
+    let cashier = actor_for(&db, &ids.cashier_user_id);
+    let r = debts(
+        &db,
+        &cashier,
+        Party::Customer,
+        range("2026-11-03", "2026-11-05"),
+        true,
+    );
+    assert_eq!(r.rows.len(), 1);
+    let nobody = actor_with(&db, &ids, &[Permission::ReportSales]);
+    let e = debt_report(
+        db.conn(),
+        &nobody,
+        &clock(),
+        &DebtQuery {
+            party: Party::Customer,
+            range: range("2026-11-03", "2026-11-05"),
+            q: None,
+            only_nonzero: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e, denied("partner.view"));
+    assert_eq!(field_of(&Party::parse("x").unwrap_err()), Some("party"));
+}
+
+#[test]
+fn debt_report_suppliers_and_only_nonzero() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let a = product(
+        &mut db,
+        &owner,
+        "Nước A",
+        "chai",
+        None,
+        vec![unit("chai", 1000, 20_000)],
+    );
+    let s1 = new_supplier(&mut db, &owner);
+    let s2 = suppliers::create(
+        &mut db,
+        &owner,
+        NewSupplier {
+            name: "NCC Bánh".into(),
+            ..NewSupplier::default()
+        },
+    )
+    .unwrap()
+    .id;
+    // Nhập nợ 130.000 (03/11), trả nợ 50.000 (04/11), trả hàng trừ nợ 26.000 (05/11 10:00),
+    // nhập 65.000 rồi huỷ (05/11 11:00 / 12:00).
+    purchase_at(
+        &mut db,
+        &owner,
+        &s1,
+        &a,
+        10_000,
+        13_000,
+        &vn("2026-11-03 09:00"),
+    );
+    let pay = supplier_debt::pay(
+        &mut db,
+        &owner,
+        &s1,
+        SupplierPayment {
+            amount: 50_000,
+            method: PayMethod::Cash,
+            note: String::new(),
+        },
+    )
+    .unwrap();
+    backdate_doc(&db, Doc::SupplierPayment, &pay.id, &vn("2026-11-04 09:00"));
+    let pr = purchase_returns::create(
+        &mut db,
+        &owner,
+        NewPurchaseReturn {
+            supplier_id: s1.clone(),
+            purchase_order_id: None,
+            refund_method: RefundMethod::Debt,
+            note: String::new(),
+            lines: vec![NewReturnLine {
+                product_id: a.id.clone(),
+                unit_id: a.units[0].clone(),
+                lot_id: None,
+                qty_milli: 2_000,
+                unit_price: Some(13_000),
+            }],
+        },
+    )
+    .unwrap();
+    backdate_doc(&db, Doc::PurchaseReturn, &pr.id, &vn("2026-11-05 10:00"));
+    let p2 = purchase_at(
+        &mut db,
+        &owner,
+        &s1,
+        &a,
+        5_000,
+        13_000,
+        &vn("2026-11-05 11:00"),
+    );
+    orders::cancel(&mut db, &owner, &p2).unwrap();
+    backdate_doc(&db, Doc::PurchaseOrder, &p2, &vn("2026-11-05 12:00"));
+
+    let r = debts(
+        &db,
+        &owner,
+        Party::Supplier,
+        range("2026-11-03", "2026-11-05"),
+        true,
+    );
+    assert_eq!(r.rows.len(), 1, "{r:?}");
+    assert_eq!(r.rows[0].id, s1);
+    // Huỷ phiếu nhập hiện ở cả cột tăng và giảm (T8).
+    assert_eq!(debt_nums(&r.rows[0]), [0, 195_000, 141_000, 54_000]);
+    let balance: i64 = db
+        .conn()
+        .query_row(
+            "SELECT debt_balance FROM suppliers WHERE id = ?1",
+            [&s1],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(balance, 54_000);
+    // Kỳ sau: đầu kỳ = cuối kỳ trước.
+    let r = debts(
+        &db,
+        &owner,
+        Party::Supplier,
+        range("2026-11-06", "2026-11-10"),
+        true,
+    );
+    assert_eq!(debt_nums(&r.rows[0]), [54_000, 0, 0, 54_000]);
+
+    let all = debts(
+        &db,
+        &owner,
+        Party::Supplier,
+        range("2026-11-03", "2026-11-05"),
+        false,
+    );
+    assert_eq!(
+        all.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+        [s1.clone(), s2.clone()]
+    );
+    assert_eq!(debt_nums(&all.rows[1]), [0, 0, 0, 0]);
+
+    // NCC đã xoá mềm mà không còn số thì bỏ cả khi only_nonzero = false.
+    suppliers::delete(&mut db, &owner, &s2).unwrap();
+    let all = debts(
+        &db,
+        &owner,
+        Party::Supplier,
+        range("2026-11-03", "2026-11-05"),
+        false,
+    );
+    assert_eq!(all.rows.len(), 1);
+
+    // Công nợ NCC là thông tin tài chính: thủ kho (view_cost) xem được, thu ngân thì không.
+    let keeper = actor_for(&db, &ids.warehouse_user_id);
+    assert_eq!(
+        debts(
+            &db,
+            &keeper,
+            Party::Supplier,
+            range("2026-11-03", "2026-11-05"),
+            true
+        )
+        .rows
+        .len(),
+        1
+    );
+    let cashier = actor_for(&db, &ids.cashier_user_id);
+    let e = debt_report(
+        db.conn(),
+        &cashier,
+        &clock(),
+        &DebtQuery {
+            party: Party::Supplier,
+            range: range("2026-11-03", "2026-11-05"),
+            q: None,
+            only_nonzero: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e, denied("product.view_cost"));
+}
+
+// ===== Task 3: báo cáo ca =====
+
+#[test]
+fn shift_report_needs_view_all_and_sums() {
+    let fx = two_fixture();
+    backdate_doc(&fx.db, Doc::Shift, &fx.s1, &vn("2026-11-03 07:00"));
+    backdate_doc(&fx.db, Doc::Shift, &fx.s2, &vn("2026-11-03 07:30"));
+    let q = |device_id: Option<String>| ShiftReportQuery {
+        range: range("2026-11-03", "2026-11-04"),
+        device_id,
+    };
+    let rows = shift_report(fx.db.conn(), &fx.owner, &clock(), &q(None)).unwrap();
+    // Mới mở trước.
+    assert_eq!(
+        rows.iter().map(|r| r.shift.id.clone()).collect::<Vec<_>>(),
+        [fx.s2.clone(), fx.s1.clone()]
+    );
+    for row in &rows {
+        let rep = report(
+            &fx.db,
+            &fx.owner,
+            range("2026-11-03", "2026-11-04"),
+            Group::Day,
+            SalesFilter {
+                shift_id: Some(row.shift.id.clone()),
+                ..filter()
+            },
+        );
+        assert_eq!(
+            (row.sales, row.returns, row.net),
+            (rep.totals.sales, rep.totals.returns, rep.totals.net),
+            "{}",
+            row.shift.id
+        );
+    }
+    assert_eq!(
+        (rows[0].sales, rows[0].returns, rows[0].net),
+        (45_000, 10_000, 35_000)
+    );
+    assert_eq!(
+        (rows[1].sales, rows[1].returns, rows[1].net),
+        (35_000, 0, 35_000)
+    );
+    // Ca kèm tổng tiền như GET /shifts/{id}: tiền mặt HDa 35.000.
+    assert_eq!(rows[1].shift.totals.cash_receipts, 35_000);
+    assert_eq!(rows[1].shift.totals.invoice_count, 1);
+
+    let rows = shift_report(
+        fx.db.conn(),
+        &fx.owner,
+        &clock(),
+        &q(Some(fx.counter.clone())),
+    )
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].shift.id, fx.s2);
+    // Lọc theo ngày mở ca.
+    let rows = shift_report(
+        fx.db.conn(),
+        &fx.owner,
+        &clock(),
+        &ShiftReportQuery {
+            range: range("2026-11-04", "2026-11-05"),
+            device_id: None,
+        },
+    )
+    .unwrap();
+    assert!(rows.is_empty());
+
+    let e = shift_report(fx.db.conn(), &fx.cashier, &clock(), &q(None)).unwrap_err();
+    assert_eq!(e, denied("cash.view_all_shifts"));
+    let _ = (&fx.main, &fx.ids);
+}
+
+// ===== Task 3: tổng quan =====
+
+#[test]
+fn overview_sections_follow_permissions() {
+    let fx = two_fixture();
+    fx.db
+        .conn()
+        .execute_batch(
+            "UPDATE products SET min_stock_milli = 50000 WHERE name = 'Coca lon'; \
+             UPDATE products SET min_stock_milli = 30000 WHERE name = 'Bánh quy';",
+        )
+        .unwrap();
+    let clock = ReportClock::fixed(420, d("2026-11-04"));
+
+    let o = overview(fx.db.conn(), &fx.owner, &clock).unwrap();
+    // Hôm nay 04/11: chỉ phiếu trả 10.000 (giá vốn 7.000); hôm qua 03/11: HDa + HDb.
+    assert_eq!(
+        o.today,
+        Some(tot(0, 0, 0, 0, 1, 10_000, -10_000, Some(-7_000)))
+    );
+    let y = o.yesterday.clone().unwrap();
+    assert_eq!(
+        (y.invoice_count, y.sales, y.profit),
+        (2, 80_000, Some(25_000))
+    );
+    assert_eq!(o.last_30_days.as_ref().unwrap().len(), 30);
+    let low = o.low_stock.as_ref().unwrap();
+    assert_eq!(low.count, 2);
+    // Coca thiếu 6 lon (còn 44/50), bánh thiếu 12 gói (còn 18/30): thiếu nhiều nhất trước.
+    assert_eq!(
+        low.top
+            .iter()
+            .map(|r| (r.name.as_str(), r.qty_milli))
+            .collect::<Vec<_>>(),
+        [("Bánh quy", 18_000), ("Coca lon", 44_000)]
+    );
+    assert!(low.top.iter().all(|r| r.below_min && r.value.is_some()));
+    assert_eq!(low.top[0].display_units.len(), 1);
+    let exp = o.expiring.as_ref().unwrap();
+    assert_eq!(
+        (exp.expired_count, exp.expiring_count, exp.threshold_days),
+        (0, 0, 30)
+    );
+    let mut open: Vec<String> = o
+        .open_shifts
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    open.sort();
+    let mut both = vec![fx.s1.clone(), fx.s2.clone()];
+    both.sort();
+    assert_eq!(open, both);
+
+    // Thu ngân ở Quầy 2: không doanh thu, có hàng thiếu (không giá trị), chỉ ca của quầy mình.
+    let o = overview(fx.db.conn(), &fx.cashier, &clock).unwrap();
+    assert_eq!((o.today, o.yesterday, o.last_30_days), (None, None, None));
+    let low = o.low_stock.unwrap();
+    assert_eq!(low.count, 2);
+    assert!(
+        low.top
+            .iter()
+            .all(|r| r.value.is_none() && r.unit_cost.is_none())
+    );
+    assert!(o.expiring.is_some());
+    assert_eq!(
+        o.open_shifts
+            .unwrap()
+            .into_iter()
+            .map(|s| s.id)
+            .collect::<Vec<_>>(),
+        std::slice::from_ref(&fx.s2)
+    );
+
+    // Chỉ report.sales: doanh thu không lợi nhuận, không hàng thiếu / hạn dùng / ca.
+    let seller = actor_with(&fx.db, &fx.ids, &[Permission::ReportSales]);
+    let o = overview(fx.db.conn(), &seller, &clock).unwrap();
+    let t = o.today.unwrap();
+    assert_eq!((t.net, t.cogs, t.profit), (-10_000, None, None));
+    assert_eq!(o.last_30_days.unwrap().len(), 30);
+    assert_eq!((o.low_stock, o.expiring, o.open_shifts), (None, None, None));
+
+    // Không quyền nào: mọi phần vắng, không lỗi.
+    let nobody = actor_with(&fx.db, &fx.ids, &[]);
+    let o = overview(fx.db.conn(), &nobody, &clock).unwrap();
+    assert!(o.today.is_none() && o.low_stock.is_none() && o.open_shifts.is_none());
+}
+
+#[test]
+fn overview_uses_indexes() {
+    let (db, _ids) = seeded_db();
+    let plan = explain_overview(db.conn()).unwrap().join("\n");
+    assert!(plan.contains("products_min_stock_idx"), "{plan}");
+    assert!(plan.contains("stock_lots_in_stock_idx"), "{plan}");
+    assert!(
+        !plan.contains("SCAN p\n") && !plan.ends_with("SCAN p"),
+        "{plan}"
+    );
+}
+
+#[test]
+fn overview_today_vs_yesterday() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let coca = coca(&mut db, &owner, None);
+    stock_in(&mut db, &owner, &coca.id, 48_000, 336_000);
+    let shift = open_shift_for_test(&mut db, &owner, 0);
+    backdate_doc(&db, Doc::Shift, &shift, &vn("2026-10-11 07:00"));
+    // Ngoài 30 ngày (30 ngày tới 10/11 bắt đầu 12/10).
+    sell_at(
+        &mut db,
+        &owner,
+        sale(vec![line(&coca, 0, 4_000)], 40_000, 0),
+        &vn("2026-10-11 12:00"),
+    );
+    sell_at(
+        &mut db,
+        &owner,
+        sale(vec![line(&coca, 0, 1_000)], 10_000, 0),
+        &vn("2026-11-09 23:30"),
+    );
+    sell_at(
+        &mut db,
+        &owner,
+        sale(vec![line(&coca, 0, 2_000)], 20_000, 0),
+        &vn("2026-11-10 00:10"),
+    );
+    let o = overview(db.conn(), &owner, &clock()).unwrap();
+    assert_eq!(
+        o.today,
+        Some(tot(1, 20_000, 0, 20_000, 0, 0, 20_000, Some(14_000)))
+    );
+    assert_eq!(
+        o.yesterday,
+        Some(tot(1, 10_000, 0, 10_000, 0, 0, 10_000, Some(7_000)))
+    );
+    let series = o.last_30_days.unwrap();
+    assert_eq!(series.len(), 30);
+    assert_eq!(series[0].period.key, "2026-10-12");
+    assert_eq!(series[29].period.key, "2026-11-10");
+    assert_eq!(
+        series.iter().map(|p| p.invoice_count).sum::<i64>(),
+        2,
+        "hoá đơn 11/10 nằm ngoài 30 ngày"
+    );
+    // Ngày của biểu đồ (đầu chứng từ) khớp số quét dòng của hôm nay / hôm qua.
+    for (p, t) in [
+        (&series[29], o.today.unwrap()),
+        (&series[28], o.yesterday.unwrap()),
+    ] {
+        assert_eq!(
+            (p.invoice_count, p.sales, p.return_count, p.returns, p.net),
+            (t.invoice_count, t.sales, t.return_count, t.returns, t.net)
+        );
+    }
+}
+
 // ===== Task 2: hiệu năng một năm (release, bỏ qua mặc định) =====
 
 /// `(p50, p95)` của `runs` lần chạy `f`.
@@ -2309,6 +2904,11 @@ fn reports_perf_one_year() {
         .unwrap();
         assert!(rep.totals.invoice_count > 0);
     };
+    let (_, p95_overview) = timed("tổng quan hôm nay + 30 ngày", 20, || {
+        let o = overview(conn, &owner, &clock).unwrap();
+        assert!(o.last_30_days.unwrap().iter().any(|p| p.sales > 0));
+        assert!(o.low_stock.is_some() && o.open_shifts.is_some());
+    });
     let (_, p95_sales31) = timed("doanh thu 31 ngày theo ngày", 20, || {
         sales(days(31), Group::Day)
     });
@@ -2353,6 +2953,7 @@ fn reports_perf_one_year() {
             assert_eq!(rep.page.items.len(), 50);
         },
     );
+    assert!(p95_overview < Duration::from_millis(50), "{p95_overview:?}");
     assert!(p95_sales31 < Duration::from_millis(200), "{p95_sales31:?}");
     assert!(
         p95_products < Duration::from_millis(250),

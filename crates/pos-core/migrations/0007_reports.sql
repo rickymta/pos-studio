@@ -13,3 +13,10 @@ CREATE INDEX sale_return_lines_report_idx ON sale_return_lines(
 CREATE INDEX stock_ledger_created_idx ON stock_ledger(created_at);
 CREATE INDEX customer_debt_ledger_created_idx ON customer_debt_ledger(created_at);
 CREATE INDEX supplier_debt_ledger_created_idx ON supplier_debt_ledger(created_at);
+
+-- Tổng quan: lô còn tồn (sắp / đã hết hạn) và hàng có mức tồn tối thiểu, không quét mọi dòng
+-- tồn / mọi hàng (dòng tồn không theo lô và hàng không đặt mức tối thiểu chiếm gần hết).
+CREATE INDEX stock_lots_in_stock_idx ON stock_lots(lot_id)
+    WHERE lot_id IS NOT NULL AND qty_milli > 0 AND deleted_at IS NULL;
+CREATE INDEX products_min_stock_idx ON products(min_stock_milli)
+    WHERE min_stock_milli > 0 AND deleted_at IS NULL;
