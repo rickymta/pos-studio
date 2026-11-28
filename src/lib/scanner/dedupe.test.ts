@@ -15,4 +15,22 @@ describe('createDeduper', () => {
     now += 1500;
     expect(accept('8934588012345')).toBe(true);
   });
+
+  it('arm: cửa sổ tính lại từ lúc xử lý xong mã, kể cả khi đang trong cửa sổ cũ', () => {
+    let now = 10_000;
+    const accept = createDeduper(1500, () => now);
+    expect(accept('8934588012345')).toBe(true);
+    // POST mất 2 s (có gửi lại) rồi mới xong: món hàng vẫn trước camera.
+    now += 2000;
+    accept.arm('8934588012345');
+    now += 1000;
+    expect(accept('8934588012345')).toBe(false);
+    now += 600;
+    expect(accept('8934588012345')).toBe(true);
+    // arm trong cửa sổ cũ vẫn dời mốc.
+    now += 1000;
+    accept.arm('8934588012345');
+    now += 1000;
+    expect(accept('8934588012345')).toBe(false);
+  });
 });

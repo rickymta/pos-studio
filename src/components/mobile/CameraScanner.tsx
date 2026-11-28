@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useWriteLock } from '@/hooks/useWriteLock';
 import { createDeduper } from '@/lib/scanner/dedupe';
+import type { Deduper } from '@/lib/scanner/dedupe';
 import { scanFeedback } from '@/lib/scanner/feedback';
 import {
   cameraPermission,
@@ -18,7 +19,10 @@ import { vi } from '@/locales/vi';
 export type ScanNext = 'continue' | 'stop';
 
 export interface CameraScannerProps {
-  /** Mỗi mã mới (đã bỏ mã trùng trong 1,5 s). `'continue'` thì quét tiếp (khi `continuous`). */
+  /**
+   * Mỗi mã mới (đã bỏ mã trùng trong 1,5 s, tính từ lúc `onCode` của mã đó xong). `'continue'`
+   * thì quét tiếp (khi `continuous`).
+   */
   onCode: (code: string) => Promise<ScanNext>;
   /** Quét liên tục: sau mỗi mã quay lại quét, tới khi người dùng Huỷ hoặc `onCode` trả `'stop'`. */
   continuous?: boolean;
@@ -32,7 +36,7 @@ export interface CameraScannerProps {
    * lô). Không truyền thì mỗi lần mở có một bộ riêng. Truyền một hàm ổn định (không đổi mỗi lần
    * render).
    */
-  dedupe?: (code: string) => boolean;
+  dedupe?: Deduper;
 }
 
 type Phase = 'starting' | 'scanning' | 'denied' | 'failed';
@@ -139,6 +143,9 @@ export function CameraScanner({
           next = 'continue';
         }
         if (stopped) return;
+        // Cửa sổ chống trùng bắt đầu khi xử lý xong (POST có thể mất ≥ 1 s khi gửi lại), không
+        // phải lúc đọc được mã: món hàng còn trước camera thì không bị đếm lần nữa (RF5).
+        dedupe.arm(code);
         if (next === 'stop' || !continuous) {
           closeRef.current(false);
           return;

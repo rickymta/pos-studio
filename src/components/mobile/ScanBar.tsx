@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { canScanCamera } from '@/lib/native';
+import type { Deduper } from '@/lib/scanner/dedupe';
 import { vi } from '@/locales/vi';
 import { CameraScanner } from './CameraScanner';
 import type { ScanNext } from './CameraScanner';
@@ -32,7 +33,7 @@ export interface ScanBarProps {
   camera?: boolean;
   onCameraChange?: (open: boolean) => void;
   /** Bộ chống trùng của camera dùng chung giữa các lần mở (xem `CameraScanner`). */
-  dedupe?: (code: string) => boolean;
+  dedupe?: Deduper;
 }
 
 /**

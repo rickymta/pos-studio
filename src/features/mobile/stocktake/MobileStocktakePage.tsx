@@ -418,7 +418,7 @@ function StocktakeContent({ id }: { id: string }) {
     void sendScan({ ...p.scan, ...lot }, p.info).then((next) => {
       if (p.info.source !== 'camera' || next !== 'continue') return;
       // Quét tiếp; mã vừa đếm còn trước camera thì không tính lại ngay (RF5).
-      if (p.info.code) dedupe(p.info.code);
+      if (p.info.code) dedupe.arm(p.info.code);
       setCamera(true);
     });
   }

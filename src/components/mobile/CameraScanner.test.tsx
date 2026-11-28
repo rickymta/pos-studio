@@ -2,7 +2,9 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { fakeScanner as fake } from '@/test/fakeScanner';
 import { vi as t } from '@/locales/vi';
 import { useConnection } from '@/stores/connection';
+import { createDeduper } from '@/lib/scanner/dedupe';
 import { CameraScanner } from './CameraScanner';
+import type { ScanNext } from './CameraScanner';
 
 vi.mock(
   '@tauri-apps/plugin-barcode-scanner',
@@ -60,6 +62,33 @@ describe('CameraScanner', () => {
     await vi.waitFor(() => expect(fake.cancel).toHaveBeenCalled());
     view2.unmount();
     expect(scanningClass()).toBe(false);
+  });
+
+  it('cửa sổ chống trùng tính từ lúc onCode xong: POST chậm hơn 1,5 s không làm đếm lại mã còn trước camera', async () => {
+    let now = 50_000;
+    const dedupe = createDeduper(1500, () => now);
+    let finish: (v: ScanNext) => void = () => {};
+    const onCode = vi.fn(
+      () =>
+        new Promise<ScanNext>((r) => {
+          finish = r;
+        }),
+    );
+    render(<CameraScanner continuous dedupe={dedupe} onCode={onCode} onClose={vi.fn()} />);
+    await waitScanning();
+    await act(async () => fake.emit('8934588012345'));
+    expect(onCode).toHaveBeenCalledOnce();
+    // POST (kèm gửi lại) mất 2,5 s.
+    now += 2500;
+    await act(async () => finish('continue'));
+    await waitScanning();
+    now += 1000;
+    await act(async () => fake.emit('8934588012345')); // vẫn trong 1,5 s kể từ lúc xong: bỏ
+    await waitScanning();
+    expect(onCode).toHaveBeenCalledOnce();
+    now += 600;
+    await act(async () => fake.emit('8934588012345')); // quá cửa sổ: tính
+    await vi.waitFor(() => expect(onCode).toHaveBeenCalledTimes(2));
   });
 
   it('không liên tục: đóng sau mã đầu tiên; onCode trả stop cũng đóng', async () => {
