@@ -413,6 +413,86 @@ async fn report_permissions_per_route() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+#[tokio::test]
+async fn xlsx_routes_headers_and_permissions() {
+    let app = TestApp::new();
+    coca_fixture(&app);
+    let chu = app.login("chu").await;
+    let ngan = app.login("thu_ngan").await;
+    let headers = |t: &Tokens| {
+        vec![
+            ("x-pos-api-version", "1".to_string()),
+            ("x-device-token", t.device_token.clone()),
+            ("authorization", format!("Bearer {}", t.session_token)),
+        ]
+    };
+    let range = "from=2026-11-03&to=2026-11-05";
+    for (path, file) in [
+        ("sales.xlsx", "doanh-thu_2026-11-03_2026-11-05.xlsx"),
+        ("products.xlsx", "hang-ban-chay_2026-11-03_2026-11-05.xlsx"),
+        (
+            "stock-movement.xlsx",
+            "xuat-nhap-ton_2026-11-03_2026-11-05.xlsx",
+        ),
+        ("debts.xlsx", "cong-no-khach_2026-11-03_2026-11-05.xlsx"),
+        (
+            "debts.xlsx?party=supplier",
+            "cong-no-ncc_2026-11-03_2026-11-05.xlsx",
+        ),
+        ("shifts.xlsx", "ca-lam-viec_2026-11-03_2026-11-05.xlsx"),
+    ] {
+        let sep = if path.contains('?') { '&' } else { '?' };
+        let (status, h, body) = common::send_full(
+            &app.router,
+            Method::GET,
+            &format!("/api/v1/reports/{path}{sep}{range}"),
+            None,
+            &headers(&chu),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(h["content-type"], XLSX, "{path}");
+        assert_eq!(
+            h["content-disposition"].to_str().unwrap(),
+            format!("attachment; filename=\"{file}\""),
+            "{path}"
+        );
+        assert_eq!(h["cache-control"], "no-store", "{path}");
+    }
+
+    // Cùng quyền với bản JSON.
+    for (path, permission) in [
+        ("sales.xlsx", "report.sales"),
+        ("products.xlsx", "report.sales"),
+        ("shifts.xlsx", "cash.view_all_shifts"),
+        ("debts.xlsx?party=supplier", "product.view_cost"),
+    ] {
+        let sep = if path.contains('?') { '&' } else { '?' };
+        let (status, body) = get(&app, &format!("/api/v1/reports/{path}{sep}{range}"), &ngan).await;
+        assert_denied(status, &body, permission);
+    }
+    let (status, h, _) = common::send_full(
+        &app.router,
+        Method::GET,
+        &format!("/api/v1/reports/stock-movement.xlsx?{range}"),
+        None,
+        &headers(&ngan),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(h["content-type"], XLSX);
+    let (status, body) = get(
+        &app,
+        "/api/v1/reports/sales.xlsx?from=2026-11-05&to=2026-11-03",
+        &chu,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["details"]["field"], "to", "{body}");
+}
+
 #[tokio::test]
 async fn bad_params_are_validation_errors() {
     let app = TestApp::new();

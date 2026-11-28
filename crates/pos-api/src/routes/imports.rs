@@ -18,7 +18,7 @@ use crate::extract::Auth;
 /// Giới hạn thân request của các route tải file: 10 MB + 64 KB cho phần bao multipart.
 pub const IMPORT_BODY_LIMIT: usize = import::MAX_FILE_BYTES + 64 * 1024;
 
-const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+pub(crate) const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 fn multipart_error(e: &MultipartError) -> ApiError {
     if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
@@ -62,7 +62,9 @@ async fn parse_upload(
         .map_err(ApiError::from)
 }
 
-fn xlsx_response(bytes: Vec<u8>, filename: &str) -> Response {
+/// Trả file `.xlsx` tải về: `filename` là tên ASCII (header `Content-Disposition` đơn giản),
+/// `Cache-Control: no-store`.
+pub(crate) fn xlsx_response(bytes: Vec<u8>, filename: &str) -> Response {
     let mut resp = bytes.into_response();
     let h = resp.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(XLSX));

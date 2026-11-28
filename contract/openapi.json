@@ -4837,6 +4837,111 @@
         ]
       }
     },
+    "/api/v1/reports/debts.xlsx": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Công nợ ra Excel (sheet `CongNoKhach` / `CongNoNCC`), cùng tham số và quyền với bản JSON.\nTên file `cong-no-khach_{from}_{to}.xlsx` / `cong-no-ncc_{from}_{to}.xlsx`.",
+        "operationId": "debts_xlsx_route",
+        "parameters": [
+          {
+            "name": "party",
+            "in": "query",
+            "description": "`customer` (mặc định) hoặc `supplier`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Một đoạn của tên / mã / điện thoại.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "only_nonzero",
+            "in": "query",
+            "description": "Bỏ đối tác không có số nào khác 0 (mặc định `true`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File Excel",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "$ref": "#/components/schemas/XlsxBytes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/reports/overview": {
       "get": {
         "tags": [
@@ -5022,6 +5127,153 @@
         ]
       }
     },
+    "/api/v1/reports/products.xlsx": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Hàng bán chạy ra Excel (sheet `HangBanChay`, **mọi** dòng: `limit` bị bỏ qua), cùng tham số\nvà quyền với bản JSON. Tên file `hang-ban-chay_{from}_{to}.xlsx`.",
+        "operationId": "products_xlsx_route",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "description": "`product` (mặc định) hoặc `category` (danh mục hiện tại của hàng).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`revenue` (mặc định), `qty` hoặc `profit` (cần `report.profit`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Theo hàng: tên / mã / mã vạch; theo danh mục: một phần tên danh mục. Không đổi `totals`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shift_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cashier_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng, mặc định 50, tối đa 500.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File Excel",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "$ref": "#/components/schemas/XlsxBytes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/reports/sales": {
       "get": {
         "tags": [
@@ -5098,6 +5350,126 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SalesReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/sales.xlsx": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Báo cáo doanh thu ra Excel (sheet `TongHop`, `TheoKy`), cùng tham số và quyền với bản JSON;\nthiếu `report.profit` thì không có cột giá vốn / lợi nhuận / tỉ suất. Tên file\n`doanh-thu_{from}_{to}.xlsx`.",
+        "operationId": "sales_xlsx_route",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay. Tối đa 3 năm.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "description": "`day` (mặc định, tối đa 186 ngày), `week` (bắt đầu thứ Hai) hoặc `month`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shift_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cashier_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category_id",
+            "in": "query",
+            "description": "Gồm cả danh mục con; khi lọc danh mục thì không có `payments`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File Excel",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "$ref": "#/components/schemas/XlsxBytes"
                 }
               }
             }
@@ -5228,6 +5600,92 @@
         ]
       }
     },
+    "/api/v1/reports/shifts.xlsx": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Báo cáo ca ra Excel (sheet `CaLamViec`), cùng tham số và quyền với bản JSON. Tên file\n`ca-lam-viec_{from}_{to}.xlsx`.",
+        "operationId": "shifts_xlsx_route",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày **mở** ca từ (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày mở ca đến (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File Excel",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "$ref": "#/components/schemas/XlsxBytes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/reports/stock-movement": {
       "get": {
         "tags": [
@@ -5308,6 +5766,130 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MovementReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/stock-movement.xlsx": {
+      "get": {
+        "tags": [
+          "reports"
+        ],
+        "summary": "Xuất – nhập – tồn ra Excel: sheet `XuatNhapTon` (**mọi** hàng: `cursor` / `limit` bị bỏ\nqua), `DuoiDinhMuc` và `HanDung` (toàn cửa hàng, tính tới lúc xuất). Cùng quyền với bản JSON;\nthiếu `product.view_cost` thì không có cột giá trị. Tên file `xuat-nhap-ton_{from}_{to}.xlsx`.",
+        "operationId": "stock_movement_xlsx",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category_id",
+            "in": "query",
+            "description": "Gồm cả danh mục con.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Tên / mã hàng hoặc đúng mã vạch.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "only_active",
+            "in": "query",
+            "description": "Bỏ hàng không có số nào khác 0 (mặc định `true`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` của trang trước.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Số dòng mỗi trang, mặc định 50, tối đa 500.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File Excel",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "$ref": "#/components/schemas/XlsxBytes"
                 }
               }
             }

@@ -101,14 +101,19 @@ pub fn explain_overview(conn: &Connection) -> Result<Vec<String>, CoreError> {
     Ok(out)
 }
 
-fn low_stock(conn: &Connection, with_cost: bool) -> Result<LowStock, CoreError> {
+/// Hàng dưới mức tối thiểu; `top` giữ tối đa `limit` dòng (Excel: mọi dòng).
+pub(crate) fn low_stock(
+    conn: &Connection,
+    with_cost: bool,
+    limit: usize,
+) -> Result<LowStock, CoreError> {
     let mut stmt = conn.prepare_cached(LOW_STOCK_SQL)?;
     let mut count = 0i64;
     let mut top = Vec::new();
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         count += 1;
-        if top.len() >= OVERVIEW_TOP {
+        if top.len() >= limit {
             continue;
         }
         let qty: i64 = r.get(6)?;
@@ -258,7 +263,11 @@ pub fn overview(
             out.last_30_days = Some(daily(conn, clock, &range)?);
         }
         if has(Permission::ProductView) {
-            out.low_stock = Some(low_stock(conn, has(Permission::ProductViewCost))?);
+            out.low_stock = Some(low_stock(
+                conn,
+                has(Permission::ProductViewCost),
+                OVERVIEW_TOP,
+            )?);
             out.expiring = Some(expiring(conn, clock)?);
         }
         if has(Permission::CashViewAllShifts) {

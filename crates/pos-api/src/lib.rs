@@ -335,6 +335,11 @@ impl Modify for SecuritySchemes {
         routes::reports::stock_movement,
         routes::reports::debts,
         routes::reports::shifts,
+        routes::reports::sales_xlsx_route,
+        routes::reports::products_xlsx_route,
+        routes::reports::stock_movement_xlsx,
+        routes::reports::debts_xlsx_route,
+        routes::reports::shifts_xlsx_route,
         routes::cash_entries::list,
         routes::cash_entries::create,
         routes::imports::template,
@@ -792,6 +797,20 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/reports/debts", get(reports::debts))
         .route("/api/v1/reports/shifts", get(reports::shifts))
+        .route("/api/v1/reports/sales.xlsx", get(reports::sales_xlsx_route))
+        .route(
+            "/api/v1/reports/products.xlsx",
+            get(reports::products_xlsx_route),
+        )
+        .route(
+            "/api/v1/reports/stock-movement.xlsx",
+            get(reports::stock_movement_xlsx),
+        )
+        .route("/api/v1/reports/debts.xlsx", get(reports::debts_xlsx_route))
+        .route(
+            "/api/v1/reports/shifts.xlsx",
+            get(reports::shifts_xlsx_route),
+        )
         .route(
             "/api/v1/cash-entries",
             get(cash_entries::list).post(cash_entries::create),

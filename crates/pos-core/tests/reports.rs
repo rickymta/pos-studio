@@ -31,6 +31,7 @@ use pos_core::reports::products::{
 };
 use pos_core::reports::sales::{SalesQuery, SalesReport, explain_sales, sales_report};
 use pos_core::reports::shifts::{ShiftReportQuery, shift_report};
+use pos_core::reports::xlsx::{movement_xlsx, products_xlsx, sales_xlsx};
 use pos_core::reports::{DateRange, Group, ReportClock, SalesFilter, SalesTotals, bounds};
 use pos_core::sales::customer_debt::{self, CustomerPayment};
 use pos_core::sales::invoices::{self, Checkout, CheckoutLine, DiscountInput};
@@ -2893,6 +2894,388 @@ fn overview_today_vs_yesterday() {
             (t.invoice_count, t.sales, t.return_count, t.returns, t.net)
         );
     }
+}
+
+// ===== Task 5: xuất Excel =====
+
+type Book = calamine::Xlsx<std::io::Cursor<Vec<u8>>>;
+
+fn open_book(bytes: Vec<u8>) -> Book {
+    calamine::open_workbook_from_rs(std::io::Cursor::new(bytes)).unwrap()
+}
+
+/// Giá trị và kiểu của một sheet (toạ độ tuyệt đối `(dòng, cột)` từ 0).
+struct XSheet {
+    cells: calamine::Range<calamine::Data>,
+    styles: calamine::StyleRange,
+}
+
+impl XSheet {
+    fn get(&self, row: u32, col: u32) -> &calamine::Data {
+        self.cells
+            .get_value((row, col))
+            .unwrap_or(&calamine::Data::Empty)
+    }
+
+    fn text(&self, row: u32, col: u32) -> String {
+        match self.get(row, col) {
+            calamine::Data::String(s) => s.clone(),
+            _ => String::new(),
+        }
+    }
+
+    fn num(&self, row: u32, col: u32) -> f64 {
+        match self.get(row, col) {
+            calamine::Data::Float(f) => *f,
+            calamine::Data::Int(i) => *i as f64,
+            other => panic!("ô ({row}, {col}) không phải số: {other:?}"),
+        }
+    }
+
+    fn format(&self, row: u32, col: u32) -> String {
+        self.styles
+            .get((row, col))
+            .and_then(|s| s.number_format.as_ref())
+            .map(|f| f.format_code.clone())
+            .unwrap_or_default()
+    }
+
+    fn bold(&self, row: u32, col: u32) -> bool {
+        self.styles
+            .get((row, col))
+            .and_then(|s| s.font.as_ref())
+            .is_some_and(|f| f.is_bold())
+    }
+
+    /// Dòng đầu tiên có ô cột `col` bằng `text`.
+    fn row_of(&self, col: u32, text: &str) -> u32 {
+        let (h, _) = self.cells.get_size();
+        (0..h as u32)
+            .find(|&r| self.text(r, col) == text)
+            .unwrap_or_else(|| panic!("không thấy {text:?} ở cột {col}"))
+    }
+
+    /// Cột có tiêu đề `header` ở dòng `row`.
+    fn col_of(&self, row: u32, header: &str) -> u32 {
+        let (_, w) = self.cells.get_size();
+        (0..w as u32)
+            .find(|&c| self.text(row, c) == header)
+            .unwrap_or_else(|| panic!("không có cột {header:?} ở dòng {row}"))
+    }
+
+    /// Mọi chuỗi của sheet.
+    fn strings(&self) -> Vec<String> {
+        self.cells
+            .used_cells()
+            .filter_map(|(_, _, v)| match v {
+                calamine::Data::String(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn sheet(book: &mut Book, name: &str) -> XSheet {
+    use calamine::Reader;
+    XSheet {
+        cells: book.worksheet_range(name).unwrap(),
+        styles: book.worksheet_style(name).unwrap(),
+    }
+}
+
+fn excel_day(dt: &calamine::ExcelDateTime) -> NaiveDate {
+    let (y, m, day, ..) = dt.to_ymd_hms_milli();
+    NaiveDate::from_ymd_opt(i32::from(y), u32::from(m), u32::from(day)).unwrap()
+}
+
+fn sheet_names(book: &Book) -> Vec<String> {
+    use calamine::Reader;
+    book.sheet_names()
+}
+
+fn sales_q(r: DateRange) -> SalesQuery {
+    SalesQuery {
+        range: r,
+        group: Group::Day,
+        filter: SalesFilter::default(),
+    }
+}
+
+#[test]
+fn sales_xlsx_layout_and_numbers() {
+    let fx = coca_fixture();
+    let bytes = sales_xlsx(
+        fx.db.conn(),
+        &fx.owner,
+        &clock(),
+        &sales_q(range("2026-11-03", "2026-11-05")),
+    )
+    .unwrap();
+    let mut book = open_book(bytes);
+    assert_eq!(sheet_names(&book), ["TongHop", "TheoKy"]);
+
+    let s = sheet(&mut book, "TongHop");
+    assert_eq!(s.text(0, 0), "Báo cáo doanh thu");
+    assert!(s.bold(0, 0));
+    assert_eq!(s.text(1, 0), "Từ 03/11/2026 đến 05/11/2026, theo ngày");
+    assert!(s.text(2, 0).starts_with("Xuất lúc "), "{}", s.text(2, 0));
+    assert!(
+        s.text(2, 0).ends_with(" — Chủ cửa hàng"),
+        "{}",
+        s.text(2, 0)
+    );
+    let net = s.row_of(0, "Doanh thu thuần");
+    assert_eq!(s.get(net, 1), &calamine::Data::Float(208_000.0));
+    assert_eq!(s.format(net, 1), "#,##0");
+    assert_eq!(s.num(s.row_of(0, "Giá vốn"), 1), 182_000.0);
+    assert_eq!(s.num(s.row_of(0, "Lợi nhuận gộp"), 1), 26_000.0);
+    let margin = s.row_of(0, "Tỉ suất lợi nhuận");
+    assert!((s.num(margin, 1) - 0.125).abs() < 1e-9);
+    assert_eq!(s.format(margin, 1), "0.0%");
+    // Thanh toán: tiền mặt 210.000 − 3.000 thối, hoàn 9.000; chuyển khoản 10.000.
+    let head = s.row_of(0, "Phương thức");
+    assert!(s.bold(head, 0), "tiêu đề cột kiểu M2");
+    let cash = s.row_of(0, "Tiền mặt");
+    assert_eq!(
+        [s.num(cash, 1), s.num(cash, 2), s.num(cash, 3)],
+        [207_000.0, 9_000.0, 198_000.0]
+    );
+    // Theo thu ngân: một dòng (chủ) rồi dòng Tổng.
+    let head = s.row_of(0, "Thu ngân");
+    let net_col = s.col_of(head, "Doanh thu thuần");
+    assert_eq!(s.text(head + 1, 0), "Chủ cửa hàng");
+    assert_eq!(s.num(head + 1, net_col), 208_000.0);
+    assert_eq!(s.text(head + 2, 0), "Tổng");
+    assert!(s.bold(head + 2, net_col));
+    s.row_of(0, "Quầy");
+
+    let s = sheet(&mut book, "TheoKy");
+    assert_eq!(s.text(0, 0), "Doanh thu theo ngày");
+    // Dòng 5 là tiêu đề cột (dòng 2–3 phụ đề).
+    assert_eq!(s.text(4, 0), "Ngày");
+    let net_col = s.col_of(4, "Doanh thu thuần");
+    let calamine::Data::DateTime(day) = s.get(5, 0) else {
+        panic!("ngày là ô ngày: {:?}", s.get(5, 0));
+    };
+    assert_eq!(excel_day(day), d("2026-11-03"));
+    assert_eq!(s.format(5, 0), "dd/mm/yyyy");
+    let days: Vec<f64> = (5..8).map(|r| s.num(r, net_col)).collect();
+    assert_eq!(days, [207_000.0, 10_000.0, -9_000.0]);
+    assert_eq!(s.text(8, 0), "Tổng");
+    assert_eq!(s.num(8, net_col), 208_000.0);
+    assert!(s.bold(8, net_col));
+    assert_eq!(s.num(8, s.col_of(4, "Số hoá đơn")), 2.0);
+}
+
+#[test]
+fn xlsx_has_no_cost_columns_for_cashier() {
+    let fx = two_fixture();
+    let r = range("2026-11-01", "2026-11-10");
+    let seller = actor_with(&fx.db, &fx.ids, &[Permission::ReportSales]);
+    let cost_words = ["Giá vốn", "Lợi nhuận", "Tỉ suất"];
+    let has = |strings: &[String], words: &[&str]| {
+        strings.iter().any(|s| words.iter().any(|w| s.contains(w)))
+    };
+
+    let mut book = open_book(sales_xlsx(fx.db.conn(), &seller, &clock(), &sales_q(r)).unwrap());
+    for name in ["TongHop", "TheoKy"] {
+        let s = sheet(&mut book, name);
+        assert!(!has(&s.strings(), &cost_words), "{name}: {:?}", s.strings());
+        assert!(s.strings().iter().any(|x| x == "Doanh thu thuần"));
+    }
+    let mut book = open_book(sales_xlsx(fx.db.conn(), &fx.owner, &clock(), &sales_q(r)).unwrap());
+    assert!(has(&sheet(&mut book, "TheoKy").strings(), &cost_words));
+
+    let pq = |sort| products_q(r, ProductGroup::Product, sort, 50);
+    let mut book = open_book(
+        products_xlsx(fx.db.conn(), &seller, &clock(), &pq(ProductSort::Revenue)).unwrap(),
+    );
+    let s = sheet(&mut book, "HangBanChay");
+    assert!(!has(&s.strings(), &cost_words), "{:?}", s.strings());
+    assert_eq!(
+        products_xlsx(fx.db.conn(), &seller, &clock(), &pq(ProductSort::Profit)).unwrap_err(),
+        denied("report.profit")
+    );
+    assert_eq!(
+        sales_xlsx(fx.db.conn(), &fx.cashier, &clock(), &sales_q(r)).unwrap_err(),
+        denied("report.sales")
+    );
+
+    // Thu ngân (product.view, không product.view_cost): xuất nhập tồn không có cột giá trị.
+    let mq = MovementQuery {
+        range: r,
+        category_id: None,
+        q: None,
+        only_active: true,
+        cursor: None,
+        limit: 50,
+    };
+    let value_words = ["Giá trị", "Giá vốn"];
+    let mut book = open_book(movement_xlsx(fx.db.conn(), &fx.cashier, &clock(), &mq).unwrap());
+    for name in ["XuatNhapTon", "DuoiDinhMuc", "HanDung"] {
+        let s = sheet(&mut book, name);
+        assert!(
+            !has(&s.strings(), &value_words),
+            "{name}: {:?}",
+            s.strings()
+        );
+    }
+    let mut book = open_book(movement_xlsx(fx.db.conn(), &fx.owner, &clock(), &mq).unwrap());
+    let s = sheet(&mut book, "XuatNhapTon");
+    assert!(has(&s.strings(), &["Giá trị đầu kỳ"]));
+    let nobody = actor_with(&fx.db, &fx.ids, &[]);
+    assert_eq!(
+        movement_xlsx(fx.db.conn(), &nobody, &clock(), &mq).unwrap_err(),
+        denied("product.view")
+    );
+}
+
+#[test]
+fn movement_xlsx_has_alert_sheets() {
+    let fx = two_fixture();
+    fx.db
+        .conn()
+        .execute(
+            "UPDATE products SET min_stock_milli = 50000 WHERE name = 'Coca lon'",
+            [],
+        )
+        .unwrap();
+    let mut db = fx.db;
+    let owner = fx.owner;
+    // Sữa theo lô: lô A hết hạn 01/11, lô B hết hạn 20/11 (trong 30 ngày), lô C 01/06/2027.
+    let milk = products::create(
+        &mut db,
+        &owner,
+        ProductInput {
+            sku: None,
+            name: "Sữa hộp".into(),
+            category_id: None,
+            brand: None,
+            base_unit: "hộp".into(),
+            track_lot: true,
+            is_weighed: false,
+            scale_plu: None,
+            min_stock_milli: 0,
+            description: None,
+            active: true,
+            units: vec![unit("hộp", 1000, 8_000)],
+        },
+    )
+    .unwrap();
+    for (no, expiry, qty) in [
+        ("A", "2026-11-01", 3_000),
+        ("B", "2026-11-20", 5_000),
+        ("C", "2027-06-01", 7_000),
+    ] {
+        post_for_test(
+            &mut db,
+            &owner,
+            Movement {
+                product_id: &milk.id,
+                lot: LotRef::ByExpiry {
+                    lot_no: Some(no.into()),
+                    expiry_date: expiry.into(),
+                },
+                qty_delta_milli: qty,
+                kind: MovementKind::Opening,
+                ref_type: "test",
+                ref_id: "opening",
+                ref_line_id: None,
+                amount: Some(qty * 6),
+            },
+        );
+    }
+    let mq = MovementQuery {
+        range: range("2026-11-01", "2026-11-10"),
+        category_id: None,
+        q: None,
+        only_active: true,
+        cursor: None,
+        limit: 50,
+    };
+    let mut book = open_book(movement_xlsx(db.conn(), &owner, &clock(), &mq).unwrap());
+    assert_eq!(
+        sheet_names(&book),
+        ["XuatNhapTon", "DuoiDinhMuc", "HanDung"]
+    );
+
+    let s = sheet(&mut book, "DuoiDinhMuc");
+    let head = s.row_of(0, "Mã hàng");
+    let name = s.col_of(head, "Tên hàng");
+    assert_eq!(s.text(head + 1, name), "Coca lon");
+    assert_eq!(s.text(head + 2, name), "");
+    assert_eq!(s.num(head + 1, s.col_of(head, "Tồn kho")), 44.0);
+    assert_eq!(s.num(head + 1, s.col_of(head, "Còn thiếu")), 6.0);
+    assert!(s.strings().iter().any(|x| x == "Giá trị tồn"));
+
+    let s = sheet(&mut book, "HanDung");
+    let head = s.row_of(0, "Mã hàng");
+    let lot = s.col_of(head, "Số lô");
+    let expiry = s.col_of(head, "Hạn dùng");
+    assert_eq!(
+        [
+            s.text(head + 1, lot),
+            s.text(head + 2, lot),
+            s.text(head + 3, lot)
+        ],
+        ["A".to_string(), "B".to_string(), String::new()]
+    );
+    let calamine::Data::DateTime(at) = s.get(head + 1, expiry) else {
+        panic!("hạn dùng là ô ngày");
+    };
+    assert_eq!(excel_day(at), d("2026-11-01"));
+    let status = s.col_of(head, "Tình trạng");
+    assert_eq!(s.text(head + 1, status), "Đã hết hạn");
+    assert_eq!(s.text(head + 2, status), "Sắp hết hạn");
+    assert_eq!(s.num(head + 2, s.col_of(head, "Tồn lô")), 5.0);
+}
+
+#[test]
+fn qty_cells_format_integer_and_fraction() {
+    let (mut db, ids) = seeded_db();
+    let owner = actor_for(&db, &ids.owner_user_id);
+    let coca = coca(&mut db, &owner, None);
+    let rice = product(
+        &mut db,
+        &owner,
+        "Gạo",
+        "kg",
+        None,
+        vec![unit("kg", 1000, 20_000)],
+    );
+    stock_in(&mut db, &owner, &coca.id, 26_000, 182_000);
+    stock_in(&mut db, &owner, &rice.id, 1_250, 25_000);
+    backdate_test_opening(&db, &vn("2026-11-02 08:00"));
+    let mq = MovementQuery {
+        range: range("2026-11-01", "2026-11-10"),
+        category_id: None,
+        q: None,
+        only_active: true,
+        cursor: None,
+        limit: 50,
+    };
+    let mut book = open_book(movement_xlsx(db.conn(), &owner, &clock(), &mq).unwrap());
+    let s = sheet(&mut book, "XuatNhapTon");
+    let head = s.row_of(0, "Mã hàng");
+    let closing = s.col_of(head, "Tồn cuối kỳ");
+    let row = |name: &str| {
+        (head + 1..head + 3)
+            .find(|&r| s.text(r, 1) == name)
+            .unwrap()
+    };
+    let (coca_row, rice_row) = (row("Coca lon"), row("Gạo"));
+    assert_eq!(s.get(coca_row, closing), &calamine::Data::Float(26.0));
+    assert_eq!(s.format(coca_row, closing), "#,##0");
+    assert_eq!(s.get(rice_row, closing), &calamine::Data::Float(1.25));
+    assert_eq!(s.format(rice_row, closing), "#,##0.0##");
+    assert_eq!(s.text(rice_row, 2), "kg");
+    // Giá trị là tiền; dòng Tổng không cộng số lượng khác đơn vị.
+    let value = s.col_of(head, "Giá trị cuối kỳ");
+    assert_eq!(s.num(rice_row, value), 25_000.0);
+    assert_eq!(s.format(rice_row, value), "#,##0");
+    let total = s.row_of(0, "Tổng");
+    assert_eq!(s.get(total, closing), &calamine::Data::Empty);
+    assert_eq!(s.num(total, value), 207_000.0);
 }
 
 // ===== Task 2: hiệu năng một năm (release, bỏ qua mặc định) =====

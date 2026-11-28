@@ -987,6 +987,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/reports/debts.xlsx': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Công nợ ra Excel (sheet `CongNoKhach` / `CongNoNCC`), cùng tham số và quyền với bản JSON.
+     *     Tên file `cong-no-khach_{from}_{to}.xlsx` / `cong-no-ncc_{from}_{to}.xlsx`.
+     */
+    get: operations['debts_xlsx_route'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/reports/overview': {
     parameters: {
       query?: never;
@@ -1029,6 +1049,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/reports/products.xlsx': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Hàng bán chạy ra Excel (sheet `HangBanChay`, **mọi** dòng: `limit` bị bỏ qua), cùng tham số
+     *     và quyền với bản JSON. Tên file `hang-ban-chay_{from}_{to}.xlsx`.
+     */
+    get: operations['products_xlsx_route'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/reports/sales': {
     parameters: {
       query?: never;
@@ -1041,6 +1081,27 @@ export interface paths {
      *     chỉ có khi có `report.profit`.
      */
     get: operations['sales'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/reports/sales.xlsx': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Báo cáo doanh thu ra Excel (sheet `TongHop`, `TheoKy`), cùng tham số và quyền với bản JSON;
+     *     thiếu `report.profit` thì không có cột giá vốn / lợi nhuận / tỉ suất. Tên file
+     *     `doanh-thu_{from}_{to}.xlsx`.
+     */
+    get: operations['sales_xlsx_route'];
     put?: never;
     post?: never;
     delete?: never;
@@ -1069,6 +1130,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/reports/shifts.xlsx': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Báo cáo ca ra Excel (sheet `CaLamViec`), cùng tham số và quyền với bản JSON. Tên file
+     *     `ca-lam-viec_{from}_{to}.xlsx`.
+     */
+    get: operations['shifts_xlsx_route'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/reports/stock-movement': {
     parameters: {
       query?: never;
@@ -1081,6 +1162,27 @@ export interface paths {
      *     `product.view`. Giá trị (`value`, `cost_adjust`) chỉ có khi có `product.view_cost`.
      */
     get: operations['stock_movement'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/reports/stock-movement.xlsx': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Xuất – nhập – tồn ra Excel: sheet `XuatNhapTon` (**mọi** hàng: `cursor` / `limit` bị bỏ
+     *     qua), `DuoiDinhMuc` và `HanDung` (toàn cửa hàng, tính tới lúc xuất). Cùng quyền với bản JSON;
+     *     thiếu `product.view_cost` thì không có cột giá trị. Tên file `xuat-nhap-ton_{from}_{to}.xlsx`.
+     */
+    get: operations['stock_movement_xlsx'];
     put?: never;
     post?: never;
     delete?: never;
@@ -7056,6 +7158,61 @@ export interface operations {
       };
     };
   };
+  debts_xlsx_route: {
+    parameters: {
+      query?: {
+        /** @description `customer` (mặc định) hoặc `supplier`. */
+        party?: string;
+        /** @description Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay. */
+        from?: string;
+        /** @description Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay. */
+        to?: string;
+        /** @description Một đoạn của tên / mã / điện thoại. */
+        q?: string;
+        /** @description Bỏ đối tác không có số nào khác 0 (mặc định `true`). */
+        only_nonzero?: boolean;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description File Excel */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': components['schemas']['XlsxBytes'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   overview_route: {
     parameters: {
       query?: never;
@@ -7143,6 +7300,67 @@ export interface operations {
       };
     };
   };
+  products_xlsx_route: {
+    parameters: {
+      query?: {
+        /** @description Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay. */
+        from?: string;
+        /** @description Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay. */
+        to?: string;
+        /** @description `product` (mặc định) hoặc `category` (danh mục hiện tại của hàng). */
+        group?: string;
+        /** @description `revenue` (mặc định), `qty` hoặc `profit` (cần `report.profit`). */
+        sort?: string;
+        /** @description Theo hàng: tên / mã / mã vạch; theo danh mục: một phần tên danh mục. Không đổi `totals`. */
+        q?: string;
+        shift_id?: string;
+        cashier_id?: string;
+        device_id?: string;
+        category_id?: string;
+        /** @description Số dòng, mặc định 50, tối đa 500. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description File Excel */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': components['schemas']['XlsxBytes'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   sales: {
     parameters: {
       query?: {
@@ -7170,6 +7388,62 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['SalesReportDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  sales_xlsx_route: {
+    parameters: {
+      query?: {
+        /** @description Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay. */
+        from?: string;
+        /** @description Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay. Tối đa 3 năm. */
+        to?: string;
+        /** @description `day` (mặc định, tối đa 186 ngày), `week` (bắt đầu thứ Hai) hoặc `month`. */
+        group?: string;
+        shift_id?: string;
+        cashier_id?: string;
+        device_id?: string;
+        /** @description Gồm cả danh mục con; khi lọc danh mục thì không có `payments`. */
+        category_id?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description File Excel */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': components['schemas']['XlsxBytes'];
         };
       };
       400: {
@@ -7247,6 +7521,56 @@ export interface operations {
       };
     };
   };
+  shifts_xlsx_route: {
+    parameters: {
+      query?: {
+        /** @description Ngày **mở** ca từ (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay. */
+        from?: string;
+        /** @description Ngày mở ca đến (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay. */
+        to?: string;
+        device_id?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description File Excel */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': components['schemas']['XlsxBytes'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   stock_movement: {
     parameters: {
       query?: {
@@ -7277,6 +7601,65 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MovementReportDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  stock_movement_xlsx: {
+    parameters: {
+      query?: {
+        /** @description Ngày bắt đầu (giờ máy chính), `YYYY-MM-DD`; mặc định hôm nay. */
+        from?: string;
+        /** @description Ngày kết thúc (gồm cả ngày này), `YYYY-MM-DD`; mặc định hôm nay. */
+        to?: string;
+        /** @description Gồm cả danh mục con. */
+        category_id?: string;
+        /** @description Tên / mã hàng hoặc đúng mã vạch. */
+        q?: string;
+        /** @description Bỏ hàng không có số nào khác 0 (mặc định `true`). */
+        only_active?: boolean;
+        /** @description `next_cursor` của trang trước. */
+        cursor?: string;
+        /** @description Số dòng mỗi trang, mặc định 50, tối đa 500. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description File Excel */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': components['schemas']['XlsxBytes'];
         };
       };
       400: {

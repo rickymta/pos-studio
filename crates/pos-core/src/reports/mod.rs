@@ -12,6 +12,7 @@ pub mod products;
 pub mod range;
 pub mod sales;
 pub mod shifts;
+pub mod xlsx;
 
 use rusqlite::Connection;
 

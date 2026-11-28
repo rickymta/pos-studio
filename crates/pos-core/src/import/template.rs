@@ -355,7 +355,8 @@ impl Cv {
     }
 }
 
-fn header_format() -> Format {
+/// Kiểu dòng tiêu đề cột của mọi file Excel (mẫu nhập M2, báo cáo M6).
+pub(crate) fn header_format() -> Format {
     Format::new()
         .set_bold()
         .set_font_color(Color::White)
