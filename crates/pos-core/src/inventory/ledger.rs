@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::costing::{CostState, issue, receive, restore_out, reverse_in};
 use crate::auth::{Actor, Permission};
@@ -573,7 +573,15 @@ pub fn verify_balances(db: &Db, actor: &Actor) -> Result<Vec<BalanceMismatch>, C
     actor.require(Permission::SystemSettings)?;
     // Giá trị chỉ trả cho người có quyền xem giá vốn.
     let with_cost = actor.permissions.contains(&Permission::ProductViewCost);
-    let conn = db.conn();
+    verify_balances_conn(db.conn(), with_cost)
+}
+
+/// Phép đối chiếu của [`verify_balances`] trên một kết nối bất kỳ (kể cả kết nối đọc), không
+/// kiểm quyền; `with_cost` = trả giá trị. Dùng chung với kiểm tra toàn vẹn (`system.backup`).
+pub(crate) fn verify_balances_conn(
+    conn: &Connection,
+    with_cost: bool,
+) -> Result<Vec<BalanceMismatch>, CoreError> {
     let mut out = Vec::new();
 
     // Theo (sản phẩm, lô): key lô rỗng là hàng không theo lô.

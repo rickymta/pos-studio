@@ -11,6 +11,7 @@ pub mod events;
 pub mod hlc;
 pub mod ids;
 pub mod import;
+pub mod integrity;
 pub mod inventory;
 pub mod purchasing;
 pub mod reports;
