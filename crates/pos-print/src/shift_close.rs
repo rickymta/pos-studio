@@ -99,6 +99,11 @@ impl ShiftCloseData {
     }
 }
 
+/// Khoản trừ (số dương in kèm dấu trừ): `-1.500`; bằng 0 thì `0` (không in `-0`), như phiếu A4.
+fn neg(v: i64) -> String {
+    if v == 0 { money(0) } else { money(-v) }
+}
+
 /// Số tiền có dấu: `+1.000`, `-500`, `0`.
 fn signed(v: i64) -> String {
     if v > 0 {
@@ -191,12 +196,7 @@ fn render_at(d: &ShiftCloseData, paper: Paper, now: DateTime<Local>) -> GrayImag
     );
     c.pair(st.body, x, labels::SHIFT_GROSS, &money(sales.gross));
     if sales.discount != 0 {
-        c.pair(
-            st.body,
-            x,
-            labels::SHIFT_DISCOUNT,
-            &format!("-{}", money(sales.discount)),
-        );
+        c.pair(st.body, x, labels::SHIFT_DISCOUNT, &neg(sales.discount));
     }
     c.pair(st.body, x, labels::SHIFT_REVENUE, &money(sales.sales));
     if sales.return_count != 0 || sales.returns != 0 {
@@ -204,7 +204,7 @@ fn render_at(d: &ShiftCloseData, paper: Paper, now: DateTime<Local>) -> GrayImag
             st.body,
             x,
             &format!("{} ({})", labels::SHIFT_RETURNS, sales.return_count),
-            &format!("-{}", money(sales.returns)),
+            &neg(sales.returns),
         );
     }
     c.pair(st.bold, x, labels::SHIFT_NET, &money(sales.net));
@@ -221,7 +221,7 @@ fn render_at(d: &ShiftCloseData, paper: Paper, now: DateTime<Local>) -> GrayImag
         (labels::SHIFT_REFUND_DEBT, p.refund_debt),
     ] {
         if v != 0 {
-            c.pair(st.body, x, label, &format!("-{}", money(v)));
+            c.pair(st.body, x, label, &neg(v));
         }
     }
     c.rule(14);
@@ -248,7 +248,7 @@ fn render_at(d: &ShiftCloseData, paper: Paper, now: DateTime<Local>) -> GrayImag
             l.count
         );
         let right = if payment {
-            format!("-{}", money(l.amount))
+            neg(l.amount)
         } else {
             money(l.amount)
         };
@@ -260,12 +260,7 @@ fn render_at(d: &ShiftCloseData, paper: Paper, now: DateTime<Local>) -> GrayImag
     c.text(st.bold, labels::SHIFT_DRAWER, Align::Left);
     c.pair(st.body, x, labels::SHIFT_OPENING, &money(s.opening_cash));
     c.pair(st.body, x, labels::SHIFT_CASH_IN, &money(t.cash_receipts));
-    c.pair(
-        st.body,
-        x,
-        labels::SHIFT_CASH_OUT,
-        &format!("-{}", money(t.cash_payments)),
-    );
+    c.pair(st.body, x, labels::SHIFT_CASH_OUT, &neg(t.cash_payments));
     c.pair(
         st.bold,
         x,
@@ -316,5 +311,7 @@ mod tests {
         assert_eq!(signed(0), "0");
         assert_eq!(signed(1_500), "+1.500");
         assert_eq!(signed(-20_000), "-20.000");
+        assert_eq!(neg(0), "0");
+        assert_eq!(neg(50_000), "-50.000");
     }
 }
