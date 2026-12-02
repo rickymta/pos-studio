@@ -102,6 +102,11 @@ export function PromoteWizard({
               </p>
             ) : (
               <>
+                {replica?.promoted && (
+                  <p role="note" className="rounded bg-sky-50 p-3 text-sky-800">
+                    {t.resume}
+                  </p>
+                )}
                 <p className="font-medium">{t.dataUntil(until)}</p>
                 <p role="note" className="rounded bg-amber-50 p-3 text-amber-800">
                   {t.warning(until)}

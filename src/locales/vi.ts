@@ -164,6 +164,8 @@ export const vi = {
   promote: {
     title: 'Nâng máy này làm máy chính',
     dataUntil: (at: string) => `Bản sao trên máy này có dữ liệu tới ${at}.`,
+    resume:
+      'Lần nâng trước bị dừng giữa chừng: dữ liệu đã được nâng nhưng chưa chuyển xong. Làm lại các bước để hoàn tất.',
     warning: (at: string) =>
       `Chỉ nâng khi máy chính đã hỏng hoặc đã tắt. Dữ liệu ghi trên máy chính sau ${at} sẽ mất. Máy chính cũ phải cài lại làm quầy phụ.`,
     next: 'Tiếp tục',

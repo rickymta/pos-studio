@@ -20,7 +20,9 @@ pub use batch::{
     Batch, ChangeRow, ClientPos, MAX_BATCH_ROWS, Plan, SnapshotInfo, SqlValue, TableRows, head_seq,
     open_source, plan, plan_with_limit, write_snapshot,
 };
-pub use promote::{PromoteInput, PromoteReport, promote, verify_owner};
+pub use promote::{
+    PromoteInput, PromoteReport, is_promoted_by, promote, resume_promote, verify_owner,
+};
 
 /// Tên file CSDL của bản sao trong thư mục máy dự phòng.
 pub const REPLICA_DB_FILE: &str = "pos.db";

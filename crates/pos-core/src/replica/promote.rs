@@ -186,7 +186,59 @@ pub(crate) fn unreplica(conn: &Connection) -> Result<bool, CoreError> {
 ///    `standby.promote`;
 /// 4. dãy số chứng từ nhảy `seq_gap`, dựng lại FTS, kiểm toàn vẹn nhanh; số dư lệch → dựng lại
 ///    từ sổ.
+///
+/// Bước 3 là điểm không quay lại: lỗi ở bước 4 (hoặc khi dời file sau đó) thì gọi
+/// [`resume_promote`] trên chính file này để làm tiếp.
 pub fn promote(replica_db: &Path, input: PromoteInput) -> Result<PromoteReport, CoreError> {
+    let (db, actor, epoch, revoked_devices) = commit(replica_db, &input)?;
+    finish(db, &actor, epoch, revoked_devices, input.seq_gap)
+}
+
+/// Chỉ bước 1–3 của [`promote`] (giả lập nâng bị ngắt sau khi đã ghi, cho test).
+#[doc(hidden)]
+pub fn promote_commit_only(replica_db: &Path, input: PromoteInput) -> Result<(), CoreError> {
+    let (mut db, ..) = commit(replica_db, &input)?;
+    db.close()
+}
+
+/// CSDL đã nâng xong bước 3 của [`promote`] (không còn dòng `replica_state`, kỷ nguyên hiện tại
+/// thuộc `this_device_id`) nhưng có thể chưa xong bước 4: lần nâng trước lỗi giữa chừng.
+pub fn is_promoted_by(conn: &Connection, this_device_id: &str) -> Result<bool, CoreError> {
+    let has_state: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'replica_state'",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_state == 0 {
+        return Ok(false);
+    }
+    let rows: i64 = conn.query_row("SELECT COUNT(*) FROM replica_state", [], |r| r.get(0))?;
+    Ok(rows == 0 && main_epoch(conn).device_id.as_deref() == Some(this_device_id))
+}
+
+/// Làm tiếp bước 4 của [`promote`] trên CSDL đã qua bước 3 ([`is_promoted_by`]; không thì field
+/// `replica`). Lặp lại được: dãy số chỉ nâng khi còn thấp hơn, FTS dựng lại từ đầu.
+/// `revoked_devices` của báo cáo rỗng (đã thu hồi ở lần trước).
+pub fn resume_promote(promoted_db: &Path, input: PromoteInput) -> Result<PromoteReport, CoreError> {
+    let mut db = Db::open(promoted_db)?;
+    if !is_promoted_by(db.conn(), input.this_device_id)? {
+        db.close()?;
+        return Err(CoreError::validation(
+            "replica",
+            "CSDL không phải bản sao đã nâng dở của thiết bị này",
+        ));
+    }
+    let epoch = main_epoch(db.conn()).epoch;
+    let mut actor = Actor::system(input.this_device_id.to_string());
+    actor.user_id = Some(input.by_user.to_string());
+    finish(db, &actor, epoch, Vec::new(), input.seq_gap)
+}
+
+/// Bước 1–3 của [`promote`]; trả CSDL đang mở.
+fn commit(
+    replica_db: &Path,
+    input: &PromoteInput,
+) -> Result<(Db, Actor, i64, Vec<String>), CoreError> {
     restore_unique_indexes(replica_db, input.this_device_id)?;
     let mut db = Db::open(replica_db)?;
     let this = input.this_device_id.to_string();
@@ -253,23 +305,34 @@ pub fn promote(replica_db: &Path, input: PromoteInput) -> Result<PromoteReport, 
         )?;
         Ok((e.epoch, revoked))
     })?;
+    Ok((db, actor, epoch, revoked_devices))
+}
+
+/// Bước 4 của [`promote`], rồi đóng CSDL.
+fn finish(
+    mut db: Db,
+    actor: &Actor,
+    epoch: i64,
+    revoked_devices: Vec<String>,
+    seq_gap: i64,
+) -> Result<PromoteReport, CoreError> {
     // Bảng cục bộ (không có `change_log`): dãy số và FTS.
     let sequences = {
         let tx = db.conn().unchecked_transaction()?;
-        let seqs = integrity::rebuild_doc_sequences(&tx, input.seq_gap)?;
+        let seqs = integrity::rebuild_doc_sequences(&tx, seq_gap)?;
         integrity::rebuild_product_search(&tx)?;
         tx.commit()?;
         seqs
     };
     let generation = crate::db::generation(db.conn())?;
-    let mut report = integrity::check(db.conn(), &actor, true)?;
+    let mut report = integrity::check(db.conn(), actor, true)?;
     let mut repaired = None;
     let balances_off = !report.stock.is_empty()
         || !report.customer_debt.is_empty()
         || !report.supplier_debt.is_empty();
     if balances_off {
-        repaired = Some(integrity::repair(&mut db, &actor)?);
-        report = integrity::check(db.conn(), &actor, true)?;
+        repaired = Some(integrity::repair(&mut db, actor)?);
+        report = integrity::check(db.conn(), actor, true)?;
     }
     db.close()?;
     Ok(PromoteReport {

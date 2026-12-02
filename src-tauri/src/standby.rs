@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use pos_api::promote::{PromoteRequest, ReplicaSummary, replica_summary};
+use pos_api::promote::{PromoteRequest, ReplicaSummary, replica_summary, standby_promoted};
 use pos_api::replica::client::{ReplicaStatus, ReplicatorConfig, ReplicatorHandle, spawn};
 use serde::Serialize;
 
@@ -107,6 +107,15 @@ impl Shell {
                 let (Some(c), Some(u)) = (creds, url) else {
                     return;
                 };
+                // Lần nâng trước dừng giữa chừng: bản sao đã là CSDL máy chính (kỷ nguyên mới).
+                // `Replicator` không được đụng vào; nâng lại sẽ làm tiếp.
+                if standby_promoted(&standby_dir(&self.data_dir)) {
+                    eprintln!(
+                        "[pos-studio] bản sao đã nâng dở: không chạy Replicator, hãy nâng lại để \
+                         hoàn tất"
+                    );
+                    return;
+                }
                 let handle = spawn(ReplicatorConfig {
                     server_url: u.clone(),
                     device_id: c.device_id.clone(),
@@ -241,6 +250,9 @@ pub async fn promote_standby(
                 p.report.epoch,
                 p.pre_promote.path.display()
             );
+            if let Some(e) = &p.images_error {
+                eprintln!("[pos-studio] một số ảnh chưa dời được (còn ở standby/images): {e}");
+            }
         }
         Err(e) => {
             eprintln!("[pos-studio] không nâng được máy dự phòng: {e}");

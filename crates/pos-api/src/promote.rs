@@ -13,6 +13,11 @@
 //!    ảnh `standby/images/*` → `<data_dir>/images/` (không ghi đè); xoá file đánh dấu "bị thay"
 //!    cũ.
 //!
+//! Bước 6 đã ghi (kỷ nguyên mới, `replica_state` đã xoá) mà bước sau lỗi → gọi lại
+//! [`promote_standby`] sẽ **làm tiếp** (xác thực chủ trên CSDL đã nâng, kiểm máy chính cũ, bước
+//! cuối của nâng, dời file) thay vì `NO_REPLICA`; [`replica_summary`] báo `promoted`. Lỗi dời ảnh
+//! không làm hỏng việc nâng (ghi log, báo trong [`Promoted::images_error`]).
+//!
 //! Sau đó người gọi chạy `serve` như máy chính (guard vẫn chạy).
 
 use std::fs;
@@ -23,7 +28,8 @@ use std::time::Duration;
 use pos_core::backup::{self, BackupInfo, BackupKind, BackupSource};
 use pos_core::error::CoreError;
 use pos_core::replica::{
-    PromoteInput, PromoteReport, REPLICA_DB_FILE, ReplicaDb, open_source, promote, verify_owner,
+    PromoteInput, PromoteReport, REPLICA_DB_FILE, ReplicaDb, head_seq, is_promoted_by, open_source,
+    promote, resume_promote, verify_owner,
 };
 use serde::Serialize;
 
@@ -128,6 +134,10 @@ pub struct Promoted {
     pub previous_db: Option<PathBuf>,
     /// Số file ảnh đã dời sang `<data_dir>/images`.
     pub images_moved: usize,
+    /// Lỗi khi dời ảnh (CSDL đã nâng và dời xong; ảnh còn lại ở `standby/images`).
+    pub images_error: Option<String>,
+    /// Lần này làm tiếp một lần nâng trước bị lỗi giữa chừng.
+    pub resumed: bool,
 }
 
 /// Tóm tắt bản sao cho giao diện nâng (tên cửa hàng để xác nhận, dữ liệu tới lúc nào).
@@ -139,6 +149,9 @@ pub struct ReplicaSummary {
     /// Lần áp lô / cài ảnh chụp gần nhất (UTC ISO 8601).
     pub applied_at: String,
     pub source_url: Option<String>,
+    /// Bản sao đã nâng (kỷ nguyên mới) nhưng chưa dời xong vào thư mục dữ liệu: lần nâng trước
+    /// lỗi giữa chừng, nâng lại sẽ làm tiếp. Không được chạy `Replicator` trên nó.
+    pub promoted: bool,
 }
 
 /// Giá trị JSON của khoá `settings` (chưa xoá); `None` khi thiếu / hỏng.
@@ -169,7 +182,20 @@ pub fn replica_summary(standby_dir: &Path) -> Result<Option<ReplicaSummary>, Cor
         )
         .ok();
     let Some((last_seq, applied_at, source_url)) = state else {
-        return Ok(None);
+        // Không còn `replica_state`: bản sao đã nâng dở (kỷ nguyên mới thuộc một thiết bị).
+        let epoch = pos_core::store::main_epoch(&conn);
+        if epoch.device_id.is_none() || setting_of(&conn, "store_id").is_none() {
+            return Ok(None);
+        }
+        return Ok(Some(ReplicaSummary {
+            store_id: setting_of(&conn, "store_id").and_then(|v| v.as_str().map(str::to_string)),
+            store_name: setting_of(&conn, "store")
+                .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(str::to_string)),
+            last_seq: head_seq(&conn)?,
+            applied_at: epoch.since.unwrap_or_default(),
+            source_url: None,
+            promoted: true,
+        }));
     };
     Ok(Some(ReplicaSummary {
         store_id: setting_of(&conn, "store_id").and_then(|v| v.as_str().map(str::to_string)),
@@ -178,7 +204,14 @@ pub fn replica_summary(standby_dir: &Path) -> Result<Option<ReplicaSummary>, Cor
         last_seq,
         applied_at,
         source_url,
+        promoted: false,
     }))
+}
+
+/// Thư mục máy dự phòng chứa bản sao đã nâng dở ([`ReplicaSummary::promoted`]): vỏ không chạy
+/// `Replicator` lên nó.
+pub fn standby_promoted(standby_dir: &Path) -> bool {
+    replica_summary(standby_dir).is_ok_and(|s| s.is_some_and(|s| s.promoted))
 }
 
 /// Bước 1–2: bản sao đúng cửa hàng, chủ đúng mật khẩu. Trả `user_id`.
@@ -274,11 +307,11 @@ fn move_images(src: &Path, dest: &Path) -> std::io::Result<usize> {
     Ok(moved)
 }
 
-/// Bước 7: dời CSDL đã nâng và ảnh vào thư mục dữ liệu.
-fn move_into_data_dir(
+/// Bước 7: dời CSDL đã nâng vào thư mục dữ liệu (ảnh dời riêng, [`move_images`]).
+fn move_db_into_data_dir(
     req: &PromoteRequest,
     stamp: &str,
-) -> std::io::Result<(PathBuf, Option<PathBuf>, usize)> {
+) -> std::io::Result<(PathBuf, Option<PathBuf>)> {
     fs::create_dir_all(&req.data_dir)?;
     let db_path = req.data_dir.join("pos.db");
     let previous = if db_path.exists() {
@@ -303,11 +336,7 @@ fn move_into_data_dir(
             fs::rename(&from, with_suffix(&db_path, suffix))?;
         }
     }
-    let images = move_images(
-        &req.standby_dir.join("images"),
-        &req.data_dir.join("images"),
-    )?;
-    Ok((db_path, previous, images))
+    Ok((db_path, previous))
 }
 
 /// Nâng bản sao (xem đầu module). `stop_replicator` được chờ **sau** khi xác thực chủ, trước
@@ -319,6 +348,13 @@ pub async fn promote_standby<F>(
 where
     F: Future<Output = ()>,
 {
+    let checking = req.clone();
+    let pending = crate::blocking(move || promoted_pending(&checking))
+        .await
+        .map_err(|e| PromoteError::failed("không đọc được bản sao", e.code()))??;
+    if pending {
+        return resume_standby(req, stop_replicator).await;
+    }
     let checking = req.clone();
     let user_id = crate::blocking(move || check_replica_and_owner(&checking))
         .await
@@ -354,10 +390,102 @@ where
     })
     .await
     .map_err(|e| PromoteError::failed("không nâng được bản sao", e.code()))??;
+    move_and_finish(&req, report, pre_promote, false)
+}
 
+/// Bản sao ở `standby_dir` đã nâng dở bởi chính thiết bị này.
+fn promoted_pending(req: &PromoteRequest) -> Result<bool, PromoteError> {
+    let path = req.standby_dir.join(REPLICA_DB_FILE);
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let conn = open_source(&path)?;
+    Ok(is_promoted_by(&conn, &req.device_id)?)
+}
+
+/// Làm tiếp một lần nâng đã ghi kỷ nguyên mới mà lỗi trước khi dời xong (xem đầu module).
+async fn resume_standby<F>(
+    req: PromoteRequest,
+    stop_replicator: F,
+) -> Result<Promoted, PromoteError>
+where
+    F: Future<Output = ()>,
+{
+    let checking = req.clone();
+    let user_id = crate::blocking(move || -> Result<String, PromoteError> {
+        let conn = open_source(&checking.standby_dir.join(REPLICA_DB_FILE))?;
+        let store = setting_of(&conn, "store_id").and_then(|v| v.as_str().map(str::to_string));
+        if store.as_deref() != Some(checking.store_id.as_str()) {
+            return Err(CoreError::validation(
+                "store_id",
+                "bản sao không thuộc cửa hàng của thiết bị này",
+            )
+            .into());
+        }
+        Ok(verify_owner(&conn, &checking.username, &checking.password)?)
+    })
+    .await
+    .map_err(|e| PromoteError::failed("không xác thực được", e.code()))??;
+    stop_replicator.await;
+    ensure_main_gone(&req).await?;
+
+    let r = req.clone();
+    let (report, pre_promote) = crate::blocking(move || -> Result<_, CoreError> {
+        let src = r.standby_dir.join(REPLICA_DB_FILE);
+        let backups = r.data_dir.join(DEFAULT_DIR);
+        // Bản pre_promote của lần nâng trước (cùng cửa hàng); mất thì chụp CSDL đã nâng dở.
+        let earlier = backup::list_backups(&backups)?.into_iter().find(|b| {
+            b.manifest.as_ref().is_ok_and(|m| {
+                m.kind == BackupKind::PrePromote && m.store_id.as_deref() == Some(&r.store_id)
+            })
+        });
+        let pre_promote = match earlier {
+            Some(b) => b,
+            None => backup::create_backup(
+                BackupSource::File(&src),
+                &r.standby_dir.join("images"),
+                &backups,
+                BackupKind::PrePromote,
+                false,
+                APP_VERSION,
+            )?,
+        };
+        let report = resume_promote(
+            &src,
+            PromoteInput {
+                this_device_id: &r.device_id,
+                by_user: &user_id,
+                seq_gap: SEQ_GAP,
+            },
+        )?;
+        Ok((report, pre_promote))
+    })
+    .await
+    .map_err(|e| PromoteError::failed("không nâng tiếp được bản sao", e.code()))??;
+    move_and_finish(&req, report, pre_promote, true)
+}
+
+/// Bước 7 (dời CSDL — lỗi thì nâng lại sẽ làm tiếp; ảnh — lỗi không làm hỏng việc nâng) và xoá
+/// file đánh dấu "bị thay" cũ.
+fn move_and_finish(
+    req: &PromoteRequest,
+    report: PromoteReport,
+    pre_promote: BackupInfo,
+    resumed: bool,
+) -> Result<Promoted, PromoteError> {
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
-    let (db_path, previous_db, images_moved) = move_into_data_dir(&req, &stamp)
+    let (db_path, previous_db) = move_db_into_data_dir(req, &stamp)
         .map_err(|e| PromoteError::failed("không dời được dữ liệu vào thư mục máy chính", e))?;
+    let (images_moved, images_error) = match move_images(
+        &req.standby_dir.join("images"),
+        &req.data_dir.join("images"),
+    ) {
+        Ok(n) => (n, None),
+        Err(e) => {
+            eprintln!("[pos-api] không dời hết ảnh của bản sao (còn ở standby/images): {e}");
+            (0, Some(e.to_string()))
+        }
+    };
     if let Err(e) = guard::clear_marker(&req.data_dir) {
         eprintln!("[pos-api] không xoá được file đánh dấu máy chính bị thay: {e}");
     }
@@ -367,5 +495,7 @@ where
         db_path,
         previous_db,
         images_moved,
+        images_error,
+        resumed,
     })
 }

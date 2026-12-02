@@ -101,4 +101,12 @@ describe('PromoteWizard', () => {
       (screen.getByRole('button', { name: t.promote.next }) as HTMLButtonElement).disabled,
     ).toBe(false);
   });
+
+  it('lần nâng trước dừng giữa chừng → báo sẽ làm tiếp, vẫn nâng được', () => {
+    mount({ ...INFO, replica: { ...INFO.replica!, promoted: true } });
+    expect(screen.getByText(t.promote.resume)).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: t.promote.next }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
 });

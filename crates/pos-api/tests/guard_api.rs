@@ -815,6 +815,92 @@ async fn promote_end_to_end_counter_token_still_valid() {
     p.shutdown_and_wait(Duration::from_secs(5)).await;
 }
 
+/// Nâng bị ngắt sau khi đã ghi kỷ nguyên mới (bước cuối / dời file chưa chạy): bản sao không
+/// còn `replica_state`, nhưng nâng lại làm tiếp được (không `NO_REPLICA`), dãy số vẫn nhảy +100,
+/// `Replicator` không được chạy lên bản đã nâng.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn interrupted_promotion_can_be_resumed() {
+    let a = Main::start(GuardMode::Off).await;
+    let owner = a.login("chu").await;
+    let item = a.ready_to_sell(&owner).await;
+    let mut last = String::new();
+    for _ in 0..2 {
+        last = sell(&a.router, &owner, &item).await;
+    }
+    let standby = Standby::follow(&a).await;
+    let (_dir_a, ids) = a.stop().await;
+    let Standby {
+        device,
+        dir: standby_tmp,
+        handle,
+    } = standby;
+    handle.stop().await;
+    let data_dir = standby_tmp.path().to_path_buf();
+    let standby_dir = data_dir.join("standby");
+
+    // Lần nâng đầu: ghi xong kỷ nguyên mới rồi "mất điện".
+    pos_core::replica::promote::promote_commit_only(
+        &standby_dir.join("pos.db"),
+        pos_core::replica::PromoteInput {
+            this_device_id: &device.0,
+            by_user: &ids.owner_user_id,
+            seq_gap: 100,
+        },
+    )
+    .unwrap();
+    let summary = pos_api::promote::replica_summary(&standby_dir)
+        .unwrap()
+        .expect("vẫn thấy bản sao");
+    assert!(summary.promoted);
+    assert_eq!(summary.store_id.as_deref(), Some(ids.store_id.as_str()));
+    assert!(pos_api::promote::standby_promoted(&standby_dir));
+
+    // Thiết bị khác không làm tiếp được bản nâng dở của thiết bị này.
+    let other = (pos_core::ids::new_id(), "x".to_string());
+    let err = promote_standby(
+        promote_request(&data_dir, &other, &ids.store_id, "chu", SEED_PASSWORD),
+        async {},
+    )
+    .await
+    .unwrap_err();
+    assert_ne!(err.code, NO_REPLICA, "{err}");
+    // Sai mật khẩu vẫn bị chặn khi làm tiếp.
+    let req = |pass: &str| promote_request(&data_dir, &device, &ids.store_id, "chu", pass);
+    let err = promote_standby(req("sai"), async {}).await.unwrap_err();
+    assert_eq!(err.code, "INVALID_CREDENTIALS");
+
+    let promoted = promote_standby(req(SEED_PASSWORD), async {}).await.unwrap();
+    assert!(promoted.resumed);
+    assert_eq!(promoted.report.epoch, 2);
+    assert!(promoted.pre_promote.path.is_file());
+    assert!(promoted.images_error.is_none());
+    assert_eq!(promoted.db_path, data_dir.join("pos.db"));
+    assert!(!standby_dir.join("pos.db").exists());
+    assert!(!pos_api::promote::standby_promoted(&standby_dir));
+
+    let p = serve(config(&data_dir, 0, GuardMode::Off)).await.unwrap();
+    let h = health(&p.router_for_test()).await;
+    assert_eq!(h["main_epoch"], 2, "{h}");
+    {
+        let db = p.db_for_test();
+        let db = db.lock().unwrap();
+        let next: i64 = db
+            .conn()
+            .query_row(
+                "SELECT next_value FROM doc_sequences WHERE prefix = 'HD'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let num = last
+            .trim_start_matches(|c: char| !c.is_ascii_digit())
+            .parse::<i64>()
+            .unwrap();
+        assert_eq!(next, num + 101, "{last}");
+    }
+    p.shutdown_and_wait(Duration::from_secs(5)).await;
+}
+
 /// Tên các chỉ mục UNIQUE và trigger `change_log` của một CSDL.
 fn schema_objects(conn: &Connection) -> (Vec<String>, Vec<String>) {
     let names = |sql: &str| -> Vec<String> {

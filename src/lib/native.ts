@@ -418,6 +418,11 @@ export interface ReplicaSummary {
   /** Lần áp lô / cài ảnh chụp gần nhất (UTC ISO 8601): dữ liệu của bản sao tới lúc này. */
   applied_at: string;
   source_url: string | null;
+  /**
+   * Bản sao đã được nâng nhưng chưa dời xong vào thư mục máy chính (lần nâng trước lỗi giữa
+   * chừng): "Nâng làm máy chính" lần nữa sẽ làm tiếp các bước còn lại.
+   */
+  promoted?: boolean;
 }
 
 /** Trạng thái máy dự phòng của vỏ (`standby_status`). */
