@@ -144,7 +144,13 @@ function CurrentShiftCard({ onDetail }: { onDetail: (id: string) => void }) {
           </div>
         </>
       )}
-      {closing && <CloseShiftDialog shift={closing} onClose={() => setClosing(null)} />}
+      {closing && (
+        // Ca còn mở thì truyền bản mới nhất: bán thêm khi hộp đang mở vẫn cập nhật tiền phải có.
+        <CloseShiftDialog
+          shift={s && s.id === closing.id ? s : closing}
+          onClose={() => setClosing(null)}
+        />
+      )}
     </section>
   );
 }

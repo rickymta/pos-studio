@@ -1,11 +1,13 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { json } from '@/features/sales/sales.fixtures';
+import { EventsBridge } from '@/lib/api/EventsBridge';
 import { ApiProvider } from '@/lib/api/hooks';
 import { useToasts } from '@/lib/toast';
 import { vi as t } from '@/locales/vi';
 import { useSession } from '@/stores/session';
+import { FakeWebSocket } from '@/test/FakeWebSocket';
 import type { ShiftSummary } from '@/lib/native';
 import type { Shift } from './cashModel';
 import { ShiftPage } from './ShiftPage';
@@ -160,8 +162,11 @@ function fakeApi(opts: { current?: Shift | null } = {}) {
   return calls;
 }
 
-function renderAt(path: string, permissions: string[]) {
-  useSession.setState({ permissions });
+function renderAt(path: string, permissions: string[], withEvents = false) {
+  useSession.setState({
+    permissions,
+    ...(withEvents ? { deviceToken: 'd1', sessionToken: 's1' } : {}),
+  });
   const router = createMemoryRouter(
     [
       { path: '/shifts', element: <ShiftPage /> },
@@ -171,6 +176,7 @@ function renderAt(path: string, permissions: string[]) {
   );
   render(
     <ApiProvider baseUrl="http://x">
+      {withEvents && <EventsBridge WebSocketImpl={FakeWebSocket.impl} />}
       <RouterProvider router={router} />
     </ApiProvider>,
   );
@@ -178,6 +184,7 @@ function renderAt(path: string, permissions: string[]) {
 }
 
 beforeEach(() => {
+  FakeWebSocket.reset();
   useSession.setState(useSession.getInitialState(), true);
   useToasts.setState({ items: [] });
 });
@@ -234,6 +241,38 @@ describe('ShiftPage', () => {
     expect(useToasts.getState().items.map((i) => i.message)).toContain(d.closed('-10.000đ'));
     // Sau khi chốt, thẻ quay lại trạng thái chưa mở ca.
     expect(await within(card).findByText(s.noShift)).toBeTruthy();
+  });
+
+  it('hộp chốt ca đang mở: bán thêm (sự kiện) → tiền phải có và chênh lệch cập nhật theo ca mới nhất', async () => {
+    fakeApi({ current: shift() });
+    renderAt('/shifts', ['cash.shift'], true);
+    const user = userEvent.setup();
+    const card = await screen.findByRole('region', { name: s.current });
+    await user.click(await within(card).findByRole('button', { name: s.close }));
+    const dialog = await screen.findByRole('dialog', { name: d.title });
+    expect(within(dialog).getByTestId('expected-cash').textContent).toBe('650.000đ');
+    await user.type(within(dialog).getByLabelText(d.counted), '700000');
+    expect(within(dialog).getByTestId('cash-diff').textContent).toBe('+50.000đ');
+
+    // Quầy bán thêm 50.000đ tiền mặt trong lúc hộp đang mở.
+    const sold = shift();
+    sold.totals = { ...sold.totals, cash_receipts: 250000, expected_cash: 700000 };
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) =>
+      new URL(String(input)).pathname === '/api/v1/shifts/current'
+        ? Promise.resolve(json(200, sold))
+        : base(input, init),
+    );
+    const ws = FakeWebSocket.last();
+    act(() => {
+      ws.open();
+      ws.receive({ kind: 'ready', device_id: 'd1', seq: 1, server_app_version: '0.1.0' });
+      ws.receive({ kind: 'invoice.changed', ids: ['i9'], seq: 2, at: '', truncated: false });
+    });
+    await waitFor(() =>
+      expect(within(dialog).getByTestId('expected-cash').textContent).toBe('700.000đ'),
+    );
+    expect(within(dialog).getByTestId('cash-diff').textContent).toBe('0đ');
   });
 
   it('thiếu cash.view_all_shifts: báo chỉ thấy ca của mình; bấm ca mở chi tiết có link hoá đơn của ca', async () => {
