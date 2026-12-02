@@ -70,7 +70,12 @@ export function Gate({ conn }: { conn: Pick<ConnectionInfo, 'mode' | 'store_id'>
     }
   }, [h0, counter]);
 
-  if (health.isPending) return <Centered>{vi.app.loading}</Centered>;
+  // "Đang tải" chỉ cho lần hỏi đầu. TanStack đưa query chưa có data về `pending` mỗi lần hỏi lại
+  // sau lỗi; nếu hiện "Đang tải" lúc đó thì màn không kết nối được bị dựng lại mỗi lần tự thử
+  // (mất hộp "Đổi địa chỉ" đang mở, backoff về 0) — giữ màn lỗi cho tới khi đọc được.
+  if (health.isPending && health.errorUpdatedAt === 0) {
+    return <Centered>{vi.app.loading}</Centered>;
+  }
   const h = health.data;
   // Chỉ chặn màn hình khi chưa từng đọc được `/health`. Lần hỏi lại chạy nền mà lỗi (đổi cửa sổ,
   // làm mới cache) vẫn giữ `data`: giữ nguyên giao diện (và hoá đơn đang soạn), để banner mất

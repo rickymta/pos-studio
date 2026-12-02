@@ -166,6 +166,40 @@ describe('Gate', () => {
     expect(screen.queryByRole('button', { name: t.connect.rediscover })).toBeNull();
   });
 
+  it('màn không kết nối được giữ nguyên khi tự thử lại: hộp "Đổi địa chỉ" đang mở không bị đóng', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
+    );
+    useSession.setState({ deviceToken: 'd1' });
+    let qc: QueryClient | undefined;
+    function Probe() {
+      qc = useQueryClient();
+      return null;
+    }
+    render(
+      <ApiProvider baseUrl="http://10.0.0.5:47615" mode="counter">
+        <Probe />
+        <Gate conn={{ mode: 'counter', store_id: 's1' }} />
+      </ApiProvider>,
+    );
+    const title = t.connect.unreachableTitle('http://10.0.0.5:47615');
+    expect(await screen.findByText(title, undefined, { timeout: 3000 })).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: t.connect.changeAddress }));
+    expect(await screen.findByRole('dialog', { name: t.connect.changeAddressTitle })).toBeTruthy();
+    // Lần tự thử lại (query chưa có data → TanStack đưa về `pending`) vẫn lỗi.
+    let refetch: Promise<unknown> | undefined;
+    act(() => {
+      refetch = qc!.refetchQueries({ queryKey: ['health'] });
+    });
+    expect(screen.queryByText(t.app.loading)).toBeNull();
+    await act(async () => {
+      await refetch;
+    });
+    expect(screen.getByText(title)).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: t.connect.changeAddressTitle })).toBeTruthy();
+  });
+
   it('đã có /health mà lần hỏi lại chạy nền lỗi → giữ nguyên màn hình (không thay bằng màn lỗi)', async () => {
     let fail = false;
     stub({
