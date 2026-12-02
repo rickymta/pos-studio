@@ -33,6 +33,8 @@ const KIND_KEYS: Record<EventKind, readonly string[] | 'all'> = {
   heartbeat: [],
   resync: 'all',
   'server.shutdown': [],
+  // Đang khôi phục (WS đóng 1012, nối lại sau): không làm mới gì ở đây.
+  'server.restarted': [],
   'session.revoked': [],
   ready: [],
   error: [],

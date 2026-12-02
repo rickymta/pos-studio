@@ -392,6 +392,9 @@ pub enum EventKindDto {
     Resync,
     #[serde(rename = "server.shutdown")]
     ServerShutdown,
+    /// Máy chính đang khôi phục / dữ liệu vừa được thay; kết nối đóng 1012, nối lại sau.
+    #[serde(rename = "server.restarted")]
+    ServerRestarted,
     #[serde(rename = "session.revoked")]
     SessionRevoked,
     #[serde(rename = "ready")]
@@ -4299,6 +4302,66 @@ impl From<pos_core::backup::BackupInfo> for BackupDto {
             },
         }
     }
+}
+
+/// Khôi phục một bản sao lưu: **đúng một** trong `file_name` (gói trong thư mục sao lưu đang
+/// dùng) hoặc `path` (đường dẫn đầy đủ tới file `.posbak` **trên máy chính**).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RestoreRequest {
+    #[serde(default)]
+    pub file_name: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// Kết quả khôi phục.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RestoreReportDto {
+    /// Bản đã khôi phục.
+    pub restored: BackupDto,
+    /// Bản sao lưu dữ liệu ngay trước khi khôi phục; `null` khi máy chưa thiết lập.
+    pub pre_restore: Option<BackupDto>,
+    /// Số ảnh hàng đã lấy về từ gói / kho ảnh chung.
+    pub images_copied: u64,
+    /// Số ảnh hàng không tìm thấy (gói không kèm ảnh và kho ảnh chung không còn).
+    pub images_missing: u64,
+    /// Kỷ nguyên máy chính sau khi khôi phục.
+    pub main_epoch: i64,
+}
+
+impl From<crate::restore::RestoreReport> for RestoreReportDto {
+    fn from(r: crate::restore::RestoreReport) -> Self {
+        let restored = pos_core::backup::BackupInfo {
+            file_name: r.file_name,
+            path: std::path::PathBuf::new(),
+            size_bytes: r.size_bytes,
+            manifest: Ok(r.manifest),
+        };
+        RestoreReportDto {
+            restored: restored.into(),
+            pre_restore: r.pre_restore.map(Into::into),
+            images_copied: r.images.copied as u64,
+            images_missing: r.images.missing.len() as u64,
+            main_epoch: r.main_epoch,
+        }
+    }
+}
+
+/// Khôi phục lên máy chưa thiết lập.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct SetupRestoreRequest {
+    /// Đường dẫn đầy đủ tới file `.posbak` trên máy này.
+    pub path: String,
+}
+
+/// Kết quả khôi phục lúc thiết lập: token thiết bị máy chính mới (như `SetupResponse`).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SetupRestoreResponse {
+    pub store_id: String,
+    pub device_id: String,
+    /// Token thiết bị máy chính, chỉ trả về một lần.
+    pub device_token: String,
+    pub restore: RestoreReportDto,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

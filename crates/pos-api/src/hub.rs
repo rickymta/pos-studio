@@ -73,6 +73,8 @@ pub(crate) enum Control {
     SessionRevoked,
     /// Gửi `device.revoked`, đóng 4403.
     DeviceRevoked,
+    /// Gửi `server.restarted`, đóng 1012 (dữ liệu vừa được thay; client nối lại sau).
+    Restart,
 }
 
 struct Conn {
@@ -158,6 +160,16 @@ impl EventHub {
 
     pub(crate) fn observe_seq(&self, seq: i64) {
         self.last_seq.fetch_max(seq, Ordering::SeqCst);
+    }
+
+    /// Đặt lại `seq` sau khi CSDL bị thay (khôi phục): `seq` mới có thể nhỏ hơn.
+    pub fn reset_seq(&self, seq: i64) {
+        self.last_seq.store(seq, Ordering::SeqCst);
+    }
+
+    /// Báo tác vụ mDNS quảng bá lại (CSDL vừa bị thay).
+    pub fn notify_store_changed(&self) {
+        self.store_changed.notify_one();
     }
 
     /// Phát các sự kiện của một closure DB (bỏ qua khi rỗng); `overflowed` (đã mất sự kiện)
@@ -277,6 +289,15 @@ impl EventHub {
         self.wake.notify_one();
         self.store_changed.notify_one();
         self.closed.notify_waiters();
+    }
+
+    /// Gửi `server.restarted` cho mọi kết nối (chúng tự đóng với mã 1012) nhưng **không** tắt hub:
+    /// kết nối mới vẫn đăng ký được (khôi phục tại chỗ, V5).
+    pub fn restart_all(&self) {
+        let reg = self.lock();
+        for c in reg.conns.values() {
+            let _ = c.control.send(Control::Restart);
+        }
     }
 
     pub fn is_closed(&self) -> bool {

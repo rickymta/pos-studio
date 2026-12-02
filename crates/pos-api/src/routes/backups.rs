@@ -1,16 +1,22 @@
-//! Sao lưu (spec 11.1, M7): danh sách + trạng thái, cài đặt, sao lưu tay. Cần `system.backup`.
-//! Đổi thư mục sao lưu chỉ làm được từ thiết bị máy chính (đường dẫn là của máy chính, V4).
+//! Sao lưu (spec 11.1, M7): danh sách + trạng thái, cài đặt, sao lưu tay, khôi phục. Cần
+//! `system.backup`. Đổi thư mục sao lưu và khôi phục chỉ làm được từ thiết bị máy chính (đường
+//! dẫn là của máy chính, V4).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use pos_core::auth::{DeviceKind, Permission};
+use pos_core::backup::archive::EXTENSION;
 use pos_core::backup::settings as backup_settings;
 use pos_core::backup::{self, BackupKind, BackupSettings};
+use pos_core::error::CoreError;
 
-use crate::dto::{BackupDto, BackupOverviewDto, BackupSettingsDto, CreateBackupRequest};
+use crate::dto::{
+    BackupDto, BackupOverviewDto, BackupSettingsDto, CreateBackupRequest, RestoreReportDto,
+    RestoreRequest,
+};
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, Auth};
 use crate::{AppState, blocking};
@@ -132,4 +138,86 @@ pub async fn create(
         .run_now(BackupKind::Manual, req.include_images)
         .await?;
     Ok((StatusCode::CREATED, Json(info.into())))
+}
+
+/// Đường dẫn tuyệt đối tới một file `.posbak` có thật; sai → lỗi field `field`.
+pub(crate) fn posbak_path(raw: &str, field: &str) -> Result<PathBuf, ApiError> {
+    let path = PathBuf::from(raw.trim());
+    let is_posbak = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION));
+    if !path.is_absolute() || !is_posbak {
+        return Err(CoreError::validation(field, "cần đường dẫn đầy đủ tới file .posbak").into());
+    }
+    if !path.is_file() {
+        return Err(CoreError::validation(field, "không tìm thấy file").into());
+    }
+    Ok(path)
+}
+
+/// Tên một gói trong thư mục sao lưu (không có thư mục con / `..`).
+fn backup_file_name(name: &str) -> Result<&str, ApiError> {
+    let ok = !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', ':'])
+        && name.ends_with(&format!(".{EXTENSION}"));
+    if ok {
+        Ok(name)
+    } else {
+        Err(CoreError::validation("file_name", "tên bản sao lưu không hợp lệ").into())
+    }
+}
+
+/// Khôi phục một bản sao lưu **tại chỗ**: máy chính vào bảo trì (request khác nhận 503
+/// `SERVER_MAINTENANCE`), sao lưu dữ liệu hiện tại (`pre_restore`), đóng mọi WebSocket (1012,
+/// `server.restarted`), thay dữ liệu, xoá mọi phiên (mọi người đăng nhập lại, kể cả người gọi),
+/// mở lại. Chỉ từ thiết bị máy chính. Bản của cửa hàng khác / hỏng → 400 field `file`; CSDL
+/// mới hơn ứng dụng → 409 `SCHEMA_TOO_NEW`; lỗi giữa chừng → 500 `RESTORE_FAILED` (dữ liệu cũ
+/// được giữ).
+#[utoipa::path(
+    post,
+    path = "/api/v1/backups/restore",
+    tag = "backup",
+    security(("api_version" = [], "device" = [], "session" = [])),
+    request_body = RestoreRequest,
+    responses(
+        (status = 200, body = RestoreReportDto),
+        (status = 400, description = "VALIDATION_FAILED: field file_name / path / file", body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, description = "PERMISSION_DENIED; MAIN_DEVICE_REQUIRED khi gọi từ thiết bị khác máy chính", body = ErrorBody),
+        (status = 409, description = "SCHEMA_TOO_NEW: bản sao lưu của phiên bản ứng dụng mới hơn", body = ErrorBody),
+        (status = 500, description = "RESTORE_FAILED: lỗi giữa chừng, dữ liệu hiện tại được giữ", body = ErrorBody),
+    )
+)]
+pub async fn restore(
+    State(state): State<AppState>,
+    Auth(actor): Auth,
+    ApiJson(req): ApiJson<RestoreRequest>,
+) -> Result<Json<RestoreReportDto>, ApiError> {
+    actor.require(Permission::SystemBackup)?;
+    if actor.device_kind != Some(DeviceKind::Main) {
+        return Err(ApiError::main_device_required());
+    }
+    let archive = match (req.file_name.as_deref(), req.path.as_deref()) {
+        (Some(name), None) => {
+            let name = backup_file_name(name.trim())?.to_string();
+            let settings = state.read(|conn| Ok(backup_settings::get(conn))).await?;
+            let path = state.backups.dir_for(&settings).join(name);
+            if !path.is_file() {
+                return Err(CoreError::validation("file_name", "không có bản sao lưu này").into());
+            }
+            path
+        }
+        (None, Some(path)) => posbak_path(path, "path")?,
+        _ => {
+            return Err(CoreError::validation(
+                "file_name",
+                "chọn đúng một trong file_name hoặc path",
+            )
+            .into());
+        }
+    };
+    let report = crate::restore::restore_in_place(&state, archive, &actor).await?;
+    Ok(Json(report.into()))
 }

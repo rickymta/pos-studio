@@ -772,3 +772,167 @@ fn backup_file_name_format() {
     assert_eq!(m.kind, BackupKind::Manual);
     assert_eq!(m.store_id.as_deref(), Some(ids.store_id.as_str()));
 }
+
+// ===== Khôi phục (Task 5) =====
+
+#[test]
+fn prepare_restore_checks_store_and_schema() {
+    use pos_core::backup::restore::{CurrentIdentity, current_identity_from_file, prepare_restore};
+    let e = env();
+    let (db, ids) = seeded_db_at(&e.db_path);
+    drop(db);
+    let info = create_backup(
+        BackupSource::File(&e.db_path),
+        &e.images,
+        &e.backups,
+        BackupKind::Manual,
+        false,
+        APP,
+    )
+    .unwrap();
+    let work = e.root.join("work");
+
+    // Đã thiết lập, cùng cửa hàng → nhận.
+    let current = current_identity_from_file(&e.db_path).unwrap();
+    assert_eq!(current.store_id.as_deref(), Some(ids.store_id.as_str()));
+    assert_eq!(current.main_epoch, 1);
+    assert_eq!(
+        current.main_device.as_ref().map(|d| d.id.as_str()),
+        Some(ids.device_id.as_str())
+    );
+    let p = prepare_restore(&info.path, &work, &current).unwrap();
+    assert!(p.db_path.is_file());
+    assert_eq!(p.manifest.kind, BackupKind::Manual);
+
+    // Cửa hàng khác → field file, không để lại file tạm.
+    let other = CurrentIdentity {
+        store_id: Some("0190ffff-ffff-7fff-8fff-ffffffffffff".into()),
+        ..current.clone()
+    };
+    let err = prepare_restore(&info.path, &work, &other).unwrap_err();
+    assert_eq!(field_of(&err), Some("file"), "{err:?}");
+    assert!(format!("{err:?}").contains("cửa hàng khác"), "{err:?}");
+    assert!(!work.join("pos.db").exists());
+
+    // Máy chưa thiết lập → nhận bản của bất kỳ cửa hàng nào.
+    prepare_restore(&info.path, &work, &CurrentIdentity::default()).unwrap();
+
+    // Bản của phiên bản CSDL mới hơn ứng dụng → SCHEMA_TOO_NEW (chưa giải nén).
+    let mut newer: serde_json::Value =
+        serde_json::from_slice(&read_entry(&info.path, "manifest.json")).unwrap();
+    newer["schema_version"] = serde_json::json!(pos_core::db::supported_schema_version() + 1);
+    let fake = e.backups.join("posbak-newer.posbak");
+    write_fake(
+        &fake,
+        newer.to_string().as_bytes(),
+        &read_entry(&info.path, "pos.db"),
+    );
+    let err = prepare_restore(&fake, &e.root.join("work2"), &current).unwrap_err();
+    assert!(matches!(err, CoreError::SchemaTooNew { .. }), "{err:?}");
+}
+
+#[test]
+fn finalize_restored_resets_identity() {
+    use pos_core::backup::restore::{MainDevice, current_identity, finalize_restored};
+    let e = env();
+    let (mut db, ids) = seeded_db_at(&e.db_path);
+    let (counter_id, _) = pos_core::testing::add_paired_device(&mut db, "Quầy 1");
+    db.conn()
+        .execute(
+            "INSERT INTO sessions(id, user_id, device_id, token_hash, created_at, expires_at) \
+             VALUES ('s1', ?1, ?2, 'h1', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z')",
+            [&ids.owner_user_id, &ids.device_id],
+        )
+        .unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO device_presence(device_id, last_seen_at) VALUES (?1, 'x')",
+            [&ids.device_id],
+        )
+        .unwrap();
+    let generation = pos_core::db::generation(db.conn()).unwrap();
+    let manifest = fake_manifest(BackupKind::Daily, "2026-11-30T15:00:00.000Z", &[]);
+
+    // Máy này là quầy 1 (máy chính mới), kỷ nguyên tối thiểu 5.
+    let this = MainDevice {
+        id: counter_id.clone(),
+        name: "Quầy 1".into(),
+        token_hash: "hash-cua-may-nay".into(),
+        created_at: "2026-01-01T00:00:00.000Z".into(),
+    };
+    let epoch = finalize_restored(
+        &mut db,
+        Some(&this),
+        5,
+        false,
+        Some(&ids.owner_user_id),
+        "posbak-a.posbak",
+        &manifest,
+    )
+    .unwrap();
+    assert_eq!(epoch.epoch, 5);
+    let conn = db.conn();
+    assert_eq!(count(conn, "SELECT COUNT(*) FROM sessions"), 0);
+    assert_eq!(count(conn, "SELECT COUNT(*) FROM device_presence"), 0);
+    assert_ne!(pos_core::db::generation(conn).unwrap(), generation);
+    let stored = pos_core::store::main_epoch(conn);
+    assert_eq!(stored.epoch, 5);
+    assert_eq!(stored.device_id.as_deref(), Some(counter_id.as_str()));
+    let (kind, hash, revoked): (String, String, Option<String>) = conn
+        .query_row(
+            "SELECT kind, token_hash, revoked_at FROM devices WHERE id = ?1",
+            [&counter_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((kind.as_str(), hash.as_str()), ("main", "hash-cua-may-nay"));
+    assert!(revoked.is_none());
+    let (kind, revoked): (String, Option<String>) = conn
+        .query_row(
+            "SELECT kind, revoked_at FROM devices WHERE id = ?1",
+            [&ids.device_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kind, "counter");
+    assert!(revoked.is_some());
+    let (user, after): (Option<String>, String) = conn
+        .query_row(
+            "SELECT user_id, after_json FROM audit_log WHERE action = 'backup.restore'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(user.as_deref(), Some(ids.owner_user_id.as_str()));
+    let after: serde_json::Value = serde_json::from_str(&after).unwrap();
+    assert_eq!(after["file"], "posbak-a.posbak");
+    assert_eq!(after["kind"], "daily");
+    assert_eq!(after["created_at"], "2026-11-30T15:00:00.000Z");
+    // Danh tính đọc lại: máy chính là quầy 1.
+    let cur = current_identity(conn, None).unwrap();
+    assert_eq!(cur.main_device.map(|d| d.id), Some(counter_id.clone()));
+
+    // Máy chính chưa có trong bản → thêm dòng; các máy chính cũ bị thu hồi.
+    let (mut db2, _) = seeded_db_at(&e.root.join("second.db"));
+    let newcomer = MainDevice {
+        id: pos_core::ids::new_id(),
+        name: "Máy mới".into(),
+        token_hash: "hash-moi".into(),
+        created_at: "2026-02-01T00:00:00.000Z".into(),
+    };
+    let epoch =
+        finalize_restored(&mut db2, Some(&newcomer), 0, true, None, "b", &manifest).unwrap();
+    assert_eq!(epoch.epoch, 2);
+    assert_eq!(
+        count(
+            db2.conn(),
+            "SELECT COUNT(*) FROM devices WHERE kind = 'main' AND revoked_at IS NULL"
+        ),
+        1
+    );
+    // Khôi phục lúc chưa thiết lập: giữ máy chính của bản, kỷ nguyên + 1.
+    let (mut db3, ids3) = seeded_db_at(&e.root.join("third.db"));
+    let epoch = finalize_restored(&mut db3, None, 0, true, None, "c", &manifest).unwrap();
+    assert_eq!(epoch.epoch, 2);
+    assert_eq!(epoch.device_id.as_deref(), Some(ids3.device_id.as_str()));
+}

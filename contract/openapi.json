@@ -90,7 +90,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -140,7 +140,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -198,7 +198,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -266,7 +266,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -362,7 +362,105 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/backups/restore": {
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Khôi phục một bản sao lưu **tại chỗ**: máy chính vào bảo trì (request khác nhận 503\n`SERVER_MAINTENANCE`), sao lưu dữ liệu hiện tại (`pre_restore`), đóng mọi WebSocket (1012,\n`server.restarted`), thay dữ liệu, xoá mọi phiên (mọi người đăng nhập lại, kể cả người gọi),\nmở lại. Chỉ từ thiết bị máy chính. Bản của cửa hàng khác / hỏng → 400 field `file`; CSDL\nmới hơn ứng dụng → 409 `SCHEMA_TOO_NEW`; lỗi giữa chừng → 500 `RESTORE_FAILED` (dữ liệu cũ\nđược giữ).",
+        "operationId": "restore",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED: field file_name / path / file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "PERMISSION_DENIED; MAIN_DEVICE_REQUIRED khi gọi từ thiết bị khác máy chính",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SCHEMA_TOO_NEW: bản sao lưu của phiên bản ứng dụng mới hơn",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "RESTORE_FAILED: lỗi giữa chừng, dữ liệu hiện tại được giữ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -450,7 +548,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -538,7 +636,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -616,7 +714,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -705,7 +803,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -875,7 +973,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -972,7 +1070,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1064,7 +1162,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1150,7 +1248,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1232,7 +1330,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1339,7 +1437,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1456,7 +1554,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1542,7 +1640,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1631,7 +1729,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1721,7 +1819,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1828,7 +1926,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1946,7 +2044,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2066,7 +2164,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2137,7 +2235,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2215,7 +2313,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2301,7 +2399,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2362,7 +2460,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2430,7 +2528,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2537,7 +2635,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2636,7 +2734,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2660,7 +2758,7 @@
         "tags": [
           "events"
         ],
-        "summary": "Kênh sự kiện WebSocket. Nâng cấp luôn được nhận; client gửi `WsHelloDto` trong 5 giây đầu,\nserver trả `WsReadyDto` rồi đẩy `EventDto` (kể cả `heartbeat` mỗi 10 giây; WS Ping mỗi 15\ngiây, 2 Ping không có Pong thì đóng). Lỗi bắt tay: tin `WsErrorDto` / `EventDto`\n(`session.revoked`, `device.revoked`) rồi đóng với mã 4400 (hello quá hạn / hỏng), 4401\n(phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4404 (token thiết bị không khớp thiết bị\nnào, không có tin kèm), 4409 (`api_version` khác),\n1001 (máy chính tắt, kèm `server.shutdown`). Client chậm nhận `resync` (làm mới toàn bộ).\nPhiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401\nhoặc `device.revoked` + 4403.",
+        "summary": "Kênh sự kiện WebSocket. Nâng cấp luôn được nhận; client gửi `WsHelloDto` trong 5 giây đầu,\nserver trả `WsReadyDto` rồi đẩy `EventDto` (kể cả `heartbeat` mỗi 10 giây; WS Ping mỗi 15\ngiây, 2 Ping không có Pong thì đóng). Lỗi bắt tay: tin `WsErrorDto` / `EventDto`\n(`session.revoked`, `device.revoked`) rồi đóng với mã 4400 (hello quá hạn / hỏng), 4401\n(phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4404 (token thiết bị không khớp thiết bị\nnào, không có tin kèm), 4409 (`api_version` khác),\n1001 (máy chính tắt, kèm `server.shutdown`), 1012 (đang khôi phục / dữ liệu vừa được thay,\nkèm `server.restarted`). Client chậm nhận `resync` (làm mới toàn bộ).\nPhiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401\nhoặc `device.revoked` + 4403.",
         "operationId": "events",
         "parameters": [
           {
@@ -2688,7 +2786,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2749,7 +2847,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2851,7 +2949,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2945,7 +3043,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3043,7 +3141,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3121,7 +3219,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3189,7 +3287,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3257,7 +3355,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3328,7 +3426,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3414,7 +3512,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3496,7 +3594,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3603,7 +3701,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3692,7 +3790,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3760,7 +3858,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3919,7 +4017,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4016,7 +4114,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4105,7 +4203,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4214,7 +4312,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4303,7 +4401,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4394,7 +4492,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4455,7 +4553,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4588,7 +4686,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4674,7 +4772,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4763,7 +4861,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4870,7 +4968,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4950,7 +5048,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5069,7 +5167,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5181,7 +5279,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5272,7 +5370,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5379,7 +5477,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5475,7 +5573,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5564,7 +5662,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5663,7 +5761,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5805,7 +5903,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5891,7 +5989,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5980,7 +6078,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6087,7 +6185,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6186,7 +6284,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6285,7 +6383,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6394,7 +6492,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6502,7 +6600,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6618,7 +6716,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6727,7 +6825,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6852,7 +6950,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6977,7 +7075,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7035,7 +7133,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7202,7 +7300,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7369,7 +7467,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7509,7 +7607,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7649,7 +7747,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7755,7 +7853,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7861,7 +7959,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8005,7 +8103,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8149,7 +8247,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8220,7 +8318,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8306,7 +8404,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8388,7 +8486,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8495,7 +8593,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8620,7 +8718,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8717,7 +8815,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8806,7 +8904,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8905,7 +9003,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9022,7 +9120,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9110,7 +9208,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9168,7 +9266,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9254,7 +9352,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9312,7 +9410,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9398,7 +9496,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9466,7 +9564,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9552,7 +9650,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9610,7 +9708,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9696,7 +9794,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9774,7 +9872,93 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": []
+          }
+        ]
+      }
+    },
+    "/api/v1/setup/restore": {
+      "post": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Khôi phục bản sao lưu lên máy **chưa thiết lập** (máy mới thay máy chính hỏng, V5): chỉ từ\nchính máy này (loopback), không cần phiên. Kỷ nguyên máy chính = của bản + 1; máy chính của\nbản được cấp token mới (trả về một lần như thiết lập). Đã thiết lập → 409\n`SETUP_ALREADY_DONE`.",
+        "operationId": "restore",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupRestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupRestoreResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED: field path / file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "PERMISSION_DENIED (setup.local_only): chỉ khôi phục từ chính máy chủ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SETUP_ALREADY_DONE, SCHEMA_TOO_NEW hoặc API_VERSION_MISMATCH",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "RESTORE_FAILED: lỗi giữa chừng, máy vẫn ở trạng thái chưa thiết lập",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9897,7 +10081,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9983,7 +10167,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10058,7 +10242,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10147,7 +10331,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10256,7 +10440,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10345,7 +10529,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10471,7 +10655,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10573,7 +10757,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10644,7 +10828,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10762,7 +10946,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10854,7 +11038,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10961,7 +11145,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11047,7 +11231,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11136,7 +11320,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11235,7 +11419,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11334,7 +11518,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11442,7 +11626,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11558,7 +11742,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11667,7 +11851,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11765,7 +11949,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11831,7 +12015,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11939,7 +12123,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12025,7 +12209,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12114,7 +12298,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12194,7 +12378,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12301,7 +12485,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12419,7 +12603,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12539,7 +12723,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12610,7 +12794,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12696,7 +12880,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12805,7 +12989,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12907,7 +13091,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13016,7 +13200,7 @@
             }
           },
           "503": {
-            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
             "content": {
               "application/json": {
                 "schema": {
@@ -14714,6 +14898,7 @@
           "heartbeat",
           "resync",
           "server.shutdown",
+          "server.restarted",
           "session.revoked",
           "ready",
           "error"
@@ -17581,6 +17766,68 @@
           "month"
         ]
       },
+      "RestoreReportDto": {
+        "type": "object",
+        "description": "Kết quả khôi phục.",
+        "required": [
+          "restored",
+          "images_copied",
+          "images_missing",
+          "main_epoch"
+        ],
+        "properties": {
+          "images_copied": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số ảnh hàng đã lấy về từ gói / kho ảnh chung.",
+            "minimum": 0
+          },
+          "images_missing": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số ảnh hàng không tìm thấy (gói không kèm ảnh và kho ảnh chung không còn).",
+            "minimum": 0
+          },
+          "main_epoch": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Kỷ nguyên máy chính sau khi khôi phục."
+          },
+          "pre_restore": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BackupDto",
+                "description": "Bản sao lưu dữ liệu ngay trước khi khôi phục; `null` khi máy chưa thiết lập."
+              }
+            ]
+          },
+          "restored": {
+            "$ref": "#/components/schemas/BackupDto",
+            "description": "Bản đã khôi phục."
+          }
+        }
+      },
+      "RestoreRequest": {
+        "type": "object",
+        "description": "Khôi phục một bản sao lưu: **đúng một** trong `file_name` (gói trong thư mục sao lưu đang\ndùng) hoặc `path` (đường dẫn đầy đủ tới file `.posbak` **trên máy chính**).",
+        "properties": {
+          "file_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ReturnLineDto": {
         "type": "object",
         "required": [
@@ -18597,6 +18844,44 @@
           },
           "owner_user_id": {
             "type": "string"
+          },
+          "store_id": {
+            "type": "string"
+          }
+        }
+      },
+      "SetupRestoreRequest": {
+        "type": "object",
+        "description": "Khôi phục lên máy chưa thiết lập.",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Đường dẫn đầy đủ tới file `.posbak` trên máy này."
+          }
+        }
+      },
+      "SetupRestoreResponse": {
+        "type": "object",
+        "description": "Kết quả khôi phục lúc thiết lập: token thiết bị máy chính mới (như `SetupResponse`).",
+        "required": [
+          "store_id",
+          "device_id",
+          "device_token",
+          "restore"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string"
+          },
+          "device_token": {
+            "type": "string",
+            "description": "Token thiết bị máy chính, chỉ trả về một lần."
+          },
+          "restore": {
+            "$ref": "#/components/schemas/RestoreReportDto"
           },
           "store_id": {
             "type": "string"

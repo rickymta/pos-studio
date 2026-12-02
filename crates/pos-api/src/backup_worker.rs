@@ -40,6 +40,9 @@ pub struct SafetyConfig {
     pub shift_backup_debounce: Duration,
     /// Chu kỳ lịch kiểm "đến giờ sao lưu hằng ngày chưa" (60 s).
     pub scheduler_tick: Duration,
+    /// Lỗi giả / điểm dừng của khôi phục (chỉ test; vỏ và `pos-server` để mặc định).
+    #[doc(hidden)]
+    pub restore_faults: crate::restore::RestoreFaults,
 }
 
 impl Default for SafetyConfig {
@@ -48,6 +51,7 @@ impl Default for SafetyConfig {
             backup_scheduler: true,
             shift_backup_debounce: Duration::from_secs(15 * 60),
             scheduler_tick: Duration::from_secs(60),
+            restore_faults: crate::restore::RestoreFaults::default(),
         }
     }
 }
@@ -307,6 +311,12 @@ impl BackupService {
     /// Đang có bản sao lưu chạy.
     pub fn is_running(&self) -> bool {
         self.inner().running
+    }
+
+    /// Giữ lượt sao lưu (không bản nào chạy cho tới khi nhả): khôi phục giữ trong lúc thay file
+    /// `pos.db`, vì bản sao lưu mở một kết nối đọc riêng tới file đó.
+    pub async fn hold(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.turn.lock().await
     }
 
     /// Thư mục sao lưu đang dùng theo `settings` (không thử ghi).

@@ -79,6 +79,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/backups/restore': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Khôi phục một bản sao lưu **tại chỗ**: máy chính vào bảo trì (request khác nhận 503
+     *     `SERVER_MAINTENANCE`), sao lưu dữ liệu hiện tại (`pre_restore`), đóng mọi WebSocket (1012,
+     *     `server.restarted`), thay dữ liệu, xoá mọi phiên (mọi người đăng nhập lại, kể cả người gọi),
+     *     mở lại. Chỉ từ thiết bị máy chính. Bản của cửa hàng khác / hỏng → 400 field `file`; CSDL
+     *     mới hơn ứng dụng → 409 `SCHEMA_TOO_NEW`; lỗi giữa chừng → 500 `RESTORE_FAILED` (dữ liệu cũ
+     *     được giữ).
+     */
+    post: operations['restore'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/backups/settings': {
     parameters: {
       query?: never;
@@ -452,7 +476,8 @@ export interface paths {
      *     (`session.revoked`, `device.revoked`) rồi đóng với mã 4400 (hello quá hạn / hỏng), 4401
      *     (phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4404 (token thiết bị không khớp thiết bị
      *     nào, không có tin kèm), 4409 (`api_version` khác),
-     *     1001 (máy chính tắt, kèm `server.shutdown`). Client chậm nhận `resync` (làm mới toàn bộ).
+     *     1001 (máy chính tắt, kèm `server.shutdown`), 1012 (đang khôi phục / dữ liệu vừa được thay,
+     *     kèm `server.restarted`). Client chậm nhận `resync` (làm mới toàn bộ).
      *     Phiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401
      *     hoặc `device.revoked` + 4403.
      */
@@ -1576,6 +1601,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/setup/restore': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Khôi phục bản sao lưu lên máy **chưa thiết lập** (máy mới thay máy chính hỏng, V5): chỉ từ
+     *     chính máy này (loopback), không cần phiên. Kỷ nguyên máy chính = của bản + 1; máy chính của
+     *     bản được cấp token mới (trả về một lần như thiết lập). Đã thiết lập → 409
+     *     `SETUP_ALREADY_DONE`.
+     */
+    post: operations['restore'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/shifts': {
     parameters: {
       query?: never;
@@ -2646,6 +2693,7 @@ export interface components {
       | 'heartbeat'
       | 'resync'
       | 'server.shutdown'
+      | 'server.restarted'
       | 'session.revoked'
       | 'ready'
       | 'error';
@@ -3623,6 +3671,35 @@ export interface components {
     };
     /** @enum {string} */
     ReportGroupDto: 'day' | 'week' | 'month';
+    /** @description Kết quả khôi phục. */
+    RestoreReportDto: {
+      /**
+       * Format: int64
+       * @description Số ảnh hàng đã lấy về từ gói / kho ảnh chung.
+       */
+      images_copied: number;
+      /**
+       * Format: int64
+       * @description Số ảnh hàng không tìm thấy (gói không kèm ảnh và kho ảnh chung không còn).
+       */
+      images_missing: number;
+      /**
+       * Format: int64
+       * @description Kỷ nguyên máy chính sau khi khôi phục.
+       */
+      main_epoch: number;
+      pre_restore?: null | components['schemas']['BackupDto'];
+      /** @description Bản đã khôi phục. */
+      restored: components['schemas']['BackupDto'];
+    };
+    /**
+     * @description Khôi phục một bản sao lưu: **đúng một** trong `file_name` (gói trong thư mục sao lưu đang
+     *     dùng) hoặc `path` (đường dẫn đầy đủ tới file `.posbak` **trên máy chính**).
+     */
+    RestoreRequest: {
+      file_name?: string | null;
+      path?: string | null;
+    };
     ReturnLineDto: {
       expiry_date?: string | null;
       id: string;
@@ -3992,6 +4069,19 @@ export interface components {
       /** @description Token thiết bị, chỉ trả về một lần. */
       device_token: string;
       owner_user_id: string;
+      store_id: string;
+    };
+    /** @description Khôi phục lên máy chưa thiết lập. */
+    SetupRestoreRequest: {
+      /** @description Đường dẫn đầy đủ tới file `.posbak` trên máy này. */
+      path: string;
+    };
+    /** @description Kết quả khôi phục lúc thiết lập: token thiết bị máy chính mới (như `SetupResponse`). */
+    SetupRestoreResponse: {
+      device_id: string;
+      /** @description Token thiết bị máy chính, chỉ trả về một lần. */
+      device_token: string;
+      restore: components['schemas']['RestoreReportDto'];
       store_id: string;
     };
     ShiftDto: {
@@ -4486,7 +4576,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -4531,7 +4621,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -4577,7 +4667,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -4631,7 +4721,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -4706,7 +4796,84 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  restore: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RestoreRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RestoreReportDto'];
+        };
+      };
+      /** @description VALIDATION_FAILED: field file_name / path / file */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description PERMISSION_DENIED; MAIN_DEVICE_REQUIRED khi gọi từ thiết bị khác máy chính */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SCHEMA_TOO_NEW: bản sao lưu của phiên bản ứng dụng mới hơn */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description RESTORE_FAILED: lỗi giữa chừng, dữ liệu hiện tại được giữ */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -4773,7 +4940,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -4839,7 +5006,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -4901,7 +5068,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -4966,7 +5133,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5053,7 +5220,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5128,7 +5295,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5193,7 +5360,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5259,7 +5426,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5323,7 +5490,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5400,7 +5567,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5474,7 +5641,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5540,7 +5707,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5605,7 +5772,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5677,7 +5844,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5754,7 +5921,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5832,7 +5999,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5918,7 +6085,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5972,7 +6139,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6031,7 +6198,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6097,7 +6264,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6150,7 +6317,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6200,7 +6367,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6277,7 +6444,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6351,7 +6518,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6390,7 +6557,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6445,7 +6612,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6515,7 +6682,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6589,7 +6756,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6663,7 +6830,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6725,7 +6892,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6780,7 +6947,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6835,7 +7002,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6889,7 +7056,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -6955,7 +7122,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7019,7 +7186,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7096,7 +7263,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7164,7 +7331,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7218,7 +7385,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7296,7 +7463,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7371,7 +7538,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7436,7 +7603,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7513,7 +7680,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7578,7 +7745,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7644,7 +7811,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7690,7 +7857,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7763,7 +7930,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7829,7 +7996,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7894,7 +8061,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -7971,7 +8138,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8035,7 +8202,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8120,7 +8287,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8197,7 +8364,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8263,7 +8430,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8331,7 +8498,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8405,7 +8572,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8470,7 +8637,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8543,7 +8710,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8618,7 +8785,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8684,7 +8851,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8749,7 +8916,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8826,7 +8993,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8899,7 +9066,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8972,7 +9139,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9049,7 +9216,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9124,7 +9291,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9203,7 +9370,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9280,7 +9447,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9353,7 +9520,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9427,7 +9594,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9473,7 +9640,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9552,7 +9719,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9632,7 +9799,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9706,7 +9873,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9781,7 +9948,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9849,7 +10016,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9918,7 +10085,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9995,7 +10162,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10073,7 +10240,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10127,7 +10294,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10193,7 +10360,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10257,7 +10424,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10334,7 +10501,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10406,7 +10573,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10481,7 +10648,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10546,7 +10713,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10619,7 +10786,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10696,7 +10863,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10762,7 +10929,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10808,7 +10975,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10874,7 +11041,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10920,7 +11087,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10986,7 +11153,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11040,7 +11207,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11106,7 +11273,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11152,7 +11319,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11218,7 +11385,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11276,7 +11443,75 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  restore: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetupRestoreRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SetupRestoreResponse'];
+        };
+      };
+      /** @description VALIDATION_FAILED: field path / file */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description PERMISSION_DENIED (setup.local_only): chỉ khôi phục từ chính máy chủ */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SETUP_ALREADY_DONE, SCHEMA_TOO_NEW hoặc API_VERSION_MISMATCH */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description RESTORE_FAILED: lỗi giữa chừng, máy vẫn ở trạng thái chưa thiết lập */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11348,7 +11583,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11414,7 +11649,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11468,7 +11703,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11533,7 +11768,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11610,7 +11845,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11675,7 +11910,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11748,7 +11983,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11815,7 +12050,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11869,7 +12104,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11947,7 +12182,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12012,7 +12247,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12080,7 +12315,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12146,7 +12381,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12211,7 +12446,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12284,7 +12519,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12357,7 +12592,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12432,7 +12667,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12511,7 +12746,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12588,7 +12823,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12662,7 +12897,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12716,7 +12951,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12785,7 +13020,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12851,7 +13086,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12916,7 +13151,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12980,7 +13215,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -13057,7 +13292,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -13135,7 +13370,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -13221,7 +13456,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -13275,7 +13510,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -13341,7 +13576,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -13418,7 +13653,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -13494,7 +13729,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -13571,7 +13806,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
       503: {
         headers: {
           [name: string]: unknown;

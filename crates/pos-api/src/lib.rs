@@ -8,11 +8,12 @@ pub mod extract;
 pub mod hub;
 pub mod pairing_qr;
 pub mod proof;
+pub mod restore;
 pub mod routes;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -37,6 +38,91 @@ pub const API_VERSION: &str = "1";
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
+/// Trạng thái phục vụ của server (ngoài `closing`): mở, đang bảo trì (khôi phục, V5) hoặc đã
+/// bị máy chính mới thay (V12, Task 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateState {
+    Open,
+    /// Request mới nhận 503 `SERVER_MAINTENANCE`.
+    Maintenance,
+    /// Request mới nhận 503 `MAIN_SUPERSEDED`.
+    Superseded,
+}
+
+/// Cổng của [`AppState::db`] / [`AppState::read`] (`AtomicU8`).
+#[derive(Debug, Default)]
+pub struct ServerGate(AtomicU8);
+
+impl ServerGate {
+    const OPEN: u8 = 0;
+    const MAINTENANCE: u8 = 1;
+    const SUPERSEDED: u8 = 2;
+
+    pub fn state(&self) -> GateState {
+        match self.0.load(Ordering::SeqCst) {
+            Self::MAINTENANCE => GateState::Maintenance,
+            Self::SUPERSEDED => GateState::Superseded,
+            _ => GateState::Open,
+        }
+    }
+
+    pub fn set(&self, state: GateState) {
+        let v = match state {
+            GateState::Open => Self::OPEN,
+            GateState::Maintenance => Self::MAINTENANCE,
+            GateState::Superseded => Self::SUPERSEDED,
+        };
+        self.0.store(v, Ordering::SeqCst);
+    }
+
+    /// `Open` → `Maintenance`; `false` khi cổng không mở (đang khôi phục khác / bị thay).
+    pub fn begin_maintenance(&self) -> bool {
+        self.0
+            .compare_exchange(
+                Self::OPEN,
+                Self::MAINTENANCE,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok()
+    }
+
+    /// `Maintenance` → `Open` (không mở lại nếu trong lúc đó máy đã bị thay).
+    pub fn end_maintenance(&self) {
+        let _ = self.0.compare_exchange(
+            Self::MAINTENANCE,
+            Self::OPEN,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+    }
+
+    /// Lỗi 503 cho request mới, `None` khi cổng mở.
+    pub fn error(&self) -> Option<ApiError> {
+        match self.state() {
+            GateState::Open => None,
+            GateState::Maintenance => Some(ApiError::maintenance()),
+            GateState::Superseded => Some(ApiError::superseded()),
+        }
+    }
+}
+
+/// Cờ tắt + cổng, mang vào luồng chặn để kiểm lại sau khi lấy khoá.
+struct Guards {
+    closing: Arc<AtomicBool>,
+    gate: Arc<ServerGate>,
+}
+
+impl Guards {
+    /// Request chờ khoá trong lúc server bắt đầu tắt (hoặc bắt đầu bảo trì) không chạm DB nữa.
+    fn blocked_after_lock(&self, closed: bool, gated: bool) -> Option<ApiError> {
+        if closed || self.closing.load(Ordering::SeqCst) {
+            return Some(ApiError::shutting_down());
+        }
+        if gated { self.gate.error() } else { None }
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub db: Arc<Mutex<Db>>,
@@ -58,6 +144,11 @@ pub struct AppState {
     pub db_path: Option<PathBuf>,
     /// Dịch vụ sao lưu (một lần một bản, lịch hằng ngày, khi chốt ca).
     pub backups: Arc<BackupService>,
+    /// Cổng bảo trì / bị thay ([`ServerGate`]).
+    pub gate: Arc<ServerGate>,
+    /// Lỗi giả / điểm dừng của khôi phục (chỉ test đặt).
+    #[doc(hidden)]
+    pub restore_faults: restore::RestoreFaults,
 }
 
 impl AppState {
@@ -85,7 +176,14 @@ impl AppState {
             reader: None,
             db_path: None,
             backups,
+            gate: Arc::new(ServerGate::default()),
+            restore_faults: restore::RestoreFaults::default(),
         }
+    }
+
+    /// Lỗi cho request mới: server đang tắt → `SERVER_SHUTTING_DOWN`, cổng đóng → 503 của cổng.
+    fn blocked(&self, gated: bool) -> Option<ApiError> {
+        self.guards().blocked_after_lock(false, gated)
     }
 
     /// Gắn kết nối đọc riêng cho báo cáo ([`AppState::read`]).
@@ -96,26 +194,26 @@ impl AppState {
 
     /// Chạy `f` (chỉ đọc) trên luồng chặn. Có [`AppState::reader`] thì khoá kết nối đọc, **không**
     /// đụng khoá ghi của [`AppState::db`] (quầy vẫn bán được trong lúc báo cáo nặng chạy); không
-    /// có thì khoá `db` và chạy trên kết nối chính. Server đang tắt thì 503 như
+    /// có thì khoá `db` và chạy trên kết nối chính. Server đang tắt / cổng đóng thì 503 như
     /// [`AppState::db`]. Không lấy sự kiện (không ghi gì).
     pub async fn read<T, F>(&self, f: F) -> Result<T, ApiError>
     where
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T, CoreError> + Send + 'static,
     {
-        if self.closing.load(Ordering::SeqCst) {
-            return Err(ApiError::shutting_down());
+        if let Some(e) = self.blocked(true) {
+            return Err(e);
         }
-        let closing = Arc::clone(&self.closing);
+        let this = self.guards();
         let joined = match &self.reader {
             Some(reader) => {
                 let reader = Arc::clone(reader);
                 tokio::task::spawn_blocking(move || {
                     let guard = reader.lock().unwrap_or_else(|e| e.into_inner());
-                    if closing.load(Ordering::SeqCst) || guard.is_closed() {
-                        return None;
+                    if let Some(e) = this.blocked_after_lock(guard.is_closed(), true) {
+                        return Err(e);
                     }
-                    Some(f(guard.conn()))
+                    Ok(f(guard.conn()))
                 })
                 .await
             }
@@ -123,23 +221,31 @@ impl AppState {
                 let db = Arc::clone(&self.db);
                 tokio::task::spawn_blocking(move || {
                     let guard = db.lock().unwrap_or_else(|e| e.into_inner());
-                    if closing.load(Ordering::SeqCst) || guard.is_closed() {
-                        return None;
+                    if let Some(e) = this.blocked_after_lock(guard.is_closed(), true) {
+                        return Err(e);
                     }
-                    Some(f(guard.conn()))
+                    Ok(f(guard.conn()))
                 })
                 .await
             }
         };
         match joined {
-            Ok(Some(result)) => result.map_err(ApiError::from),
-            Ok(None) => Err(ApiError::shutting_down()),
+            Ok(Ok(result)) => result.map_err(ApiError::from),
+            Ok(Err(e)) => Err(e),
             Err(e) => Err(ApiError::internal(&e.to_string())),
         }
     }
 
+    fn guards(&self) -> Guards {
+        Guards {
+            closing: Arc::clone(&self.closing),
+            gate: Arc::clone(&self.gate),
+        }
+    }
+
     /// Chạy `f` trên luồng chặn với quyền độc quyền trên DB (SQLite đồng bộ).
-    /// Server đang tắt (hoặc DB đã đóng) thì trả 503 `SERVER_SHUTTING_DOWN`, không gọi `f`.
+    /// Server đang tắt (hoặc DB đã đóng) thì trả 503 `SERVER_SHUTTING_DOWN`; cổng đóng thì 503
+    /// `SERVER_MAINTENANCE` / `MAIN_SUPERSEDED` ([`ServerGate`]); không gọi `f`.
     /// Sự kiện miền của các lần ghi trong `f` (hộp thư của `Db`) được lấy ngay trong lúc giữ
     /// khoá rồi phát lên hub sau khi nhả khoá, kể cả khi `f` lỗi sau một lần ghi đã commit.
     pub async fn db<T, F>(&self, f: F) -> Result<T, ApiError>
@@ -147,30 +253,47 @@ impl AppState {
         T: Send + 'static,
         F: FnOnce(&mut Db) -> Result<T, CoreError> + Send + 'static,
     {
-        if self.closing.load(Ordering::SeqCst) {
-            return Err(ApiError::shutting_down());
+        self.run_db(true, f).await
+    }
+
+    /// Như [`AppState::db`] nhưng bỏ qua cổng (chỉ `GET /health`: luôn trả lời khi tiến trình
+    /// còn chạy, kể cả lúc bảo trì / bị thay).
+    pub(crate) async fn db_ungated<T, F>(&self, f: F) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Db) -> Result<T, CoreError> + Send + 'static,
+    {
+        self.run_db(false, f).await
+    }
+
+    async fn run_db<T, F>(&self, gated: bool, f: F) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Db) -> Result<T, CoreError> + Send + 'static,
+    {
+        if let Some(e) = self.blocked(gated) {
+            return Err(e);
         }
         let db = Arc::clone(&self.db);
-        let closing = Arc::clone(&self.closing);
+        let this = self.guards();
         let joined = tokio::task::spawn_blocking(move || {
             // Mutex bị nhiễm độc chỉ khi một lần ghi đã panic; transaction đã rollback nên dùng tiếp được.
             let mut guard = db.lock().unwrap_or_else(|e| e.into_inner());
-            // Request đã chờ khoá trong lúc server bắt đầu tắt: không chạm DB nữa.
-            if closing.load(Ordering::SeqCst) || guard.is_closed() {
-                return None;
+            if let Some(e) = this.blocked_after_lock(guard.is_closed(), gated) {
+                return Err(e);
             }
             let result = f(&mut guard);
             let events = guard.take_events();
             let overflowed = guard.take_overflowed();
-            Some((result, events, overflowed))
+            Ok((result, events, overflowed))
         })
         .await;
         match joined {
-            Ok(Some((result, events, overflowed))) => {
+            Ok(Ok((result, events, overflowed))) => {
                 self.hub.publish(events, overflowed);
                 result.map_err(ApiError::from)
             }
-            Ok(None) => Err(ApiError::shutting_down()),
+            Ok(Err(e)) => Err(e),
             Err(e) => Err(ApiError::internal(&e.to_string())),
         }
     }
@@ -318,7 +441,7 @@ impl Modify for CommonResponses {
                     Self::ensure(
                         op,
                         "503",
-                        "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+                        "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
                     );
                 }
                 if path == LOGIN_PATH {
@@ -358,6 +481,8 @@ impl Modify for CommonResponses {
         routes::backups::overview,
         routes::backups::update_settings,
         routes::backups::create,
+        routes::backups::restore,
+        routes::setup::restore,
         routes::integrity::check,
         routes::integrity::repair,
         routes::devices::create_pairing_code,
@@ -688,6 +813,10 @@ impl Modify for CommonResponses {
         dto::IntegrityReportDto,
         dto::SeqRaiseDto,
         dto::RepairReportDto,
+        dto::RestoreRequest,
+        dto::RestoreReportDto,
+        dto::SetupRestoreRequest,
+        dto::SetupRestoreResponse,
     )),
     modifiers(&SecuritySchemes, &CommonResponses)
 )]
@@ -783,6 +912,7 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/health", get(health::health))
         .route("/api/v1/setup", post(setup::setup))
+        .route("/api/v1/setup/restore", post(setup::restore))
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/me", get(auth::me))
@@ -967,6 +1097,7 @@ pub fn build_router(state: AppState) -> Router {
             get(backups::overview).post(backups::create),
         )
         .route("/api/v1/backups/settings", put(backups::update_settings))
+        .route("/api/v1/backups/restore", post(backups::restore))
         .route("/api/v1/integrity", get(integrity::check))
         .route("/api/v1/integrity/repair", post(integrity::repair))
         .route("/api/v1/shifts", get(shifts::list).post(shifts::open))
@@ -1224,6 +1355,7 @@ pub async fn serve_with_hub(
     }
     state.dev_cors_origins = config.dev_cors_origins;
     state.db_path = Some(db_path.clone());
+    state.restore_faults = config.safety.restore_faults.clone();
     state.backups = Arc::new(BackupService::new(
         Arc::clone(&state.db),
         state.data_dir.clone(),

@@ -15,6 +15,7 @@ const PUBLIC: &[(&str, &str)] = &[
 /// Route chỉ cần header phiên bản (không cần thiết bị / phiên).
 const NO_SESSION: &[&str] = &[
     "/api/v1/setup",
+    "/api/v1/setup/restore",
     "/api/v1/auth/login",
     "/api/v1/devices/pair",
     "/api/v1/devices/prove",

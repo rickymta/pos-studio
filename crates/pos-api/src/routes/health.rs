@@ -16,8 +16,9 @@ use crate::{API_VERSION, AppState};
     responses((status = 200, body = HealthResponse))
 )]
 pub async fn health(State(state): State<AppState>) -> Result<Json<HealthResponse>, ApiError> {
+    // Bỏ qua cổng: vẫn trả lời lúc bảo trì / bị thay (hợp đồng không có 503 ở đây).
     let out = state
-        .db(|db| {
+        .db_ungated(|db| {
             let done = is_setup_done(db);
             Ok(HealthResponse {
                 api_version: API_VERSION.to_string(),

@@ -6,6 +6,7 @@
 //! (dọn kho ảnh chung trong [`prune`] giả định không có bản nào đang ghi cùng thư mục).
 
 pub mod archive;
+pub mod restore;
 pub mod settings;
 
 use serde::{Deserialize, Serialize};

@@ -44,6 +44,7 @@ describe('eventMap', () => {
       'ready',
       'error',
       'server.shutdown',
+      'server.restarted',
       'session.revoked',
       'device.revoked',
     ] as const) {

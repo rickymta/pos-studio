@@ -1,7 +1,8 @@
 //! Máy chủ POS Studio chạy độc lập:
 //! `pos-server --data-dir <dir> [--port 47615] [--mdns] [--print-openapi]
 //! [--print-pairing-code] [--dev-cors-origin <origin>]… [--seed-demo [--force]
-//! [--perf-products <n> [--perf-sales-days <n>]] [--demo-sales <n>]]`.
+//! [--perf-products <n> [--perf-sales-days <n>]] [--demo-sales <n>]]`;
+//! `pos-server --data-dir <dir> --restore <file.posbak>` (khôi phục khi server tắt rồi thoát).
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -25,7 +26,8 @@ const USAGE: &str = "Cách dùng: pos-server --data-dir <dir> [--port 47615] [--
                      [--print-openapi] [--print-pairing-code] \
                      [--dev-cors-origin http://<ip>:1420]... \
                      [--seed-demo [--force] [--perf-products <n> \
-                     [--perf-sales-days <n>]] [--demo-sales <n>]]";
+                     [--perf-sales-days <n>]] [--demo-sales <n>]] \
+                     | --data-dir <dir> --restore <file.posbak>";
 
 /// Mật khẩu dev của các tài khoản demo do `--seed-demo` tạo.
 const DEMO_PASSWORD: &str = "matkhau123";
@@ -49,6 +51,8 @@ struct Args {
     perf_sales_days: Option<u32>,
     /// Số ngày bán hàng mẫu bán thật qua thanh toán (`--demo-sales`), tối đa 365.
     demo_sales: Option<u32>,
+    /// Khôi phục gói `.posbak` vào thư mục dữ liệu (server phải đang tắt) rồi thoát (V22).
+    restore: Option<PathBuf>,
 }
 
 /// Đọc giá trị số nguyên của `flag` trong `range`.
@@ -84,6 +88,7 @@ fn parse_args() -> Result<Args, String> {
         perf_products: None,
         perf_sales_days: None,
         demo_sales: None,
+        restore: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -106,6 +111,9 @@ fn parse_args() -> Result<Args, String> {
                 args.dev_cors_origins.push(validate_cors_origin(&origin)?);
             }
             "--seed-demo" => args.seed_demo = true,
+            "--restore" => {
+                args.restore = Some(it.next().ok_or("--restore cần một giá trị")?.into());
+            }
             "--force" => args.force = true,
             "--perf-products" => {
                 args.perf_products = Some(parse_count(&mut it, "--perf-products", 1..=20_000)?);
@@ -118,6 +126,11 @@ fn parse_args() -> Result<Args, String> {
             }
             other => return Err(format!("tham số không hợp lệ: {other}")),
         }
+    }
+    if args.restore.is_some()
+        && (args.seed_demo || args.print_pairing_code || args.mdns || args.print_openapi)
+    {
+        return Err("--restore không dùng cùng --seed-demo, --print-*, --mdns".into());
     }
     if args.force && !args.seed_demo {
         return Err("--force chỉ dùng cùng --seed-demo".into());
@@ -401,6 +414,45 @@ fn print_seed_summary(dir: &Path, r: &ImportReport, sales: Option<&DemoSalesRepo
     );
 }
 
+/// `--restore`: khôi phục khi server tắt (`pos.db` không được mở bởi tiến trình nào khác).
+fn restore_cli(data_dir: &Path, archive: &Path) -> ExitCode {
+    let archive = match archive.canonicalize() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("không mở được {}: {e}", archive.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    match pos_api::restore::restore_offline(data_dir, &archive) {
+        Ok(r) => {
+            println!(
+                "[pos-server] đã khôi phục {} (bản {} lúc {}, cửa hàng {}), kỷ nguyên máy chính {}",
+                r.file_name,
+                r.manifest.kind.as_str(),
+                r.manifest.created_at,
+                r.manifest.store_name.as_deref().unwrap_or("?"),
+                r.main_epoch
+            );
+            if let Some(pre) = &r.pre_restore {
+                println!(
+                    "[pos-server] dữ liệu trước khi khôi phục: {}",
+                    pre.path.display()
+                );
+            }
+            println!(
+                "[pos-server] ảnh: lấy về {}, thiếu {}. Mọi người cần đăng nhập lại.",
+                r.images.copied,
+                r.images.missing.len()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("[pos-server] không khôi phục được: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let args = match parse_args() {
@@ -426,6 +478,9 @@ async fn main() -> ExitCode {
         eprintln!("thiếu --data-dir <dir>");
         return ExitCode::from(2);
     };
+    if let Some(archive) = &args.restore {
+        return restore_cli(&data_dir, archive);
+    }
     if args.seed_demo {
         let extras = DemoExtras {
             perf_products: args.perf_products,

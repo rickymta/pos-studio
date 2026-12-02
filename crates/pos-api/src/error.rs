@@ -20,6 +20,12 @@ pub const DEVICE_UNKNOWN: &str = "DEVICE_UNKNOWN";
 /// Thao tác có đường dẫn trên máy chính (thư mục sao lưu, khôi phục) chỉ làm được từ chính
 /// thiết bị máy chính (403), để quầy trong LAN không bắt máy chính đọc / ghi file tuỳ ý (V4).
 pub const MAIN_DEVICE_REQUIRED: &str = "MAIN_DEVICE_REQUIRED";
+/// Máy chính đang khôi phục dữ liệu (503); client thử lại sau, rồi đăng nhập lại.
+pub const SERVER_MAINTENANCE: &str = "SERVER_MAINTENANCE";
+/// Máy này không còn là máy chính (503): đã có máy dự phòng được nâng thay (V12).
+pub const MAIN_SUPERSEDED: &str = "MAIN_SUPERSEDED";
+/// Khôi phục lỗi giữa chừng (500): dữ liệu cũ đã được đưa về, server chạy tiếp.
+pub const RESTORE_FAILED: &str = "RESTORE_FAILED";
 
 /// Thân phản hồi lỗi chung của mọi endpoint.
 #[derive(Debug, Serialize, ToSchema)]
@@ -81,6 +87,38 @@ impl ApiError {
             SERVER_SHUTTING_DOWN,
             "Máy chính đang tắt. Vui lòng thử lại sau.",
         )
+    }
+
+    pub fn maintenance() -> ApiError {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            SERVER_MAINTENANCE,
+            "Máy chính đang khôi phục dữ liệu. Vui lòng thử lại sau ít phút.",
+        )
+    }
+
+    pub fn superseded() -> ApiError {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            MAIN_SUPERSEDED,
+            "Máy này không còn là máy chính của cửa hàng.",
+        )
+    }
+
+    pub fn restore_failed(reason: &str) -> ApiError {
+        eprintln!("[pos-api] khôi phục lỗi: {reason}");
+        let mut e = ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            RESTORE_FAILED,
+            "Không khôi phục được bản sao lưu. Dữ liệu hiện tại được giữ nguyên.",
+        );
+        e.0.details = Some(json!({ "reason": reason }));
+        e
+    }
+
+    /// Mã lỗi ổn định (`SERVER_MAINTENANCE`, `PERMISSION_DENIED`, ...).
+    pub fn code(&self) -> &str {
+        &self.0.code
     }
 
     pub fn main_device_required() -> ApiError {
@@ -149,12 +187,12 @@ fn status_of(e: &CoreError) -> StatusCode {
         | CoreError::LastOwner
         | CoreError::StockInsufficient { .. }
         | CoreError::LotExpired { .. }
-        | CoreError::PriceChanged { .. } => StatusCode::CONFLICT,
+        | CoreError::PriceChanged { .. }
+        // Chỉ tới được HTTP khi khôi phục bản sao lưu của phiên bản ứng dụng mới hơn.
+        | CoreError::SchemaTooNew { .. } => StatusCode::CONFLICT,
         CoreError::ImageTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         CoreError::LoginLocked { .. } => StatusCode::TOO_MANY_REQUESTS,
-        CoreError::Database(_) | CoreError::SchemaTooNew { .. } => {
-            StatusCode::INTERNAL_SERVER_ERROR
-        }
+        CoreError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 

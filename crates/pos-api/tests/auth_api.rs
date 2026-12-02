@@ -483,6 +483,8 @@ async fn login_verifies_without_holding_db_mutex() {
             None,
             &pos_api::SafetyConfig::for_test(),
         )),
+        gate: Default::default(),
+        restore_faults: Default::default(),
     };
     let cred = Credential::Password(SEED_PASSWORD.into());
     let (token, begin_cred) = (app.ids.device_token.clone(), cred.clone());

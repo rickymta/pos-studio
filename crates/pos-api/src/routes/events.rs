@@ -7,7 +7,9 @@
 //! - `4403`: thiết bị bị thu hồi (kèm `device.revoked`);
 //! - `4404`: token thiết bị không khớp thiết bị nào (ghép lại sang máy khác / DB máy chính đã thay);
 //! - `4409`: `api_version` khác (kèm `error` `API_VERSION_MISMATCH`);
-//! - `1001`: máy chính tắt (kèm `server.shutdown`).
+//! - `1001`: máy chính tắt (kèm `server.shutdown`);
+//! - `1012`: đang khôi phục / dữ liệu vừa được thay (kèm `server.restarted`): nối lại sau, phiên
+//!   cũ không còn.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -45,6 +47,8 @@ pub const CLOSE_DEVICE_UNKNOWN: u16 = 4404;
 pub const CLOSE_VERSION_MISMATCH: u16 = 4409;
 /// Mã đóng: máy chính tắt.
 pub const CLOSE_GOING_AWAY: u16 = 1001;
+/// Mã đóng: đang khôi phục / dữ liệu máy chính vừa được thay.
+pub const CLOSE_SERVICE_RESTART: u16 = 1012;
 
 /// Một lần gửi kẹt quá lâu (client không đọc) thì bỏ kết nối.
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -64,7 +68,8 @@ pub struct EventsQuery {
 /// (`session.revoked`, `device.revoked`) rồi đóng với mã 4400 (hello quá hạn / hỏng), 4401
 /// (phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4404 (token thiết bị không khớp thiết bị
 /// nào, không có tin kèm), 4409 (`api_version` khác),
-/// 1001 (máy chính tắt, kèm `server.shutdown`). Client chậm nhận `resync` (làm mới toàn bộ).
+/// 1001 (máy chính tắt, kèm `server.shutdown`), 1012 (đang khôi phục / dữ liệu vừa được thay,
+/// kèm `server.restarted`). Client chậm nhận `resync` (làm mới toàn bộ).
 /// Phiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401
 /// hoặc `device.revoked` + 4403.
 #[utoipa::path(
@@ -154,6 +159,15 @@ impl Connection {
         }
     }
 
+    async fn restart(mut self) {
+        if self
+            .send_control(EventKindDto::ServerRestarted, Vec::new())
+            .await
+        {
+            self.close(CLOSE_SERVICE_RESTART).await;
+        }
+    }
+
     async fn shutdown(mut self) {
         if self
             .send_control(EventKindDto::ServerShutdown, Vec::new())
@@ -167,6 +181,7 @@ impl Connection {
     async fn obey(mut self, control: Control, device_id: &str) {
         match control {
             Control::Shutdown => self.shutdown().await,
+            Control::Restart => self.restart().await,
             Control::SessionRevoked => {
                 if self
                     .send_control(EventKindDto::SessionRevoked, Vec::new())
@@ -296,6 +311,11 @@ impl Connection {
                 return;
             }
             // Server đang tắt (503) hoặc lỗi DB.
+            Err(e) if e.code() == crate::error::SERVER_MAINTENANCE => {
+                // Đang khôi phục: nối lại sau.
+                self.restart().await;
+                return;
+            }
             Err(_) => {
                 self.shutdown().await;
                 return;
