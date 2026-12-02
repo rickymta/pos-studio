@@ -6,13 +6,21 @@
 //! `pos-server --data-dir <dir> --pair <url> --pairing-code <mã> [--device-name <tên>]` (ghép máy
 //! này làm quầy phụ của máy chính `url`, ghi `<dir>/device.json`, rồi thoát);
 //! `pos-server --data-dir <dir> --standby-of <url>` (máy dự phòng: kéo bản sao của máy chính
-//! vào `<dir>/standby` bằng token trong `<dir>/device.json`, in trạng thái mỗi lần đổi).
+//! vào `<dir>/standby` bằng token trong `<dir>/device.json`, in trạng thái mỗi lần đổi);
+//! `pos-server --data-dir <dir> --promote-standby --owner <tên> --password <mật khẩu>
+//! [--port <cổng>] [--guard-peer <url>]… [--mdns]` (nâng bản sao `<dir>/standby` thành máy chính
+//! rồi phục vụ như máy chính; chỉ khi máy chính cũ đã tắt).
+//!
+//! Máy chính dò máy chính khác của cùng cửa hàng (chặn hai máy chính, V12) qua `--guard-peer
+//! <url>` (lặp được) hoặc mDNS khi có `--mdns`; không có cả hai thì chỉ kiểm file đánh dấu.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use pos_api::{ServerConfig, now_ms, openapi, pairing_qr, serve, validate_cors_origin};
+use pos_api::{
+    GuardMode, ServeError, ServerConfig, now_ms, openapi, pairing_qr, serve, validate_cors_origin,
+};
 use pos_core::auth::Actor;
 use pos_core::auth::devices::{DeviceKind, PairingCode, issue_pairing_code, list_devices};
 use pos_core::auth::roles::list_roles;
@@ -34,13 +42,17 @@ const USAGE: &str = "Cách dùng: pos-server --data-dir <dir> [--port 47615] [--
                      | --data-dir <dir> --restore <file.posbak> \
                      | --data-dir <dir> --pair http://<ip>:<cổng> --pairing-code <mã> \
                      [--device-name <tên>] \
-                     | --data-dir <dir> --standby-of http://<ip>:<cổng>";
+                     | --data-dir <dir> --standby-of http://<ip>:<cổng> \
+                     | --data-dir <dir> --promote-standby --owner <tên> --password <mật khẩu> \
+                     [--port <cổng>] [--guard-peer http://<ip>:<cổng>]... [--mdns]";
 
 /// Tên thiết bị mặc định của `--pair`.
 const DEFAULT_PAIR_NAME: &str = "Máy dự phòng";
 /// Thư mục bản sao trong `--data-dir` của `--standby-of`.
 #[cfg(feature = "replica")]
 const STANDBY_DIR: &str = "standby";
+/// Thư mục bản sao mà `--promote-standby` nâng (cùng chỗ `--standby-of` ghi).
+const PROMOTE_STANDBY_DIR: &str = "standby";
 
 /// Mật khẩu dev của các tài khoản demo do `--seed-demo` tạo.
 const DEMO_PASSWORD: &str = "matkhau123";
@@ -72,6 +84,12 @@ struct Args {
     device_name: Option<String>,
     /// Chạy `Replicator` theo máy chính ở URL này (`--standby-of`).
     standby_of: Option<String>,
+    /// Nâng bản sao `<data-dir>/standby` thành máy chính rồi phục vụ (`--promote-standby`).
+    promote_standby: bool,
+    owner: Option<String>,
+    password: Option<String>,
+    /// Máy chính khác cần dò (chặn hai máy chính, lặp được).
+    guard_peers: Vec<String>,
 }
 
 /// Đọc giá trị số nguyên của `flag` trong `range`.
@@ -112,6 +130,10 @@ fn parse_args() -> Result<Args, String> {
         pairing_code: None,
         device_name: None,
         standby_of: None,
+        promote_standby: false,
+        owner: None,
+        password: None,
+        guard_peers: Vec::new(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -147,6 +169,17 @@ fn parse_args() -> Result<Args, String> {
             "--standby-of" => {
                 args.standby_of = Some(it.next().ok_or("--standby-of cần một giá trị")?);
             }
+            "--promote-standby" => args.promote_standby = true,
+            "--owner" => args.owner = Some(it.next().ok_or("--owner cần một giá trị")?),
+            "--password" => args.password = Some(it.next().ok_or("--password cần một giá trị")?),
+            "--guard-peer" => {
+                let url = it.next().ok_or("--guard-peer cần một giá trị")?;
+                if pos_api::http_lite::split_url(&url).is_none() {
+                    return Err("--guard-peer cần địa chỉ dạng http://<ip>:<cổng>".into());
+                }
+                args.guard_peers
+                    .push(url.trim().trim_end_matches('/').to_string());
+            }
             "--force" => args.force = true,
             "--perf-products" => {
                 args.perf_products = Some(parse_count(&mut it, "--perf-products", 1..=20_000)?);
@@ -170,6 +203,8 @@ fn parse_args() -> Result<Args, String> {
         || args.mdns
         || args.print_openapi
         || args.restore.is_some()
+        || args.promote_standby
+        || !args.guard_peers.is_empty()
         || !args.dev_cors_origins.is_empty();
     for (flag, url) in [("--pair", &args.pair), ("--standby-of", &args.standby_of)] {
         if let Some(url) = url {
@@ -189,6 +224,20 @@ fn parse_args() -> Result<Args, String> {
     }
     if args.device_name.is_some() && args.pair.is_none() {
         return Err("--device-name chỉ dùng cùng --pair".into());
+    }
+    if args.promote_standby != (args.owner.is_some() && args.password.is_some())
+        || (!args.promote_standby && (args.owner.is_some() || args.password.is_some()))
+    {
+        return Err("--promote-standby cần --owner và --password (và ngược lại)".into());
+    }
+    if args.promote_standby && (args.seed_demo || args.print_pairing_code || args.restore.is_some())
+    {
+        return Err(
+            "--promote-standby không dùng cùng --seed-demo, --print-pairing-code, --restore".into(),
+        );
+    }
+    if !args.guard_peers.is_empty() && (args.seed_demo || args.restore.is_some()) {
+        return Err("--guard-peer không dùng cùng --seed-demo, --restore".into());
     }
     if args.force && !args.seed_demo {
         return Err("--force chỉ dùng cùng --seed-demo".into());
@@ -530,6 +579,63 @@ async fn pair_cli(data_dir: &Path, url: &str, code: &str, name: &str) -> ExitCod
     }
 }
 
+/// `--promote-standby`: nâng `<data-dir>/standby` (token trong `<data-dir>/device.json`).
+async fn promote_cli(data_dir: &Path, owner: &str, password: &str, guard: &GuardMode) -> bool {
+    let creds = match pos_api::replica::load_credentials(data_dir) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!(
+                "[pos-server] không đọc được {}: {e} (máy này chưa ghép nối làm quầy phụ)",
+                data_dir.join(pos_api::replica::DEVICE_FILE).display()
+            );
+            return false;
+        }
+    };
+    let token = creds.device_token.clone();
+    let req = pos_api::promote::PromoteRequest {
+        data_dir: data_dir.to_path_buf(),
+        standby_dir: data_dir.join(PROMOTE_STANDBY_DIR),
+        main_url: None,
+        store_id: creds.store_id,
+        device_id: creds.device_id,
+        username: owner.to_string(),
+        password: password.to_string(),
+        guard: guard.clone(),
+    };
+    match pos_api::promote::promote_standby(req, async {}).await {
+        Ok(p) => {
+            let r = &p.report;
+            println!(
+                "[pos-server] đã nâng máy dự phòng: kỷ nguyên máy chính {}, thế hệ {}; thu hồi {} \
+                 máy chính cũ; số chứng từ nhảy {} dãy; toàn vẹn {}{}",
+                r.epoch,
+                r.generation,
+                r.revoked_devices.len(),
+                r.sequences.len(),
+                if r.integrity.ok { "ổn" } else { "có lỗi" },
+                if r.repaired.is_some() {
+                    " (đã dựng lại số dư từ sổ)"
+                } else {
+                    ""
+                }
+            );
+            println!(
+                "[pos-server] bản sao lưu trước khi nâng: {}",
+                p.pre_promote.path.display()
+            );
+            // Giao diện dev trên trình duyệt (vite) đọc token máy chính ở đây (như --seed-demo).
+            if let Err(e) = std::fs::write(data_dir.join(DEV_DEVICE_TOKEN_FILE), token) {
+                eprintln!("[pos-server] không ghi được {DEV_DEVICE_TOKEN_FILE}: {e}");
+            }
+            true
+        }
+        Err(e) => {
+            eprintln!("[pos-server] không nâng được: {e}");
+            false
+        }
+    }
+}
+
 /// `--standby-of` khi bản dựng không có feature `replica`.
 #[cfg(not(feature = "replica"))]
 async fn standby_cli(_data_dir: &Path, _url: &str) -> ExitCode {
@@ -630,6 +736,21 @@ async fn main() -> ExitCode {
     if let Some(url) = &args.standby_of {
         return standby_cli(&data_dir, url).await;
     }
+    let guard = if !args.guard_peers.is_empty() {
+        GuardMode::Peers(args.guard_peers.clone())
+    } else if args.mdns {
+        GuardMode::Mdns
+    } else {
+        GuardMode::Off
+    };
+    if args.promote_standby {
+        let (Some(owner), Some(password)) = (&args.owner, &args.password) else {
+            return ExitCode::from(2);
+        };
+        if !promote_cli(&data_dir, owner, password, &guard).await {
+            return ExitCode::FAILURE;
+        }
+    }
     if args.seed_demo {
         let extras = DemoExtras {
             perf_products: args.perf_products,
@@ -656,12 +777,24 @@ async fn main() -> ExitCode {
         bind,
         advertise: args.mdns,
         dev_cors_origins: args.dev_cors_origins.clone(),
-        safety: pos_api::SafetyConfig::default(),
+        safety: pos_api::SafetyConfig {
+            guard,
+            ..pos_api::SafetyConfig::default()
+        },
     };
     let handle = match serve(config).await {
         Ok(h) => h,
         Err(e) => {
-            eprintln!("không khởi động được server: {e}");
+            match e.downcast_ref::<ServeError>() {
+                Some(ServeError::MainSuperseded { .. }) => eprintln!(
+                    "{e}\nMáy này đã được thay bằng máy chính mới: cài lại làm quầy phụ (xoá \
+                     pos.db và main-superseded.json trong thư mục dữ liệu rồi ghép nối)."
+                ),
+                Some(ServeError::AnotherMainRunning { .. }) => eprintln!(
+                    "{e}\nTắt máy chính kia (hoặc dùng máy này làm quầy phụ) rồi chạy lại."
+                ),
+                None => eprintln!("không khởi động được server: {e}"),
+            }
             return ExitCode::FAILURE;
         }
     };

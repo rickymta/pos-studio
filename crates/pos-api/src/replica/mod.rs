@@ -11,8 +11,9 @@
 //!   `image {id, size, len}` + một khung nhị phân / `image_missing {id}`; `idle {head_seq}` mỗi
 //!   10 s; `error {code, message, details}`;
 //! - mã đóng: 4400 `hello` hỏng / quá hạn, 4403 `NOT_STANDBY`, 4404 token lạ, 4409 `api_version`
-//!   khác, 1012 máy chính đang khôi phục (nối lại sau), 1001 máy chính tắt, 1000 sau
-//!   `error SCHEMA_MISMATCH` (cập nhật máy chính trước rồi máy dự phòng).
+//!   khác, 4410 `MAIN_SUPERSEDED` (máy này không còn là máy chính), 1012 máy chính đang khôi
+//!   phục (nối lại sau), 1001 máy chính tắt, 1000 sau `error SCHEMA_MISMATCH` (cập nhật máy
+//!   chính trước rồi máy dự phòng).
 
 #[cfg(feature = "replica")]
 pub mod client;
@@ -40,6 +41,8 @@ pub const CLOSE_VERSION_MISMATCH: u16 = 4409;
 pub const CLOSE_SERVICE_RESTART: u16 = 1012;
 /// Mã đóng: máy chính tắt.
 pub const CLOSE_GOING_AWAY: u16 = 1001;
+/// Mã đóng: máy này đã bị máy chính mới thay (kèm `error MAIN_SUPERSEDED`, V12).
+pub const CLOSE_MAIN_SUPERSEDED: u16 = 4410;
 /// Mã đóng thường (sau `error SCHEMA_MISMATCH`).
 pub const CLOSE_NORMAL: u16 = 1000;
 

@@ -70,6 +70,24 @@ pub struct HealthResponse {
     /// hàng" trước khi ghép nối và sau khi máy chính đổi IP.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub store_id: Option<String>,
+    /// Kỷ nguyên máy chính (V12); chỉ có khi đã thiết lập. Tăng mỗi lần nâng máy dự phòng: máy
+    /// trả lời kỷ nguyên thấp hơn kỷ nguyên client đã thấy là máy chính cũ.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_epoch: Option<i64>,
+    /// Thiết bị máy chính của kỷ nguyên hiện tại; chỉ có khi đã thiết lập.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_device_id: Option<String>,
+    /// `superseded` khi máy này đã bị máy chính mới thay (mọi route khác trả 503
+    /// `MAIN_SUPERSEDED`).
+    pub status: HealthStatusDto,
+}
+
+/// Trạng thái của máy trả lời `/health`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthStatusDto {
+    Ok,
+    Superseded,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -419,6 +437,30 @@ pub struct StandbyStatusDto {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ReplicaStatusDto {
     pub standby: Option<StandbyStatusDto>,
+    /// Máy chính khác của cùng cửa hàng mà lần dò gần nhất thấy (V12); `null` khi không có.
+    pub conflict: Option<ConflictDto>,
+}
+
+/// Loại xung đột máy chính: `another_main` (máy khác cùng kỷ nguyên đang chạy — chỉ một máy được
+/// làm máy chính), `other_is_stale` (máy chính cũ, kỷ nguyên thấp hơn, còn chạy — nó tự chuyển
+/// "bị thay" khi dò thấy máy này).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictKindDto {
+    AnotherMain,
+    OtherIsStale,
+}
+
+/// Máy chính khác của cùng cửa hàng mà lần dò gần nhất thấy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ConflictDto {
+    pub kind: ConflictKindDto,
+    /// Địa chỉ của máy kia (`http://ip:port`).
+    pub url: String,
+    /// Kỷ nguyên của máy kia.
+    pub epoch: i64,
+    /// Lúc phát hiện (UTC ISO 8601).
+    pub detected_at: String,
 }
 
 /// Loại tin trên WebSocket `/api/v1/events`: sự kiện miền (sinh từ `change_log`) và các tin

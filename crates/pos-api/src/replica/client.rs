@@ -6,7 +6,8 @@
 //!   lại lô, áp lại idempotent);
 //! - lỗi field `seq` khi áp (hở / lùi / khác thế hệ) → `hello` lại không vị trí (chụp lại);
 //! - 4403 `NOT_STANDBY` → [`ReplicaRunState::NotStandby`], chờ [`ReplicatorHandle::refresh`]
-//!   hoặc 30 phút; 4404 / 4409 / `SCHEMA_MISMATCH` → [`ReplicaRunState::Paused`] (cũng chờ);
+//!   hoặc 30 phút; 4404 / 4409 / 4410 (`MAIN_SUPERSEDED`: máy theo đã bị thay) /
+//!   `SCHEMA_MISMATCH` → [`ReplicaRunState::Paused`] (cũng chờ);
 //! - lỗi mạng, 1012 (máy chính khôi phục), 1001 (máy chính tắt) → nối lại, chờ 1 s nhân đôi tới
 //!   `backoff_max`.
 //!
@@ -30,10 +31,11 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use super::{
-    CLOSE_DEVICE_UNKNOWN, CLOSE_NORMAL, CLOSE_NOT_STANDBY, CLOSE_VERSION_MISMATCH, ClientMsg,
-    ImageSizeWire, MAX_IMAGES_PER_REQ, SCHEMA_MISMATCH, ServerMsg,
+    CLOSE_DEVICE_UNKNOWN, CLOSE_MAIN_SUPERSEDED, CLOSE_NORMAL, CLOSE_NOT_STANDBY,
+    CLOSE_VERSION_MISMATCH, ClientMsg, ImageSizeWire, MAX_IMAGES_PER_REQ, SCHEMA_MISMATCH,
+    ServerMsg,
 };
-use crate::error::API_VERSION_MISMATCH;
+use crate::error::{API_VERSION_MISMATCH, MAIN_SUPERSEDED};
 
 /// File ảnh chụp đang nhận (trong thư mục bản sao).
 pub const INCOMING_FILE: &str = "pos.db.incoming";
@@ -498,6 +500,7 @@ impl Runner {
                     break match code {
                         Some(CLOSE_NOT_STANDBY) => Outcome::NotStandby,
                         Some(CLOSE_DEVICE_UNKNOWN) => Outcome::Paused(DEVICE_UNKNOWN.into()),
+                        Some(CLOSE_MAIN_SUPERSEDED) => Outcome::Paused(MAIN_SUPERSEDED.into()),
                         Some(CLOSE_VERSION_MISMATCH) => {
                             Outcome::Paused(API_VERSION_MISMATCH.into())
                         }

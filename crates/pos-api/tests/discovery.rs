@@ -20,6 +20,7 @@ fn advert(store_id: Option<&str>, name: Option<&str>) -> Advert {
     Advert {
         store_id: store_id.map(str::to_string),
         store_name: name.map(str::to_string),
+        epoch: None,
         api_version: "1".into(),
         app_version: "0.1.0".into(),
         port: 47615,
@@ -63,6 +64,45 @@ fn txt_and_instance_name() {
     assert_eq!(txt_records(&none), txt(&[("api", "1"), ("app", "0.1.0")]));
     assert_eq!(instance_name(&none), "POS Studio (chua thiet lap)");
     assert!(instance_name(&none).is_ascii());
+}
+
+#[test]
+fn txt_records_include_epoch() {
+    let id = "0190a5e0-7b3c-7000-8000-00003f2a9c1b";
+    let a = Advert {
+        epoch: Some(3),
+        ..advert(Some(id), Some("Tạp hoá"))
+    };
+    let records = txt_records(&a);
+    assert!(
+        records.contains(&("epoch".to_string(), "3".to_string())),
+        "{records:?}"
+    );
+    let addrs: Vec<IpAddr> = vec!["192.168.1.10".parse().unwrap()];
+    let s = parse_resolved(
+        "POS Studio 3f2a9c1b._posstudio._tcp.local.",
+        &records,
+        &addrs,
+        47615,
+    )
+    .unwrap();
+    assert_eq!(s.epoch, Some(3));
+    assert_eq!(s.store_id.as_deref(), Some(id));
+
+    // Chưa thiết lập: không quảng bá kỷ nguyên (kể cả khi có giá trị).
+    let none = Advert {
+        epoch: Some(1),
+        ..advert(None, None)
+    };
+    assert!(txt_records(&none).iter().all(|(k, _)| k != "epoch"));
+    // Bản cũ không có `epoch` / giá trị hỏng → `None`.
+    for recs in [
+        txt(&[("store_id", "s1"), ("api", "1")]),
+        txt(&[("store_id", "s1"), ("api", "1"), ("epoch", "x")]),
+    ] {
+        let s = parse_resolved("x._posstudio._tcp.local.", &recs, &addrs, 1).unwrap();
+        assert_eq!(s.epoch, None);
+    }
 }
 
 #[test]
@@ -234,6 +274,7 @@ async fn advertise_then_browse_finds_store() {
         .unwrap_or_else(|| panic!("không thấy cửa hàng: {found:?}"));
     assert_eq!(mine.store_name.as_deref(), Some("Tạp hoá Test"));
     assert_eq!(mine.api_version, "1");
+    assert_eq!(mine.epoch, Some(1), "TXT có kỷ nguyên máy chính");
     assert!(
         mine.urls.iter().all(|u| u.ends_with(&format!(":{port}"))),
         "{:?}",

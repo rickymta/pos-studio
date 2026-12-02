@@ -75,6 +75,8 @@ pub(crate) enum Control {
     DeviceRevoked,
     /// Gửi `server.restarted`, đóng 1012 (dữ liệu vừa được thay; client nối lại sau).
     Restart,
+    /// Gửi `error` `MAIN_SUPERSEDED`, đóng 4410 (máy này đã bị máy chính mới thay, V12).
+    Superseded,
 }
 
 struct Conn {
@@ -302,6 +304,15 @@ impl EventHub {
         let reg = self.lock();
         for c in reg.conns.values() {
             let _ = c.control.send(Control::Restart);
+        }
+    }
+
+    /// Gửi `error MAIN_SUPERSEDED` cho mọi kết nối (chúng tự đóng với mã 4410): máy này vừa bị
+    /// máy chính mới thay (V12). Kết nối mới vẫn đăng ký được (rồi bị đóng 4410 ngay lúc bắt tay).
+    pub fn supersede_all(&self) {
+        let reg = self.lock();
+        for c in reg.conns.values() {
+            let _ = c.control.send(Control::Superseded);
         }
     }
 

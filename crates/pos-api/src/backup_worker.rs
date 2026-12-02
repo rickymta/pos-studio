@@ -45,6 +45,13 @@ pub struct SafetyConfig {
     pub restore_faults: crate::restore::RestoreFaults,
     /// Luồng bản sao tới máy dự phòng (nhịp idle / poll, ngưỡng chậm / mất kết nối).
     pub replica: crate::replica::ReplicaConfig,
+    /// Chặn hai máy chính (V12): nguồn dò máy chính khác lúc khởi động và định kỳ. Mặc định
+    /// `Off` (test, `pos-server` không có `--mdns` / `--guard-peer`); vỏ dùng `Mdns`.
+    pub guard: crate::guard::GuardMode,
+    /// Chu kỳ dò khi đang chạy (60 s).
+    pub guard_every: Duration,
+    /// Thời gian chờ của một lần dò (mDNS 2 s; mỗi `GET /health`).
+    pub guard_timeout: Duration,
 }
 
 impl Default for SafetyConfig {
@@ -55,6 +62,9 @@ impl Default for SafetyConfig {
             scheduler_tick: Duration::from_secs(60),
             restore_faults: crate::restore::RestoreFaults::default(),
             replica: crate::replica::ReplicaConfig::default(),
+            guard: crate::guard::GuardMode::Off,
+            guard_every: Duration::from_secs(60),
+            guard_timeout: Duration::from_secs(2),
         }
     }
 }

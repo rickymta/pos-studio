@@ -28,9 +28,9 @@ use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard, mpsc};
 use tokio::time::{Instant, interval_at, timeout};
 
 use super::{
-    CLOSE_BAD_HELLO, CLOSE_DEVICE_UNKNOWN, CLOSE_GOING_AWAY, CLOSE_NORMAL, CLOSE_NOT_STANDBY,
-    CLOSE_SERVICE_RESTART, CLOSE_VERSION_MISMATCH, ClientMsg, ImageSizeWire, MAX_IMAGES_PER_REQ,
-    NOT_STANDBY, SCHEMA_MISMATCH, SNAPSHOT_CHUNK, ServerMsg, Thresholds,
+    CLOSE_BAD_HELLO, CLOSE_DEVICE_UNKNOWN, CLOSE_GOING_AWAY, CLOSE_MAIN_SUPERSEDED, CLOSE_NORMAL,
+    CLOSE_NOT_STANDBY, CLOSE_SERVICE_RESTART, CLOSE_VERSION_MISMATCH, ClientMsg, ImageSizeWire,
+    MAX_IMAGES_PER_REQ, NOT_STANDBY, SCHEMA_MISMATCH, SNAPSHOT_CHUNK, ServerMsg, Thresholds,
 };
 use crate::error::API_VERSION_MISMATCH;
 use crate::{API_VERSION, AppState, blocking};
@@ -75,6 +75,8 @@ pub(crate) enum StreamControl {
     Restart,
     /// Thiết bị không còn là máy dự phòng: `error NOT_STANDBY`, đóng 4403.
     NotStandby,
+    /// Máy này đã bị máy chính mới thay: `error MAIN_SUPERSEDED`, đóng 4410.
+    Superseded,
 }
 
 struct Session {
@@ -90,6 +92,8 @@ pub struct ReplicaHub {
     sessions: Mutex<HashMap<u64, Session>>,
     next_id: AtomicU64,
     snapshots_sent: AtomicU64,
+    /// Máy chính khác cùng cửa hàng mà lần dò gần nhất thấy (V12, banner trên máy chính).
+    conflict: Mutex<Option<crate::dto::ConflictDto>>,
 }
 
 impl Default for ReplicaHub {
@@ -106,6 +110,7 @@ impl ReplicaHub {
             sessions: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             snapshots_sent: AtomicU64::new(0),
+            conflict: Mutex::new(None),
         }
     }
 
@@ -167,6 +172,35 @@ impl ReplicaHub {
     pub fn restart_all(&self) {
         for s in self.lock().values() {
             let _ = s.control.send(StreamControl::Restart);
+        }
+    }
+
+    /// Ghi kết quả lần dò máy chính khác gần nhất; cùng loại + địa chỉ thì giữ `detected_at` cũ.
+    pub fn set_conflict(&self, conflict: Option<crate::dto::ConflictDto>) {
+        let mut cur = self.conflict.lock().unwrap_or_else(|e| e.into_inner());
+        *cur = match (cur.take(), conflict) {
+            (Some(old), Some(new)) if old.kind == new.kind && old.url == new.url => {
+                Some(crate::dto::ConflictDto {
+                    detected_at: old.detected_at,
+                    ..new
+                })
+            }
+            (_, new) => new,
+        };
+    }
+
+    /// Xung đột máy chính hiện tại (`GET /replica/status`).
+    pub fn conflict(&self) -> Option<crate::dto::ConflictDto> {
+        self.conflict
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Đóng mọi luồng với `error MAIN_SUPERSEDED` + 4410 (máy này vừa bị máy chính mới thay).
+    pub fn supersede_all(&self) {
+        for s in self.lock().values() {
+            let _ = s.control.send(StreamControl::Superseded);
         }
     }
 
@@ -409,6 +443,15 @@ impl Stream {
                 self.close(CLOSE_SERVICE_RESTART).await;
                 return;
             }
+            Err(e) if e.code() == crate::error::MAIN_SUPERSEDED => {
+                self.error_close(
+                    crate::error::MAIN_SUPERSEDED,
+                    "Máy này không còn là máy chính của cửa hàng.",
+                    CLOSE_MAIN_SUPERSEDED,
+                )
+                .await;
+                return;
+            }
             Err(_) => {
                 self.close(CLOSE_GOING_AWAY).await;
                 return;
@@ -479,8 +522,8 @@ impl Stream {
             }
             if awaiting.is_none() && dirty {
                 dirty = false;
-                if self.state.gate.state() != crate::GateState::Open {
-                    return End::Close(CLOSE_SERVICE_RESTART);
+                if let Some(end) = End::gate(&self.state) {
+                    return end;
                 }
                 let planned = match plan_next(&self.state, db_path, pos.clone()).await {
                     Ok(p) => p,
@@ -490,6 +533,7 @@ impl Stream {
                     }
                 };
                 match planned {
+                    Planned::Stop(CLOSE_MAIN_SUPERSEDED) => return End::superseded(),
                     Planned::Stop(code) => return End::Close(code),
                     Planned::UpToDate => {}
                     Planned::Batch(b) => {
@@ -535,6 +579,7 @@ impl Stream {
                 c = control.recv() => {
                     return match c {
                         Some(StreamControl::NotStandby) => End::not_standby(),
+                        Some(StreamControl::Superseded) => End::superseded(),
                         _ => End::Close(CLOSE_SERVICE_RESTART),
                     };
                 }
@@ -589,6 +634,7 @@ impl Stream {
         match control.try_recv() {
             Ok(StreamControl::NotStandby) => Some(End::not_standby()),
             Ok(StreamControl::Restart) => Some(End::Close(CLOSE_SERVICE_RESTART)),
+            Ok(StreamControl::Superseded) => Some(End::superseded()),
             Err(_) => None,
         }
     }
@@ -710,6 +756,23 @@ impl End {
             CLOSE_NOT_STANDBY,
         )
     }
+
+    fn superseded() -> End {
+        End::Error(
+            crate::error::MAIN_SUPERSEDED,
+            "Máy này không còn là máy chính của cửa hàng.".into(),
+            CLOSE_MAIN_SUPERSEDED,
+        )
+    }
+
+    /// Cổng đóng: bị thay → 4410, bảo trì → 1012.
+    fn gate(state: &AppState) -> Option<End> {
+        match state.gate.state() {
+            crate::GateState::Open => None,
+            crate::GateState::Superseded => Some(End::superseded()),
+            crate::GateState::Maintenance => Some(End::Close(CLOSE_SERVICE_RESTART)),
+        }
+    }
 }
 
 /// Kế hoạch cho vị trí `pos` trên một kết nối chỉ đọc mới (giữ khoá đọc file); cần chụp thì ghi
@@ -724,8 +787,10 @@ async fn plan_next(
     if state.closing.load(std::sync::atomic::Ordering::SeqCst) || state.hub.is_closed() {
         return Ok(Planned::Stop(CLOSE_GOING_AWAY));
     }
-    if state.gate.state() != crate::GateState::Open {
-        return Ok(Planned::Stop(CLOSE_SERVICE_RESTART));
+    match state.gate.state() {
+        crate::GateState::Open => {}
+        crate::GateState::Superseded => return Ok(Planned::Stop(CLOSE_MAIN_SUPERSEDED)),
+        crate::GateState::Maintenance => return Ok(Planned::Stop(CLOSE_SERVICE_RESTART)),
     }
     let path = db_path.to_path_buf();
     let tmp_dir = state.data_dir.join(REPLICA_TMP);

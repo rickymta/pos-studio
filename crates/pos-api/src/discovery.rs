@@ -20,6 +20,8 @@ pub struct Advert {
     /// `None` khi chưa thiết lập cửa hàng.
     pub store_id: Option<String>,
     pub store_name: Option<String>,
+    /// Kỷ nguyên máy chính (V12); `None` khi chưa thiết lập.
+    pub epoch: Option<i64>,
     pub api_version: String,
     pub app_version: String,
     pub port: u16,
@@ -33,6 +35,8 @@ pub struct DiscoveredServer {
     pub store_name: Option<String>,
     pub api_version: String,
     pub app_version: String,
+    /// Kỷ nguyên máy chính trong TXT (`None` với bản cũ / chưa thiết lập).
+    pub epoch: Option<i64>,
     /// `http://ip:port`, IPv4 trước.
     pub urls: Vec<String>,
 }
@@ -49,8 +53,8 @@ fn truncate_utf8(s: &str, max: usize) -> &str {
     &s[..end]
 }
 
-/// TXT của quảng bá: `store_id`, `store` (≤ 60 byte), `api`, `app`. Chưa thiết lập thì không có
-/// `store_id` / `store`.
+/// TXT của quảng bá: `store_id`, `store` (≤ 60 byte), `epoch`, `api`, `app`. Chưa thiết lập thì
+/// không có `store_id` / `store` / `epoch`.
 pub fn txt_records(a: &Advert) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if let Some(id) = a.store_id.as_deref().filter(|s| !s.is_empty()) {
@@ -60,6 +64,9 @@ pub fn txt_records(a: &Advert) -> Vec<(String, String)> {
                 "store".to_string(),
                 truncate_utf8(name.trim(), STORE_NAME_MAX_BYTES).to_string(),
             ));
+        }
+        if let Some(epoch) = a.epoch {
+            out.push(("epoch".to_string(), epoch.to_string()));
         }
     }
     out.push(("api".to_string(), a.api_version.clone()));
@@ -145,6 +152,7 @@ pub fn parse_resolved(
         store_name: get("store").filter(|s| !s.is_empty()),
         api_version,
         app_version: get("app").unwrap_or_default(),
+        epoch: get("epoch").and_then(|e| e.trim().parse::<i64>().ok()),
         urls: ips.iter().map(|ip| url_for(ip, port)).collect(),
     })
 }
@@ -367,6 +375,7 @@ mod tests {
             store_name: name.map(str::to_string),
             api_version: "1".into(),
             app_version: "0.1.0".into(),
+            epoch: Some(1),
             urls: urls.iter().map(|s| s.to_string()).collect(),
         }
     }

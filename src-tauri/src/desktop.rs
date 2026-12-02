@@ -322,6 +322,7 @@ mod tests {
             store_name: Some("Tạp hoá".into()),
             api_version: "1".into(),
             app_version: "0.1.0".into(),
+            epoch: Some(1),
             urls: urls.iter().map(|u| u.to_string()).collect(),
         }
     }

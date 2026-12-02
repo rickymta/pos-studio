@@ -5,9 +5,11 @@ pub mod discovery;
 pub mod dto;
 pub mod error;
 pub mod extract;
+pub mod guard;
 pub mod http_lite;
 pub mod hub;
 pub mod pairing_qr;
+pub mod promote;
 pub mod proof;
 pub mod replica;
 pub mod restore;
@@ -33,6 +35,7 @@ use utoipa::{Modify, OpenApi};
 use crate::backup_worker::BackupService;
 pub use crate::backup_worker::SafetyConfig;
 use crate::error::ApiError;
+pub use crate::guard::{GuardMode, ServeError};
 use crate::hub::{EventHub, HubConfig};
 
 /// Phiên bản giao thức API; client gửi qua header `X-Pos-Api-Version`.
@@ -41,7 +44,7 @@ pub const API_VERSION: &str = "1";
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Trạng thái phục vụ của server (ngoài `closing`): mở, đang bảo trì (khôi phục, V5) hoặc đã
-/// bị máy chính mới thay (V12, Task 8).
+/// bị máy chính mới thay (V12, [`guard`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateState {
     Open,
@@ -624,6 +627,7 @@ impl Modify for CommonResponses {
     components(schemas(
         error::ErrorBody,
         dto::HealthResponse,
+        dto::HealthStatusDto,
         dto::SetupRequest,
         dto::SetupResponse,
         dto::LoginRequest,
@@ -830,6 +834,8 @@ impl Modify for CommonResponses {
         dto::StandbyStateDto,
         dto::StandbyStatusDto,
         dto::ReplicaStatusDto,
+        dto::ConflictKindDto,
+        dto::ConflictDto,
     )),
     modifiers(&SecuritySchemes, &CommonResponses)
 )]
@@ -1197,6 +1203,8 @@ pub struct ServerHandle {
     pruner: tokio::task::JoinHandle<()>,
     /// Lịch sao lưu hằng ngày (dừng khi hub tắt); `None` khi tắt lịch.
     scheduler: Option<tokio::task::JoinHandle<()>>,
+    /// Dò máy chính khác định kỳ (V12); `None` khi `GuardMode::Off`.
+    guard: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl ServerHandle {
@@ -1215,6 +1223,7 @@ impl ServerHandle {
             advert,
             mut pruner,
             scheduler,
+            guard,
             ..
         } = self;
         state.closing.store(true, Ordering::SeqCst);
@@ -1234,6 +1243,11 @@ impl ServerHandle {
             && tokio::time::timeout(timeout, &mut scheduler).await.is_err()
         {
             scheduler.abort();
+        }
+        if let Some(mut guard) = guard
+            && tokio::time::timeout(timeout, &mut guard).await.is_err()
+        {
+            guard.abort();
         }
         // Bản sao lưu đang chạy giữ một kết nối đọc tới `pos.db`: chờ xong trước khi đóng DB.
         state.backups.close(timeout).await;
@@ -1345,9 +1359,17 @@ impl ServerHandle {
     pub fn replica_for_test(&self) -> Arc<replica::ReplicaHub> {
         Arc::clone(&self.state.replica)
     }
+
+    /// Trạng thái cổng hiện tại (mở / bảo trì / bị thay).
+    pub fn gate_state(&self) -> GateState {
+        self.state.gate.state()
+    }
 }
 
 /// Mở `<data_dir>/pos.db`, tạo `<data_dir>/images/`, lắng nghe và phục vụ trong nền.
+///
+/// Trước khi lắng nghe, máy đã thiết lập kiểm "không có hai máy chính" (V12, [`guard`]): lỗi là
+/// [`ServeError`] (bọc trong [`BoxError`], đọc bằng `downcast_ref`).
 pub async fn serve(config: ServerConfig) -> Result<ServerHandle, BoxError> {
     serve_with_hub(config, HubConfig::default()).await
 }
@@ -1363,6 +1385,30 @@ pub async fn serve_with_hub(
     // Spec 6.1: CSDL cũ hơn bản ứng dụng → sao lưu **trước** khi `Db::open` chạy migration.
     let pre_migrate = backup_worker::backup_before_migrate(&config.data_dir, &db_path)?;
     let mut db = Db::open(&db_path)?;
+    // V12: không chạy khi đã bị máy chính mới thay (file đánh dấu / dò thấy kỷ nguyên cao hơn)
+    // hoặc khi một máy chính khác cùng kỷ nguyên đang chạy. Chưa lắng nghe nên không máy nào trả
+    // lời là chính mình (cổng 0).
+    let stale = match guard::identity_of(&db, 0) {
+        Some(own) => {
+            let checked = guard::check_at_start(
+                &config.data_dir,
+                &own,
+                &config.safety.guard,
+                config.safety.guard_timeout,
+            )
+            .await;
+            match checked {
+                Ok(stale) => stale,
+                Err(e) => {
+                    if let Err(close) = db.close() {
+                        eprintln!("[pos-api] không đóng được DB: {close}");
+                    }
+                    return Err(Box::new(e));
+                }
+            }
+        }
+        None => None,
+    };
     // `request_id` cũ hơn 7 ngày (A10); lỗi chỉ ghi log, bảng chỉ dài thêm.
     if let Err(e) = pos_core::requests::prune_applied_requests(&mut db, now_ms()) {
         eprintln!("[pos-api] không dọn được applied_requests: {e}");
@@ -1385,6 +1431,9 @@ pub async fn serve_with_hub(
     state.db_path = Some(db_path.clone());
     state.restore_faults = config.safety.restore_faults.clone();
     state.replica = Arc::new(replica::ReplicaHub::new(config.safety.replica.clone()));
+    if let Some(outcome) = &stale {
+        state.replica.set_conflict(guard::conflict_of(outcome));
+    }
     state.backups = Arc::new(BackupService::new(
         Arc::clone(&state.db),
         state.data_dir.clone(),
@@ -1413,6 +1462,14 @@ pub async fn serve_with_hub(
     } else {
         None
     };
+    let guard = (config.safety.guard != GuardMode::Off).then(|| {
+        guard::start_periodic(
+            &state,
+            config.safety.guard.clone(),
+            config.safety.guard_every,
+            config.safety.guard_timeout,
+        )
+    });
     let (shutdown, rx) = oneshot::channel::<()>();
     let app = build_router(state.clone());
     let task = tokio::spawn(async move {
@@ -1436,6 +1493,7 @@ pub async fn serve_with_hub(
         advert,
         pruner,
         scheduler,
+        guard,
     })
 }
 
@@ -1472,9 +1530,13 @@ fn current_advert(db: &Db, port: u16) -> discovery::Advert {
     let store_name = store_id
         .as_ref()
         .map(|_| pos_core::store::get_store_info(db).name);
+    let epoch = store_id
+        .as_ref()
+        .map(|_| pos_core::store::main_epoch(db.conn()).epoch);
     discovery::Advert {
         store_id,
         store_name,
+        epoch,
         api_version: API_VERSION.to_string(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         port,

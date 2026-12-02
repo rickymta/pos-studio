@@ -59,7 +59,10 @@ pub(crate) async fn load_status(state: &AppState) -> Result<ReplicaStatusDto, Ap
         })
         .await?;
     let Some(l) = loaded else {
-        return Ok(ReplicaStatusDto { standby: None });
+        return Ok(ReplicaStatusDto {
+            standby: None,
+            conflict: state.replica.conflict(),
+        });
     };
     let id = l.setting.device_id.clone();
     let now = Utc::now();
@@ -98,11 +101,12 @@ pub(crate) async fn load_status(state: &AppState) -> Result<ReplicaStatusDto, Ap
             disconnected_at: peer.disconnected_at,
             snapshot_at: peer.snapshot_at,
         }),
+        conflict: state.replica.conflict(),
     })
 }
 
-/// Trạng thái máy dự phòng: đang nối / chụp / chậm / mất kết nối, độ trễ (dòng, giây). Cần
-/// quyền `system.backup`.
+/// Trạng thái máy dự phòng: đang nối / chụp / chậm / mất kết nối, độ trễ (dòng, giây); kèm
+/// `conflict` khi máy này dò thấy máy chính khác của cùng cửa hàng. Cần quyền `system.backup`.
 #[utoipa::path(
     get,
     path = "/api/v1/replica/status",

@@ -2758,7 +2758,7 @@
         "tags": [
           "events"
         ],
-        "summary": "Kênh sự kiện WebSocket. Nâng cấp luôn được nhận; client gửi `WsHelloDto` trong 5 giây đầu,\nserver trả `WsReadyDto` rồi đẩy `EventDto` (kể cả `heartbeat` mỗi 10 giây; WS Ping mỗi 15\ngiây, 2 Ping không có Pong thì đóng). Lỗi bắt tay: tin `WsErrorDto` / `EventDto`\n(`session.revoked`, `device.revoked`) rồi đóng với mã 4400 (hello quá hạn / hỏng), 4401\n(phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4404 (token thiết bị không khớp thiết bị\nnào, không có tin kèm), 4409 (`api_version` khác),\n1001 (máy chính tắt, kèm `server.shutdown`), 1012 (đang khôi phục / dữ liệu vừa được thay,\nkèm `server.restarted`). Client chậm nhận `resync` (làm mới toàn bộ).\nPhiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401\nhoặc `device.revoked` + 4403.",
+        "summary": "Kênh sự kiện WebSocket. Nâng cấp luôn được nhận; client gửi `WsHelloDto` trong 5 giây đầu,\nserver trả `WsReadyDto` rồi đẩy `EventDto` (kể cả `heartbeat` mỗi 10 giây; WS Ping mỗi 15\ngiây, 2 Ping không có Pong thì đóng). Lỗi bắt tay: tin `WsErrorDto` / `EventDto`\n(`session.revoked`, `device.revoked`) rồi đóng với mã 4400 (hello quá hạn / hỏng), 4401\n(phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4404 (token thiết bị không khớp thiết bị\nnào, không có tin kèm), 4409 (`api_version` khác),\n1001 (máy chính tắt, kèm `server.shutdown`), 1012 (đang khôi phục / dữ liệu vừa được thay,\nkèm `server.restarted`), 4410 (máy này không còn là máy chính, kèm `error`\n`MAIN_SUPERSEDED`: tìm máy chính mới). Client chậm nhận `resync` (làm mới toàn bộ).\nPhiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401\nhoặc `device.revoked` + 4403.",
         "operationId": "events",
         "parameters": [
           {
@@ -2871,7 +2871,7 @@
         "tags": [
           "health"
         ],
-        "summary": "Kiểm tra máy chủ còn sống; không cần header nào.",
+        "summary": "Kiểm tra máy chủ còn sống; không cần header nào. Có kỷ nguyên máy chính (`main_epoch`,\n`main_device_id`) để máy khác / client nhận ra máy chính cũ, và `status = superseded` khi máy\nnày đã bị máy chính mới thay.",
         "operationId": "health",
         "responses": {
           "200": {
@@ -6996,7 +6996,7 @@
         "tags": [
           "replica"
         ],
-        "summary": "Trạng thái máy dự phòng: đang nối / chụp / chậm / mất kết nối, độ trễ (dòng, giây). Cần\nquyền `system.backup`.",
+        "summary": "Trạng thái máy dự phòng: đang nối / chụp / chậm / mất kết nối, độ trễ (dòng, giây); kèm\n`conflict` khi máy này dò thấy máy chính khác của cùng cửa hàng. Cần quyền `system.backup`.",
         "operationId": "status",
         "responses": {
           "200": {
@@ -14315,6 +14315,42 @@
           }
         }
       },
+      "ConflictDto": {
+        "type": "object",
+        "description": "Máy chính khác của cùng cửa hàng mà lần dò gần nhất thấy.",
+        "required": [
+          "kind",
+          "url",
+          "epoch",
+          "detected_at"
+        ],
+        "properties": {
+          "detected_at": {
+            "type": "string",
+            "description": "Lúc phát hiện (UTC ISO 8601)."
+          },
+          "epoch": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Kỷ nguyên của máy kia."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConflictKindDto"
+          },
+          "url": {
+            "type": "string",
+            "description": "Địa chỉ của máy kia (`http://ip:port`)."
+          }
+        }
+      },
+      "ConflictKindDto": {
+        "type": "string",
+        "description": "Loại xung đột máy chính: `another_main` (máy khác cùng kỷ nguyên đang chạy — chỉ một máy được\nlàm máy chính), `other_is_stale` (máy chính cũ, kỷ nguyên thấp hơn, còn chạy — nó tự chuyển\n\"bị thay\" khi dò thấy máy này).",
+        "enum": [
+          "another_main",
+          "other_is_stale"
+        ]
+      },
       "CreateBackupRequest": {
         "type": "object",
         "properties": {
@@ -15316,7 +15352,8 @@
         "required": [
           "api_version",
           "app_version",
-          "setup_required"
+          "setup_required",
+          "status"
         ],
         "properties": {
           "api_version": {
@@ -15325,9 +15362,28 @@
           "app_version": {
             "type": "string"
           },
+          "main_device_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Thiết bị máy chính của kỷ nguyên hiện tại; chỉ có khi đã thiết lập."
+          },
+          "main_epoch": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Kỷ nguyên máy chính (V12); chỉ có khi đã thiết lập. Tăng mỗi lần nâng máy dự phòng: máy\ntrả lời kỷ nguyên thấp hơn kỷ nguyên client đã thấy là máy chính cũ."
+          },
           "setup_required": {
             "type": "boolean",
             "description": "`true` khi cửa hàng chưa được thiết lập."
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatusDto",
+            "description": "`superseded` khi máy này đã bị máy chính mới thay (mọi route khác trả 503\n`MAIN_SUPERSEDED`)."
           },
           "store_id": {
             "type": [
@@ -15344,6 +15400,14 @@
             "description": "Tên cửa hàng; chỉ có khi đã thiết lập."
           }
         }
+      },
+      "HealthStatusDto": {
+        "type": "string",
+        "description": "Trạng thái của máy trả lời `/health`.",
+        "enum": [
+          "ok",
+          "superseded"
+        ]
       },
       "ImageBytes": {
         "type": "string",
@@ -18039,6 +18103,17 @@
         "type": "object",
         "description": "Trạng thái máy dự phòng (`standby` = `null` khi chưa chỉ định).",
         "properties": {
+          "conflict": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ConflictDto",
+                "description": "Máy chính khác của cùng cửa hàng mà lần dò gần nhất thấy (V12); `null` khi không có."
+              }
+            ]
+          },
           "standby": {
             "oneOf": [
               {

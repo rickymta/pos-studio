@@ -477,7 +477,8 @@ export interface paths {
      *     (phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4404 (token thiết bị không khớp thiết bị
      *     nào, không có tin kèm), 4409 (`api_version` khác),
      *     1001 (máy chính tắt, kèm `server.shutdown`), 1012 (đang khôi phục / dữ liệu vừa được thay,
-     *     kèm `server.restarted`). Client chậm nhận `resync` (làm mới toàn bộ).
+     *     kèm `server.restarted`), 4410 (máy này không còn là máy chính, kèm `error`
+     *     `MAIN_SUPERSEDED`: tìm máy chính mới). Client chậm nhận `resync` (làm mới toàn bộ).
      *     Phiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401
      *     hoặc `device.revoked` + 4403.
      */
@@ -517,7 +518,11 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Kiểm tra máy chủ còn sống; không cần header nào. */
+    /**
+     * Kiểm tra máy chủ còn sống; không cần header nào. Có kỷ nguyên máy chính (`main_epoch`,
+     *     `main_device_id`) để máy khác / client nhận ra máy chính cũ, và `status = superseded` khi máy
+     *     này đã bị máy chính mới thay.
+     */
     get: operations['health'];
     put?: never;
     post?: never;
@@ -1167,8 +1172,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Trạng thái máy dự phòng: đang nối / chụp / chậm / mất kết nối, độ trễ (dòng, giây). Cần
-     *     quyền `system.backup`.
+     * Trạng thái máy dự phòng: đang nối / chụp / chậm / mất kết nối, độ trễ (dòng, giây); kèm
+     *     `conflict` khi máy này dò thấy máy chính khác của cùng cửa hàng. Cần quyền `system.backup`.
      */
     get: operations['status'];
     put?: never;
@@ -2461,6 +2466,26 @@ export interface components {
       /** @description Trống thì giữ ghi chú lúc mở ca. */
       note?: string | null;
     };
+    /** @description Máy chính khác của cùng cửa hàng mà lần dò gần nhất thấy. */
+    ConflictDto: {
+      /** @description Lúc phát hiện (UTC ISO 8601). */
+      detected_at: string;
+      /**
+       * Format: int64
+       * @description Kỷ nguyên của máy kia.
+       */
+      epoch: number;
+      kind: components['schemas']['ConflictKindDto'];
+      /** @description Địa chỉ của máy kia (`http://ip:port`). */
+      url: string;
+    };
+    /**
+     * @description Loại xung đột máy chính: `another_main` (máy khác cùng kỷ nguyên đang chạy — chỉ một máy được
+     *     làm máy chính), `other_is_stale` (máy chính cũ, kỷ nguyên thấp hơn, còn chạy — nó tự chuyển
+     *     "bị thay" khi dò thấy máy này).
+     * @enum {string}
+     */
+    ConflictKindDto: 'another_main' | 'other_is_stale';
     CreateBackupRequest: {
       /** @description Gói tự chứa ảnh (nên chọn khi mang bản sao lưu đi nơi khác); mặc định `false`. */
       include_images?: boolean;
@@ -2821,8 +2846,21 @@ export interface components {
     HealthResponse: {
       api_version: string;
       app_version: string;
+      /** @description Thiết bị máy chính của kỷ nguyên hiện tại; chỉ có khi đã thiết lập. */
+      main_device_id?: string | null;
+      /**
+       * Format: int64
+       * @description Kỷ nguyên máy chính (V12); chỉ có khi đã thiết lập. Tăng mỗi lần nâng máy dự phòng: máy
+       *     trả lời kỷ nguyên thấp hơn kỷ nguyên client đã thấy là máy chính cũ.
+       */
+      main_epoch?: number | null;
       /** @description `true` khi cửa hàng chưa được thiết lập. */
       setup_required: boolean;
+      /**
+       * @description `superseded` khi máy này đã bị máy chính mới thay (mọi route khác trả 503
+       *     `MAIN_SUPERSEDED`).
+       */
+      status: components['schemas']['HealthStatusDto'];
       /**
        * @description Mã cửa hàng (không bí mật); chỉ có khi đã thiết lập. Quầy phụ dùng để kiểm "đúng cửa
        *     hàng" trước khi ghép nối và sau khi máy chính đổi IP.
@@ -2831,6 +2869,11 @@ export interface components {
       /** @description Tên cửa hàng; chỉ có khi đã thiết lập. */
       store_name?: string | null;
     };
+    /**
+     * @description Trạng thái của máy trả lời `/health`.
+     * @enum {string}
+     */
+    HealthStatusDto: 'ok' | 'superseded';
     /**
      * Format: binary
      * @description Nội dung nhị phân của một ảnh JPEG.
@@ -3746,6 +3789,7 @@ export interface components {
     };
     /** @description Trạng thái máy dự phòng (`standby` = `null` khi chưa chỉ định). */
     ReplicaStatusDto: {
+      conflict?: null | components['schemas']['ConflictDto'];
       standby?: null | components['schemas']['StandbyStatusDto'];
     };
     /** @enum {string} */

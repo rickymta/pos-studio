@@ -9,7 +9,8 @@
 //! - `4409`: `api_version` khác (kèm `error` `API_VERSION_MISMATCH`);
 //! - `1001`: máy chính tắt (kèm `server.shutdown`);
 //! - `1012`: đang khôi phục / dữ liệu vừa được thay (kèm `server.restarted`): nối lại sau, phiên
-//!   cũ không còn.
+//!   cũ không còn;
+//! - `4410`: máy này không còn là máy chính (kèm `error` `MAIN_SUPERSEDED`): tìm máy chính mới.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,6 +50,8 @@ pub const CLOSE_VERSION_MISMATCH: u16 = 4409;
 pub const CLOSE_GOING_AWAY: u16 = 1001;
 /// Mã đóng: đang khôi phục / dữ liệu máy chính vừa được thay.
 pub const CLOSE_SERVICE_RESTART: u16 = 1012;
+/// Mã đóng: máy này đã bị máy chính mới thay (V12).
+pub const CLOSE_MAIN_SUPERSEDED: u16 = 4410;
 
 /// Một lần gửi kẹt quá lâu (client không đọc) thì bỏ kết nối.
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -69,7 +72,8 @@ pub struct EventsQuery {
 /// (phiên sai / hết hạn), 4403 (thiết bị bị thu hồi), 4404 (token thiết bị không khớp thiết bị
 /// nào, không có tin kèm), 4409 (`api_version` khác),
 /// 1001 (máy chính tắt, kèm `server.shutdown`), 1012 (đang khôi phục / dữ liệu vừa được thay,
-/// kèm `server.restarted`). Client chậm nhận `resync` (làm mới toàn bộ).
+/// kèm `server.restarted`), 4410 (máy này không còn là máy chính, kèm `error`
+/// `MAIN_SUPERSEDED`: tìm máy chính mới). Client chậm nhận `resync` (làm mới toàn bộ).
 /// Phiên bị huỷ / user bị khoá / thiết bị bị thu hồi trong lúc nối: `session.revoked` + 4401
 /// hoặc `device.revoked` + 4403.
 #[utoipa::path(
@@ -168,6 +172,22 @@ impl Connection {
         }
     }
 
+    /// `error MAIN_SUPERSEDED` rồi đóng 4410.
+    async fn superseded(mut self) {
+        let err = WsErrorDto {
+            kind: EventKindDto::Error,
+            code: crate::error::MAIN_SUPERSEDED.to_string(),
+            message: "Máy này không còn là máy chính của cửa hàng.".to_string(),
+            details: None,
+        };
+        if self
+            .send_text(serde_json::to_string(&err).unwrap_or_default())
+            .await
+        {
+            self.close(CLOSE_MAIN_SUPERSEDED).await;
+        }
+    }
+
     async fn shutdown(mut self) {
         if self
             .send_control(EventKindDto::ServerShutdown, Vec::new())
@@ -182,6 +202,7 @@ impl Connection {
         match control {
             Control::Shutdown => self.shutdown().await,
             Control::Restart => self.restart().await,
+            Control::Superseded => self.superseded().await,
             Control::SessionRevoked => {
                 if self
                     .send_control(EventKindDto::SessionRevoked, Vec::new())
@@ -314,6 +335,10 @@ impl Connection {
             Err(e) if e.code() == crate::error::SERVER_MAINTENANCE => {
                 // Đang khôi phục: nối lại sau.
                 self.restart().await;
+                return;
+            }
+            Err(e) if e.code() == crate::error::MAIN_SUPERSEDED => {
+                self.superseded().await;
                 return;
             }
             Err(_) => {
