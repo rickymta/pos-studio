@@ -1360,6 +1360,18 @@ impl ServerHandle {
         Arc::clone(&self.state.replica)
     }
 
+    /// Sao lưu ngay (vỏ: `pre_update` trước khi cài bản cập nhật) và chờ xong; đang có bản khác
+    /// chạy thì xếp hàng sau. Future không mượn `self`: người gọi không phải giữ khoá server trong
+    /// lúc chụp.
+    pub fn backup_now(
+        &self,
+        kind: backup_worker::BackupKind,
+    ) -> impl std::future::Future<Output = Result<backup_worker::BackupInfo, ApiError>> + Send + 'static
+    {
+        let backups = Arc::clone(&self.state.backups);
+        async move { backups.run_now(kind, false).await }
+    }
+
     /// Trạng thái cổng hiện tại (mở / bảo trì / bị thay).
     pub fn gate_state(&self) -> GateState {
         self.state.gate.state()

@@ -31,6 +31,9 @@ chrono.workspace = true
 tauri-plugin-single-instance = "2.4.5"
 # Folder / file pickers and save dialog (M7, V16), called from Rust commands only.
 tauri-plugin-dialog = "2.8"
+# Tự cập nhật (M7, V15): khoá / địa chỉ cấu hình lúc build, tắt khi thiếu. native-tls tránh
+# aws-lc-rs (cần cmake / NASM trên Windows).
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls"] }
 
 # Mobile only: camera barcode / QR scanning. Stay on 2.x (3.0 needs Tauri 3).
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]

@@ -2,6 +2,8 @@
 //! desktop còn chạy server nhúng ở máy chính, tìm máy chính qua mDNS và in hoá đơn (`desktop`,
 //! `printing`); bản Android chỉ là thiết bị khách, có thêm plugin quét mã (A1).
 
+#[cfg(all(test, desktop))]
+mod conf_tests;
 mod credentials;
 #[cfg(desktop)]
 mod desktop;
@@ -13,6 +15,8 @@ mod platform;
 mod printing;
 #[cfg(desktop)]
 mod standby;
+#[cfg(desktop)]
+mod updater;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -250,7 +254,7 @@ fn device_hostname() -> String {
 
 /// Desktop: 13 lệnh của M4 (server nhúng, mDNS, in hoá đơn), `print_page` (hộp thoại in, M6),
 /// `print_shift_close` / `shift_close_preview` (phiếu chốt ca, M6), máy dự phòng / nâng / lùi khi
-/// bị thay và hộp thoại file (M7).
+/// bị thay, hộp thoại file và cập nhật (M7).
 #[cfg(desktop)]
 fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
@@ -277,6 +281,8 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         files::pick_folder,
         files::pick_backup_file,
         files::save_file,
+        updater::check_update,
+        updater::install_update,
     ]
 }
 
@@ -304,9 +310,17 @@ pub fn run() {
     // Hộp thoại chọn thư mục / file và lưu file, chỉ gọi từ lệnh của vỏ (V16).
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_dialog::init());
+    // Tự cập nhật (V15): chỉ gọi từ lệnh của vỏ, khoá / địa chỉ truyền lúc gọi (`updater.rs`).
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     // Quét mã bằng camera; giao diện gọi thẳng plugin (A5).
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    #[cfg_attr(mobile, allow(unused_mut))]
+    let mut context = tauri::generate_context!();
+    // Plugin updater lỗi lúc khởi động nếu thiếu khối `plugins.updater`: bù khối khoá rỗng.
+    #[cfg(desktop)]
+    updater::ensure_plugin_config(&mut context.config_mut().plugins);
     let app = builder
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
@@ -335,7 +349,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(handlers())
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building POS Studio");
     #[cfg(desktop)]
     app.run(|app, event| {

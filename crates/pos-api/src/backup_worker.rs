@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, Utc};
 use pos_core::backup::settings::{self as backup_settings, parse_daily_at};
-use pos_core::backup::{self, BackupInfo, BackupKind, BackupSettings, BackupSource, KEEP_SPECIAL};
+use pos_core::backup::{self, BackupSettings, BackupSource, KEEP_SPECIAL};
+pub use pos_core::backup::{BackupInfo, BackupKind};
 use pos_core::db::{Connection, Db};
 use pos_core::error::CoreError;
 

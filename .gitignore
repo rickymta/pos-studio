@@ -3,3 +3,7 @@ node_modules/
 dist/
 .devdata/
 .worktrees/
+# Bản phát hành (khoá công khai / địa chỉ thật) và khoá ký updater: không commit (M7, V15).
+src-tauri/tauri.release.conf.json
+*.key
+*.key.pub

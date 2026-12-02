@@ -496,6 +496,17 @@ async fn backup_does_not_block_checkout() {
     s.stop().await;
 }
 
+/// Vỏ sao lưu `pre_update` trước khi cài bản cập nhật (Task 10): chạy trong tiến trình, chờ xong.
+#[tokio::test]
+async fn backup_now_writes_pre_update_archive() {
+    let s = start(SafetyConfig::for_test()).await;
+    let job = s.handle.backup_now(BackupKind::PreUpdate);
+    let info = job.await.unwrap();
+    assert!(s.backups_dir().join(&info.file_name).is_file());
+    assert_eq!(kinds_in(&s.backups_dir()), vec![BackupKind::PreUpdate]);
+    s.stop().await;
+}
+
 #[tokio::test]
 async fn serve_backs_up_before_migrating() {
     let dir = tempfile::tempdir().unwrap();
