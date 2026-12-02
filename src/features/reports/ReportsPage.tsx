@@ -34,6 +34,10 @@ const TAB_PARAMS: Record<ReportTab, string[]> = {
   shifts: ['device_id'],
 };
 
+/** Tham số trùng tên nhưng nghĩa khác nhau giữa các tab (ô tìm: sản phẩm / danh mục / đối tác):
+ * luôn bỏ khi đổi tab, kể cả khi tab mới cũng dùng. */
+const TAB_LOCAL: readonly string[] = ['q'];
+
 function isYmd(s: string | null): s is string {
   return s !== null && /^\d{4}-\d{2}-\d{2}$/.test(s);
 }
@@ -82,7 +86,7 @@ export function ReportsPage() {
   function changeTab(next: string) {
     const patch: Record<string, string | null> = { tab: next };
     for (const k of TAB_PARAMS[tab])
-      if (!TAB_PARAMS[next as ReportTab]?.includes(k)) patch[k] = null;
+      if (TAB_LOCAL.includes(k) || !TAB_PARAMS[next as ReportTab]?.includes(k)) patch[k] = null;
     update(patch, true);
   }
 

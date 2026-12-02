@@ -26,6 +26,13 @@ describe('format', () => {
     expect(formatVndShort(1_234_567_890_000)).toBe('1.234,57 tỷ');
     expect(formatVndShort(0)).toBe('0');
     expect(formatVndShort(500)).toBe('500');
+    // Làm tròn sang đơn vị lớn hơn.
+    expect(formatVndShort(999_999)).toBe('1 tr');
+    expect(formatVndShort(-999_999)).toBe('-1 tr');
+    expect(formatVndShort(999_996_000)).toBe('1 tỷ');
+    expect(formatVndShort(999.999)).toBe('1 N');
+    expect(formatVndShort(994_000)).toBe('994 N');
+    expect(formatVndShort(-0.001)).toBe('0');
   });
 
   it('formatVnd', () => {

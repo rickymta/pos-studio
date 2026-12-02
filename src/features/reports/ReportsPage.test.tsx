@@ -521,4 +521,32 @@ describe('ReportsPage', () => {
     expect(s2.get('by')).toBeNull();
     expect(s2.get('from')).toBe('2026-11-01');
   });
+
+  it('đổi tab bỏ ô tìm `q` (nghĩa khác nhau giữa các tab), giữ bộ lọc chung', async () => {
+    const calls = fakeApi();
+    login(OWNER);
+    const { router } = renderPage(`/reports?tab=movement&${RANGE}&q=coca&category_id=c1`);
+    await screen.findAllByText('Coca lon');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: r.tabs.debts }));
+    await screen.findByRole('link', { name: 'Chị Lan' });
+    const s = new URLSearchParams(router.state.location.search);
+    expect(s.get('tab')).toBe('debts');
+    expect(s.get('q')).toBeNull();
+    const debts = calls.find((u) => u.pathname === '/api/v1/reports/debts')!;
+    expect(debts.searchParams.get('q')).toBeNull();
+
+    // Xuất nhập tồn → Hàng bán chạy: danh mục cùng nghĩa → giữ; q vẫn bỏ.
+    fireEvent.mouseDown(screen.getByRole('tab', { name: r.tabs.movement }));
+    await screen.findAllByText('Coca lon');
+    act(() => {
+      void router.navigate(`/reports?tab=movement&${RANGE}&q=coca&category_id=c1`);
+    });
+    fireEvent.mouseDown(screen.getByRole('tab', { name: r.tabs.products }));
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get('tab')).toBe('products'),
+    );
+    const s3 = new URLSearchParams(router.state.location.search);
+    expect(s3.get('q')).toBeNull();
+    expect(s3.get('category_id')).toBe('c1');
+  });
 });

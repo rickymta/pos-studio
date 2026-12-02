@@ -15,7 +15,8 @@ const KIND_KEYS: Record<EventKind, readonly string[] | 'all'> = {
   'product.changed': [...PRODUCT, 'stock', 'overview'],
   'price.changed': PRODUCT,
   'stock.changed': ['stock', 'stock-lots', 'stock-ledger', ...PRODUCT, 'overview', 'report'],
-  'catalog.changed': ['industries', 'categories', 'products'],
+  // Báo cáo hiện tên danh mục / thu ngân / thiết bị: đổi tên chỉ đánh dấu báo cáo cũ (bị động).
+  'catalog.changed': ['industries', 'categories', 'products', 'report'],
   'supplier.changed': ['suppliers', 'supplier-debt', 'report'],
   'purchase.changed': ['purchases', 'purchase', 'purchase-returns', 'purchase-return', 'report'],
   'stocktake.changed': ['stocktakes', 'stocktake', 'report'],
@@ -25,9 +26,9 @@ const KIND_KEYS: Record<EventKind, readonly string[] | 'all'> = {
   'shift.changed': ['shifts', 'shift', 'shift-current', 'overview', 'report'],
   'cash.changed': ['cash-book', 'shift-current', 'shift', 'overview', 'report'],
   'settings.changed': SETTINGS,
-  'user.changed': ['users', 'roles', 'me'],
+  'user.changed': ['users', 'roles', 'me', 'report'],
   // Tên thiết bị nằm cả trong `/auth/me`.
-  'device.changed': ['devices', 'me'],
+  'device.changed': ['devices', 'me', 'report'],
   'device.revoked': [],
   heartbeat: [],
   resync: 'all',

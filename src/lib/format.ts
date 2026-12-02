@@ -15,17 +15,25 @@ function shortNumber(n: number): string {
   return group(whole!) + (f ? `,${f}` : '');
 }
 
+const SHORT_UNITS: readonly [number, string][] = [
+  [1e9, ' tỷ'],
+  [1e6, ' tr'],
+  [1e3, ' N'],
+];
+
 /**
  * Tiền rút gọn cho trục biểu đồ: `1.250.000` → `1,25 tr`, `3.400.000.000` → `3,4 tỷ`,
  * `850.000` → `850 N`; dưới 1.000 giữ nguyên số.
  */
 export function formatVndShort(n: number): string {
-  const sign = n < 0 ? '-' : '';
   const a = Math.abs(n);
-  if (a >= 1e9) return `${sign}${shortNumber(a / 1e9)} tỷ`;
-  if (a >= 1e6) return `${sign}${shortNumber(a / 1e6)} tr`;
-  if (a >= 1e3) return `${sign}${shortNumber(a / 1e3)} N`;
-  return `${sign}${shortNumber(a)}`;
+  // Làm tròn trước rồi mới chọn đơn vị: 999.999 → `1 tr` (không phải `1.000 N`).
+  for (const [unit, suffix] of SHORT_UNITS) {
+    const r = Math.round((a / unit) * 100) / 100;
+    if (r >= 1) return `${n < 0 ? '-' : ''}${shortNumber(r)}${suffix}`;
+  }
+  const r = Math.round(a * 100) / 100;
+  return `${n < 0 && r > 0 ? '-' : ''}${shortNumber(r)}`;
 }
 
 /** Số lượng theo phần nghìn: `1234, "kg"` → `1,234 kg`; `5000, "chai"` → `5 chai`. */

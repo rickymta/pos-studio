@@ -116,7 +116,12 @@ describe('EventsBridge', () => {
     act(() => vi.advanceTimersByTime(500));
     online();
     vi.advanceTimersByTime(FLUSH_MS);
-    expect(spy).toHaveBeenCalledWith();
+    // Hai lượt theo predicate: query thường tải lại, báo cáo chỉ đánh dấu cũ (T13).
+    const all = spy.mock.calls.map((c) => c[0] as { predicate?: unknown; refetchType?: string });
+    expect(all.filter((f) => typeof f.predicate === 'function').map((f) => f.refetchType)).toEqual([
+      undefined,
+      'none',
+    ]);
   });
 
   it('session.revoked / 4401 → xoá phiên, giữ token thiết bị', () => {

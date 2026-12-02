@@ -91,6 +91,10 @@ describe('eventMap', () => {
       'stocktake.changed',
       'customer.changed',
       'supplier.changed',
+      // Báo cáo hiện tên danh mục / thu ngân / thiết bị.
+      'catalog.changed',
+      'user.changed',
+      'device.changed',
     ] as const)
       expect(keysForEvent(ev(k)), k).toContain('report');
     expect(PASSIVE_KEYS).toEqual(['report']);

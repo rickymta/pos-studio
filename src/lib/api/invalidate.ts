@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import type { Query, QueryClient } from '@tanstack/react-query';
 import { PASSIVE_KEYS } from './eventMap';
 
 /**
@@ -63,7 +63,14 @@ export function invalidateSales(qc: QueryClient): void {
   invalidateInventory(qc);
 }
 
-/** Làm mới mọi query: kết nối lại sau khi mất (không phát lại sự kiện đã lỡ, N9), `resync`. */
+const isPassive = (q: Query) => PASSIVE_KEYS.includes(String(q.queryKey[0]));
+
+/**
+ * Làm mới mọi query: kết nối lại sau khi mất (không phát lại sự kiện đã lỡ, N9), `resync`. Key
+ * bị động (báo cáo) vẫn chỉ bị đánh dấu cũ như `invalidateKey` (T13): nối lại khi đang mở báo
+ * cáo năm không tự chạy lại truy vấn nặng, trang hiện "Có số liệu mới — Làm mới".
+ */
 export function invalidateAll(qc: QueryClient): void {
-  void qc.invalidateQueries();
+  void qc.invalidateQueries({ predicate: (q) => !isPassive(q) });
+  void qc.invalidateQueries({ predicate: isPassive, refetchType: 'none' });
 }
