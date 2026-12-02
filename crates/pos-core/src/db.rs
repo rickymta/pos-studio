@@ -23,6 +23,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (5, include_str!("../migrations/0005_devices.sql")),
     (6, include_str!("../migrations/0006_applied_requests.sql")),
     (7, include_str!("../migrations/0007_reports.sql")),
+    (8, include_str!("../migrations/0008_safety.sql")),
 ];
 
 /// Khoá `settings` lưu `store_id` (giá trị là chuỗi JSON).
@@ -494,10 +495,12 @@ fn force_discount_levels(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Sinh lại (DROP + CREATE) trigger `<bảng>_cl_ins` / `<bảng>_cl_upd` cho mọi bảng đồng bộ,
-/// để cột thêm ở migration sau được ghi nhận. Chạy mỗi lần mở CSDL, sau migration.
-#[doc(hidden)]
-pub fn regenerate_change_log_triggers(conn: &Connection) -> Result<(), CoreError> {
+/// Các bảng đồng bộ (có đủ `id` + `row_version` + `updated_by_device`) kèm danh sách cột theo
+/// `PRAGMA table_info`, sắp theo tên. `change_log` có `row_version` nhưng không phải bảng nghiệp
+/// vụ nên không nằm trong danh sách. Tên lấy từ `sqlite_master` của chính CSDL.
+pub(crate) fn synced_tables_with_columns(
+    conn: &Connection,
+) -> Result<Vec<(String, Vec<String>)>, CoreError> {
     let tables: Vec<String> = {
         let mut stmt = conn.prepare(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \
@@ -506,20 +509,84 @@ pub fn regenerate_change_log_triggers(conn: &Connection) -> Result<(), CoreError
         stmt.query_map([], |r| r.get::<_, String>(0))?
             .collect::<Result<_, _>>()?
     };
+    let mut out = Vec::new();
     for table in tables {
-        let cols: Vec<String> = {
-            let mut stmt = conn.prepare(&format!("PRAGMA table_info(\"{table}\")"))?;
-            stmt.query_map([], |r| r.get::<_, String>(1))?
-                .collect::<Result<_, _>>()?
-        };
-        // Bảng đồng bộ = có đủ id + row_version + updated_by_device (change_log có
-        // row_version nhưng không phải bảng nghiệp vụ nên không có trigger).
+        let cols = table_columns(conn, &table)?;
         let synced = ["id", "row_version", "updated_by_device"]
             .iter()
             .all(|need| cols.iter().any(|c| c == need));
-        if !synced {
-            continue;
+        if synced {
+            out.push((table, cols));
         }
+    }
+    Ok(out)
+}
+
+/// Tên cột của `table` theo thứ tự `PRAGMA table_info`.
+pub(crate) fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, CoreError> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info(\"{table}\")"))?;
+    let cols = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<Result<_, _>>()?;
+    Ok(cols)
+}
+
+/// Thế hệ CSDL (`db_identity.generation`, migration 8): đổi khi khôi phục / nâng máy dự phòng.
+pub fn generation(conn: &Connection) -> Result<String, CoreError> {
+    Ok(
+        conn.query_row("SELECT generation FROM db_identity WHERE id = 1", [], |r| {
+            r.get(0)
+        })?,
+    )
+}
+
+/// Chụp toàn bộ CSDL `src` sang file mới `dest` bằng online backup API của SQLite: một bước
+/// `step(-1)` trong **một** giao dịch đọc nên bản chụp là đúng một trạng thái đã commit, và
+/// không chặn ghi (WAL). `dest` không được tồn tại trước; bản chụp ở chế độ nhật ký `DELETE`
+/// (một file, không `-wal`). Nguồn bận (khoá) thì thử lại trong vài giây.
+pub fn snapshot_to(src: &Connection, dest: &Path) -> Result<(), CoreError> {
+    use rusqlite::backup::{Backup, StepResult};
+    if dest.exists() {
+        return Err(CoreError::Database(format!(
+            "file đích đã tồn tại: {}",
+            dest.display()
+        )));
+    }
+    let mut dst = Connection::open(dest)?;
+    {
+        let backup = Backup::new(src, &mut dst)?;
+        let mut attempts = 0;
+        loop {
+            match backup.step(-1)? {
+                StepResult::Done => break,
+                StepResult::More => continue,
+                StepResult::Busy | StepResult::Locked => {
+                    attempts += 1;
+                    if attempts > 200 {
+                        return Err(CoreError::Database(
+                            "CSDL bận quá lâu, không chụp được bản sao lưu".into(),
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                _ => {
+                    return Err(CoreError::Database(
+                        "online backup trả trạng thái không rõ".into(),
+                    ));
+                }
+            }
+        }
+    }
+    dst.pragma_update_and_check(None, "journal_mode", "DELETE", |r| r.get::<_, String>(0))?;
+    dst.close().map_err(|(_, e)| CoreError::from(e))?;
+    Ok(())
+}
+
+/// Sinh lại (DROP + CREATE) trigger `<bảng>_cl_ins` / `<bảng>_cl_upd` cho mọi bảng đồng bộ,
+/// để cột thêm ở migration sau được ghi nhận. Chạy mỗi lần mở CSDL, sau migration.
+#[doc(hidden)]
+pub fn regenerate_change_log_triggers(conn: &Connection) -> Result<(), CoreError> {
+    for (table, cols) in synced_tables_with_columns(conn)? {
         let changed = cols
             .iter()
             .map(|c| format!("SELECT '{c}' AS n WHERE OLD.\"{c}\" IS NOT NEW.\"{c}\""))

@@ -67,12 +67,12 @@ fn insert_industry(ctx: &pos_core::db::WriteCtx, id: &str, name: &str) -> Result
 #[test]
 fn open_in_memory_applies_all_migrations() {
     let db = Db::open_in_memory().unwrap();
-    assert_eq!(db.schema_version(), 7);
+    assert_eq!(db.schema_version(), 8);
     let versions: i64 = db
         .conn()
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(versions, 7);
+    assert_eq!(versions, 8);
     assert_eq!(db.store_id(), None);
 }
 
@@ -98,7 +98,7 @@ fn file_db_uses_wal_and_foreign_keys() {
     drop(db);
     // Mở lại file đã migrate: không chạy lại migration, không lỗi.
     let db = Db::open(&dir.path().join("pos.db")).unwrap();
-    assert_eq!(db.schema_version(), 7);
+    assert_eq!(db.schema_version(), 8);
 }
 
 #[test]
@@ -141,6 +141,10 @@ fn every_business_table_has_sync_columns_and_triggers() {
         "pairing_codes",
         "applied_requests",
         "doc_code_reservations",
+        "db_identity",
+        "replica_state",
+        "replica_peers",
+        "backup_runs",
         // FTS5 (virtual table và bảng bóng của nó): cục bộ, không đồng bộ.
         "product_search",
         "product_search_data",
@@ -381,7 +385,7 @@ fn opening_a_newer_schema_fails_with_schema_too_new() {
         err,
         CoreError::SchemaTooNew {
             found: 999,
-            supported: 7
+            supported: 8
         }
     ));
     assert!(err.message().contains("cập nhật ứng dụng"));
@@ -500,7 +504,7 @@ fn migration_4_rebuilds_stock_ledger_keeping_rows_and_rowid() {
     };
 
     let db = Db::open(&path).unwrap();
-    assert_eq!(db.schema_version(), 7);
+    assert_eq!(db.schema_version(), 8);
     assert_eq!(ledger_rows(&db), before_rows);
     let trig = triggers(&db);
     assert!(trig.contains("stock_ledger_cl_ins"));
@@ -816,4 +820,89 @@ fn read_db_is_read_only_and_sees_commits() {
     let old = dir.path().join("old.db");
     drop(Db::open_at_version_for_test(&old, 6).unwrap());
     assert!(matches!(ReadDb::open(&old), Err(CoreError::Database(_))));
+}
+
+// ===== M7 Task 1: migration 0008, kỷ nguyên máy chính =====
+
+#[test]
+fn migration_8_adds_local_tables_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pos.db");
+    let (store_id, users) = {
+        let mut db = Db::open_at_version_for_test(&path, 7).unwrap();
+        assert_eq!(db.schema_version(), 7);
+        let out = setup_store(
+            &mut db,
+            SetupInput {
+                store_name: "Tạp hoá Cũ".into(),
+                owner_username: "chu".into(),
+                owner_display_name: "Chủ".into(),
+                owner_password: "matkhau123".into(),
+                device_name: "Máy chính".into(),
+            },
+        )
+        .unwrap();
+        let users: i64 = db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+            .unwrap();
+        (out.store_id, users)
+    };
+    let db = Db::open(&path).unwrap();
+    assert_eq!(db.schema_version(), 8);
+    let all = tables(&db);
+    for t in [
+        "db_identity",
+        "replica_state",
+        "replica_peers",
+        "backup_runs",
+    ] {
+        assert!(all.iter().any(|x| x == t), "thiếu bảng {t}");
+        let cols = columns(&db, t);
+        assert!(!cols.contains("row_version"), "{t} là bảng cục bộ");
+        assert!(!cols.contains("store_id"), "{t} là bảng cục bộ");
+    }
+    assert_eq!(pos_core::testing::synced_tables(db.conn()).len(), 33);
+    let trig = triggers(&db);
+    assert!(!trig.iter().any(|t| t.starts_with("db_identity")
+        || t.starts_with("replica_")
+        || t.starts_with("backup_runs")));
+    let rows: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM db_identity", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 1);
+    let g = pos_core::db::generation(db.conn()).unwrap();
+    assert_eq!(g.len(), 32, "{g}");
+    assert!(
+        g.chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    );
+    // Dữ liệu cũ giữ nguyên.
+    assert_eq!(db.store_id(), Some(store_id));
+    let after: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(after, users);
+    // Hai CSDL mới có thế hệ khác nhau.
+    let other = Db::open_in_memory().unwrap();
+    assert_ne!(pos_core::db::generation(other.conn()).unwrap(), g);
+}
+
+#[test]
+fn setup_writes_main_epoch_1_and_missing_epoch_defaults() {
+    let (db, ids) = seeded_db();
+    let e = pos_core::store::main_epoch(db.conn());
+    assert_eq!(e.epoch, 1);
+    assert_eq!(e.device_id.as_deref(), Some(ids.device_id.as_str()));
+    assert!(e.since.is_some());
+    // Thiếu khoá (CSDL trước M7) → kỷ nguyên 1, máy chính = thiết bị main cũ nhất.
+    db.conn()
+        .execute("DELETE FROM settings WHERE key = 'main_epoch'", [])
+        .unwrap();
+    let e = pos_core::store::main_epoch(db.conn());
+    assert_eq!(e.epoch, 1);
+    assert_eq!(e.device_id.as_deref(), Some(ids.device_id.as_str()));
+    assert_eq!(e.since, None);
 }

@@ -26,13 +26,14 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 getrandom = "0.4"
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["backup", "bundled"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 tempfile = "3"
 tokio-tungstenite = "0.29"
 thiserror = "2"
 uuid = { version = "1.29", features = ["v7"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 qrcode = { version = "0.14", default-features = false }
 unicode-normalization = "0.1"
 serde = { version = "1", features = ["derive"] }

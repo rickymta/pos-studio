@@ -7,7 +7,7 @@ use super::{Actor, Permission, password};
 use crate::db::{Db, WriteCtx};
 use crate::error::CoreError;
 use crate::ids::new_id;
-use crate::store::{StoreInfo, write_store_info};
+use crate::store::{MainEpoch, StoreInfo, set_main_epoch, write_store_info};
 
 pub(crate) const MIN_PASSWORD_LEN: usize = 8;
 
@@ -180,6 +180,15 @@ pub fn setup_store(db: &mut Db, input: SetupInput) -> Result<SetupOutput, CoreEr
                 device_name,
                 token_hash
             ],
+        )?;
+        // Kỷ nguyên máy chính đầu tiên (V12): máy setup là máy chính của kỷ nguyên 1.
+        set_main_epoch(
+            ctx,
+            &MainEpoch {
+                epoch: 1,
+                device_id: Some(device_id.clone()),
+                since: Some(s.now.clone()),
+            },
         )?;
         Ok(())
     })?;

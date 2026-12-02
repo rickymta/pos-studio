@@ -7,6 +7,8 @@ use std::io::Cursor;
 use base64::Engine;
 use image::imageops::FilterType;
 use image::{DynamicImage, GrayImage, ImageFormat};
+use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 
 use crate::audit;
 use crate::auth::{Actor, Permission};
@@ -17,6 +19,7 @@ use crate::ids::new_id;
 
 const STORE_KEY: &str = "store";
 const LOGO_KEY: &str = "store.logo";
+const MAIN_EPOCH_KEY: &str = "main_epoch";
 
 /// Khung tối đa của logo (chấm): rộng bằng khổ 80 mm, cao 200 chấm (~25 mm); giữ tỉ lệ, chỉ thu
 /// nhỏ. Lúc in, `pos-print` thu tiếp theo khổ giấy rồi hoà sắc.
@@ -84,8 +87,69 @@ fn to_json(info: &StoreInfo) -> serde_json::Value {
     serde_json::json!({"name": info.name, "address": info.address, "phone": info.phone})
 }
 
+/// Giá trị JSON của một khoá `settings` (chưa xoá); `None` khi thiếu hoặc JSON hỏng.
+pub(crate) fn read_setting_conn(conn: &Connection, key: &str) -> Option<serde_json::Value> {
+    let json: String = conn
+        .query_row(
+            "SELECT value_json FROM settings WHERE key = ?1 AND deleted_at IS NULL",
+            [key],
+            |r| r.get(0),
+        )
+        .ok()?;
+    serde_json::from_str(&json).ok()
+}
+
+/// Kỷ nguyên máy chính (V12), khoá `settings.main_epoch`: tăng 1 mỗi lần nâng máy dự phòng
+/// (hoặc khôi phục lên máy mới), để máy chính cũ biết mình đã bị thay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MainEpoch {
+    pub epoch: i64,
+    #[serde(default)]
+    pub device_id: Option<String>,
+    #[serde(default)]
+    pub since: Option<String>,
+}
+
+/// Kỷ nguyên máy chính hiện tại. Thiếu khoá (CSDL trước M7) hoặc giá trị hỏng → kỷ nguyên 1,
+/// `device_id` = thiết bị `kind = 'main'` cũ nhất; kỷ nguyên nhỏ hơn 1 được coi là 1.
+pub fn main_epoch(conn: &Connection) -> MainEpoch {
+    let stored = read_setting_conn(conn, MAIN_EPOCH_KEY)
+        .and_then(|v| serde_json::from_value::<MainEpoch>(v).ok());
+    match stored {
+        Some(mut e) => {
+            e.epoch = e.epoch.max(1);
+            e
+        }
+        None => MainEpoch {
+            epoch: 1,
+            device_id: conn
+                .query_row(
+                    "SELECT id FROM devices WHERE kind = 'main' AND deleted_at IS NULL \
+                     ORDER BY created_at, id LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()
+                .ok()
+                .flatten(),
+            since: None,
+        },
+    }
+}
+
+/// Ghi kỷ nguyên máy chính trong giao dịch hiện tại (setup, khôi phục, nâng).
+pub(crate) fn set_main_epoch(ctx: &WriteCtx, e: &MainEpoch) -> Result<(), CoreError> {
+    let value = serde_json::to_value(e)
+        .map_err(|err| CoreError::Database(format!("không ghi được main_epoch: {err}")))?;
+    write_setting(ctx, MAIN_EPOCH_KEY, &value)
+}
+
 /// Ghi (thêm hoặc cập nhật) một dòng `settings`.
-fn write_setting(ctx: &WriteCtx, key: &str, value: &serde_json::Value) -> Result<(), CoreError> {
+pub(crate) fn write_setting(
+    ctx: &WriteCtx,
+    key: &str,
+    value: &serde_json::Value,
+) -> Result<(), CoreError> {
     let s = ctx.stamp();
     let value = value.to_string();
     let updated = ctx.tx.execute(

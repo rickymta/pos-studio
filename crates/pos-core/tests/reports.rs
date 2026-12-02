@@ -1137,7 +1137,7 @@ fn migration_7_adds_only_indexes() {
         assert_eq!(db.schema_version(), 6);
         (objects(&db, "table"), objects(&db, "index"))
     };
-    let db = Db::open(&path).unwrap();
+    let db = Db::open_at_version_for_test(&path, 7).unwrap();
     assert_eq!(db.schema_version(), 7);
     assert_eq!(objects(&db, "table"), tables_v6, "0007 không thêm bảng");
     let new: Vec<String> = objects(&db, "index")

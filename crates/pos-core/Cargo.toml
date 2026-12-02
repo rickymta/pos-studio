@@ -30,6 +30,7 @@ thiserror.workspace = true
 uuid.workspace = true
 image.workspace = true
 qrcode = { workspace = true, features = ["svg"] }
+zip.workspace = true
 
 [dev-dependencies]
 pos-core = { path = ".", features = ["testing"] }

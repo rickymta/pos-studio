@@ -227,6 +227,69 @@ pub fn backdate_doc(db: &Db, doc: Doc, id: &str, at_utc: &str) {
     crate::import::backdate::backdate(db.conn(), doc, id, at_utc).expect("lùi giờ chứng từ");
 }
 
+/// Tên các bảng đồng bộ (có `id` + `row_version` + `updated_by_device`), sắp theo tên.
+pub fn synced_tables(conn: &rusqlite::Connection) -> Vec<String> {
+    crate::db::synced_tables_with_columns(conn)
+        .expect("liệt kê bảng đồng bộ")
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect()
+}
+
+/// SHA-256 (hex) của mọi dòng trong `table`, cột theo `PRAGMA table_info`, dòng sắp theo các cột
+/// từ trái sang (cột đầu là `id` / `seq`), để so hai CSDL từng dòng (bản sao lưu, bản sao).
+pub fn table_digest(conn: &rusqlite::Connection, table: &str) -> String {
+    use rusqlite::types::ValueRef;
+    use sha2::{Digest, Sha256};
+    let cols = crate::db::table_columns(conn, table).expect("cột của bảng");
+    assert!(!cols.is_empty(), "không có bảng {table}");
+    let order = (1..=cols.len())
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let list = cols
+        .iter()
+        .map(|c| format!("\"{c}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut stmt = conn
+        .prepare(&format!("SELECT {list} FROM \"{table}\" ORDER BY {order}"))
+        .expect("đọc bảng");
+    let mut rows = stmt.query([]).expect("đọc bảng");
+    let mut h = Sha256::new();
+    h.update(cols.join(",").as_bytes());
+    while let Some(row) = rows.next().expect("đọc dòng") {
+        h.update(b"\x1erow");
+        for i in 0..cols.len() {
+            match row.get_ref(i).expect("giá trị") {
+                ValueRef::Null => h.update(b"\x1fN"),
+                ValueRef::Integer(v) => {
+                    h.update(b"\x1fI");
+                    h.update(v.to_le_bytes());
+                }
+                ValueRef::Real(v) => {
+                    h.update(b"\x1fR");
+                    h.update(v.to_le_bytes());
+                }
+                ValueRef::Text(t) => {
+                    h.update(b"\x1fT");
+                    h.update((t.len() as u64).to_le_bytes());
+                    h.update(t);
+                }
+                ValueRef::Blob(b) => {
+                    h.update(b"\x1fB");
+                    h.update((b.len() as u64).to_le_bytes());
+                    h.update(b);
+                }
+            }
+        }
+    }
+    h.finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>()
+}
+
 /// Giờ máy +07:00 `YYYY-MM-DD HH:MM[:SS[.mmm]]` → UTC ISO mili-giây `…Z` (cùng định dạng
 /// `created_at`). Panic nếu sai định dạng.
 pub fn vn(local: &str) -> String {
