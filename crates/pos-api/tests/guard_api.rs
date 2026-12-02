@@ -814,3 +814,96 @@ async fn promote_end_to_end_counter_token_still_valid() {
     let _ = login_on(&router_p, &device.1, "chu").await;
     p.shutdown_and_wait(Duration::from_secs(5)).await;
 }
+
+/// Tên các chỉ mục UNIQUE và trigger `change_log` của một CSDL.
+fn schema_objects(conn: &Connection) -> (Vec<String>, Vec<String>) {
+    let names = |sql: &str| -> Vec<String> {
+        let mut stmt = conn.prepare(sql).unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    (
+        names(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL \
+             AND upper(substr(ltrim(sql), 1, 19)) = 'CREATE UNIQUE INDEX' ORDER BY name",
+        ),
+        names(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger' \
+             AND (name LIKE '%\\_cl\\_ins' ESCAPE '\\' OR name LIKE '%\\_cl\\_upd' ESCAPE '\\') \
+             ORDER BY name",
+        ),
+    )
+}
+
+/// Bản `pre_promote` chụp từ **bản sao** (chỉ mục UNIQUE và trigger `change_log` đã gỡ, có
+/// `replica_state`): khôi phục nó phải ra một CSDL máy chính đầy đủ — đủ chỉ mục UNIQUE và
+/// trigger, không còn `replica_state`, số chứng từ nhảy như khi nâng.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pre_promote_backup_restores_to_full_main_db() {
+    let a = Main::start(GuardMode::Off).await;
+    let owner = a.login("chu").await;
+    let item = a.ready_to_sell(&owner).await;
+    let mut last = String::new();
+    for _ in 0..2 {
+        last = sell(&a.router, &owner, &item).await;
+    }
+    let expected = schema_objects(&open_source(&a.dir.path().join("pos.db")).unwrap());
+    assert!(!expected.0.is_empty() && !expected.1.is_empty());
+    let standby = Standby::follow(&a).await;
+    let (_dir_a, ids) = a.stop().await;
+
+    let req = standby.request(&ids.store_id, "chu", SEED_PASSWORD);
+    let (r, _) = promote(req, standby.handle).await;
+    let pre_promote = r.unwrap().pre_promote.path;
+
+    // Máy mới chưa thiết lập: khôi phục bản pre_promote.
+    let fresh = tempfile::tempdir().unwrap();
+    let handle = serve(config(fresh.path(), 0, GuardMode::Off))
+        .await
+        .unwrap();
+    let router = handle.router_for_test();
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/v1/setup/restore",
+        Some(json!({"path": pre_promote.display().to_string()})),
+        &[("x-pos-api-version", "1".to_string())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    {
+        let db = handle.db_for_test();
+        let db = db.lock().unwrap();
+        let conn = db.conn();
+        assert_eq!(schema_objects(conn), expected, "chỉ mục UNIQUE / trigger");
+        let replica_rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM replica_state", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(replica_rows, 0);
+        let next: i64 = conn
+            .query_row(
+                "SELECT next_value FROM doc_sequences WHERE prefix = 'HD'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let num = last
+            .trim_start_matches(|c: char| !c.is_ascii_digit())
+            .parse::<i64>()
+            .unwrap();
+        assert_eq!(next, num + 101, "{last}");
+        // Ràng buộc UNIQUE có hiệu lực: trùng tên đăng nhập bị chặn.
+        let dup = conn.execute(
+            "INSERT INTO users(id, store_id, created_at, updated_at, row_version, \
+             updated_by_device, username, display_name, password_hash, role_id) \
+             SELECT 'u-trung', store_id, created_at, updated_at, row_version, updated_by_device, \
+             'CHU', 'Trùng', password_hash, role_id FROM users WHERE username = 'chu'",
+            [],
+        );
+        assert!(dup.is_err(), "users_username_uq phải có");
+    }
+    handle.shutdown_and_wait(Duration::from_secs(5)).await;
+    drop(standby.dir);
+}

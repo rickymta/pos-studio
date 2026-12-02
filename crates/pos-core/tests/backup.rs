@@ -908,7 +908,7 @@ fn prepare_restore_checks_store_and_schema() {
 
 #[test]
 fn finalize_restored_resets_identity() {
-    use pos_core::backup::restore::{MainDevice, current_identity, finalize_restored};
+    use pos_core::backup::restore::{CarryOver, MainDevice, current_identity, finalize_restored};
     let e = env();
     let (mut db, ids) = seeded_db_at(&e.db_path);
     let (counter_id, _) = pos_core::testing::add_paired_device(&mut db, "Quầy 1");
@@ -940,6 +940,7 @@ fn finalize_restored_resets_identity() {
         Some(&this),
         5,
         false,
+        &CarryOver::default(),
         Some(&ids.owner_user_id),
         "posbak-a.posbak",
         &manifest,
@@ -995,8 +996,18 @@ fn finalize_restored_resets_identity() {
         token_hash: "hash-moi".into(),
         created_at: "2026-02-01T00:00:00.000Z".into(),
     };
-    let epoch =
-        finalize_restored(&mut db2, Some(&newcomer), 0, true, None, "b", &manifest).unwrap();
+    let none = CarryOver::default();
+    let epoch = finalize_restored(
+        &mut db2,
+        Some(&newcomer),
+        0,
+        true,
+        &none,
+        None,
+        "b",
+        &manifest,
+    )
+    .unwrap();
     assert_eq!(epoch.epoch, 2);
     assert_eq!(
         count(
@@ -1007,7 +1018,116 @@ fn finalize_restored_resets_identity() {
     );
     // Khôi phục lúc chưa thiết lập: giữ máy chính của bản, kỷ nguyên + 1.
     let (mut db3, ids3) = seeded_db_at(&e.root.join("third.db"));
-    let epoch = finalize_restored(&mut db3, None, 0, true, None, "c", &manifest).unwrap();
+    let epoch = finalize_restored(&mut db3, None, 0, true, &none, None, "c", &manifest).unwrap();
     assert_eq!(epoch.epoch, 2);
     assert_eq!(epoch.device_id.as_deref(), Some(ids3.device_id.as_str()));
+}
+
+/// Khôi phục tại chỗ một bản cũ hơn: số chứng từ đã cấp sau lúc sao lưu không bị cấp lại, thiết bị
+/// đã thu hồi và người dùng đã khoá sau lúc sao lưu vẫn bị thu hồi / khoá.
+#[test]
+fn finalize_restored_carries_sequences_revocations_and_inactive_users() {
+    use pos_core::backup::restore::{
+        current_identity, current_identity_from_file, finalize_restored,
+    };
+    let e = env();
+    // "Bản sao lưu": quầy 1 còn hiệu lực, thu ngân còn hoạt động, HD tới 5, PN tới 9.
+    let (mut db, ids) = seeded_db_at(&e.db_path);
+    let (counter_id, _) = pos_core::testing::add_paired_device(&mut db, "Quầy 1");
+    db.conn()
+        .execute_batch(
+            "INSERT INTO doc_sequences(prefix, next_value) VALUES ('HD', 5), ('PN', 9) \
+             ON CONFLICT(prefix) DO UPDATE SET next_value = excluded.next_value",
+        )
+        .unwrap();
+    let cashier: String = db
+        .conn()
+        .query_row(
+            "SELECT id FROM users WHERE username = 'thu_ngan'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    drop(db);
+    let backup_copy = e.root.join("backup-copy.db");
+    std::fs::copy(&e.db_path, &backup_copy).unwrap();
+
+    // "Hiện tại" (sau lúc sao lưu): HD đã tới 40, quầy 1 bị thu hồi, thu ngân bị khoá.
+    {
+        let db = Db::open(&e.db_path).unwrap();
+        db.conn()
+            .execute_batch(&format!(
+                "UPDATE doc_sequences SET next_value = 40 WHERE prefix = 'HD'; \
+                 UPDATE doc_sequences SET next_value = 3 WHERE prefix = 'PN'; \
+                 UPDATE devices SET revoked_at = '2026-12-01T00:00:00.000Z' \
+                 WHERE id = '{counter_id}'; \
+                 UPDATE users SET active = 0 WHERE id = '{cashier}';"
+            ))
+            .unwrap();
+    }
+    let current = current_identity_from_file(&e.db_path).unwrap();
+    assert!(
+        current
+            .carry
+            .doc_sequences
+            .contains(&("HD".to_string(), 40))
+    );
+    assert_eq!(current.carry.inactive_users, vec![cashier.clone()]);
+
+    let mut restored = Db::open(&backup_copy).unwrap();
+    let manifest = fake_manifest(BackupKind::Manual, "2026-11-30T15:00:00.000Z", &[]);
+    finalize_restored(
+        &mut restored,
+        current.main_device.as_ref(),
+        current.main_epoch,
+        false,
+        &current.carry,
+        Some(&ids.owner_user_id),
+        "posbak-cu.posbak",
+        &manifest,
+    )
+    .unwrap();
+    let conn = restored.conn();
+    let next = |prefix: &str| -> i64 {
+        conn.query_row(
+            "SELECT next_value FROM doc_sequences WHERE prefix = ?1",
+            [prefix],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(next("HD"), 40, "số đã cấp sau lúc sao lưu không bị cấp lại");
+    assert_eq!(next("PN"), 9, "dãy của bản cao hơn thì giữ");
+    let revoked: Option<String> = conn
+        .query_row(
+            "SELECT revoked_at FROM devices WHERE id = ?1",
+            [&counter_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(revoked.as_deref(), Some("2026-12-01T00:00:00.000Z"));
+    let active: i64 = conn
+        .query_row("SELECT active FROM users WHERE id = ?1", [&cashier], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(active, 0);
+    // Máy chính đang chạy vẫn là máy chính, không bị thu hồi.
+    let cur = current_identity(conn, None).unwrap();
+    assert_eq!(cur.main_device.map(|d| d.id), Some(ids.device_id.clone()));
+    assert!(
+        cur.carry
+            .revoked_devices
+            .iter()
+            .all(|(id, _)| id != &ids.device_id)
+    );
+    // Thay đổi đi qua `change_log` (đồng bộ tới quầy / máy dự phòng).
+    assert!(
+        count(
+            conn,
+            &format!(
+                "SELECT COUNT(*) FROM change_log WHERE table_name = 'devices' AND row_id = '{counter_id}'"
+            )
+        ) > 0
+    );
 }

@@ -132,23 +132,49 @@ fn restore_unique_indexes(path: &Path, this_device_id: &str) -> Result<(), CoreE
             "thiết bị này không có trong bản sao",
         ));
     }
-    let indexes: Vec<SavedIndex> = serde_json::from_str(&saved)
-        .map_err(|e| inconsistent(&format!("danh sách chỉ mục hỏng: {e}")))?;
     let tx = conn.transaction()?;
+    recreate_indexes(&tx, &saved)?;
+    tx.commit()?;
+    conn.close().map_err(|(_, e)| CoreError::from(e))?;
+    Ok(())
+}
+
+/// Tạo các chỉ mục trong danh sách đã lưu (`[{name, sql}]`) còn thiếu.
+fn recreate_indexes(conn: &Connection, saved: &str) -> Result<(), CoreError> {
+    let indexes: Vec<SavedIndex> = serde_json::from_str(saved)
+        .map_err(|e| inconsistent(&format!("danh sách chỉ mục hỏng: {e}")))?;
     for ix in &indexes {
-        let exists: i64 = tx.query_row(
+        let exists: i64 = conn.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
             [&ix.name],
             |r| r.get(0),
         )?;
         if exists == 0 {
-            tx.execute_batch(&ix.sql)
+            conn.execute_batch(&ix.sql)
                 .map_err(|e| inconsistent(&format!("chỉ mục {}: {e}", ix.name)))?;
         }
     }
-    tx.commit()?;
-    conn.close().map_err(|(_, e)| CoreError::from(e))?;
     Ok(())
+}
+
+/// CSDL đang mở là bản sao (bản sao lưu chụp từ bản sao, vd. `pre_promote`): tạo lại chỉ mục
+/// UNIQUE đã gỡ lúc cài ảnh chụp và xoá `replica_state` / `replica_peers`, trên `conn` (người gọi
+/// lo giao dịch). Trigger `change_log` do `Db::open` sinh lại. Trả `false` (không đổi gì) khi
+/// không phải bản sao.
+pub(crate) fn unreplica(conn: &Connection) -> Result<bool, CoreError> {
+    let saved: Option<String> = conn
+        .query_row(
+            "SELECT unique_indexes_json FROM replica_state WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(saved) = saved else {
+        return Ok(false);
+    };
+    recreate_indexes(conn, &saved)?;
+    conn.execute_batch("DELETE FROM replica_state; DELETE FROM replica_peers;")?;
+    Ok(true)
 }
 
 /// Nâng bản sao ở `replica_db` thành CSDL máy chính, tại chỗ:

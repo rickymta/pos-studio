@@ -17,6 +17,9 @@ use crate::db::{Db, supported_schema_version};
 use crate::error::CoreError;
 use crate::store::{MainEpoch, main_epoch, set_main_epoch};
 
+/// Khoảng nhảy số chứng từ khi khôi phục một bản chụp từ bản sao (như khi nâng, V11).
+pub const REPLICA_SEQ_GAP: i64 = 100;
+
 /// Thiết bị máy chính đang chạy (đọc từ CSDL hiện tại), để giữ vai trò máy chính và token của
 /// nó trong CSDL đã khôi phục.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +30,17 @@ pub struct MainDevice {
     pub created_at: String,
 }
 
+/// Những gì của CSDL hiện tại phải mang sang bản đã khôi phục (khôi phục tại chỗ một bản cũ hơn).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CarryOver {
+    /// `(tiền tố, số kế tiếp)` của dãy số chứng từ: số đã in sau lúc sao lưu không được cấp lại.
+    pub doc_sequences: Vec<(String, i64)>,
+    /// `(id, lúc)` thiết bị đã thu hồi / xoá: thu hồi chỉ một chiều.
+    pub revoked_devices: Vec<(String, String)>,
+    /// Người dùng đã khoá / xoá: trong bản đã khôi phục bị khoá (`active = 0`).
+    pub inactive_users: Vec<String>,
+}
+
 /// Danh tính của CSDL hiện tại (trước khi khôi phục).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CurrentIdentity {
@@ -35,6 +49,8 @@ pub struct CurrentIdentity {
     pub main_epoch: i64,
     /// Thiết bị máy chính đang chạy; `None` khi chưa thiết lập.
     pub main_device: Option<MainDevice>,
+    /// Rỗng khi chưa thiết lập.
+    pub carry: CarryOver,
 }
 
 /// CSDL đã giải nén và kiểm, chờ thay vào chỗ `pos.db`.
@@ -96,6 +112,36 @@ pub fn current_identity(
         store_id: Some(store_id),
         main_epoch: epoch.epoch,
         main_device,
+        carry: carry_over(conn)?,
+    })
+}
+
+fn carry_over(conn: &Connection) -> Result<CarryOver, CoreError> {
+    let doc_sequences = {
+        let mut stmt =
+            conn.prepare("SELECT prefix, next_value FROM doc_sequences ORDER BY prefix")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?
+    };
+    let revoked_devices = {
+        let mut stmt = conn.prepare(
+            "SELECT id, COALESCE(revoked_at, deleted_at) FROM devices \
+             WHERE revoked_at IS NOT NULL OR deleted_at IS NOT NULL ORDER BY id",
+        )?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?
+    };
+    let inactive_users = {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM users WHERE active = 0 OR deleted_at IS NOT NULL ORDER BY id",
+        )?;
+        stmt.query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?
+    };
+    Ok(CarryOver {
+        doc_sequences,
+        revoked_devices,
+        inactive_users,
     })
 }
 
@@ -177,12 +223,21 @@ pub fn prepare_restore(
 /// - `this_main` (máy chính đang chạy): dòng của nó thành `main` với token hiện tại (thêm dòng
 ///   nếu bản chưa có), các dòng `main` khác thành `counter` + thu hồi; `None` (khôi phục lúc
 ///   chưa thiết lập) giữ nguyên máy chính của bản;
+/// - `carry` (CSDL hiện tại, khôi phục tại chỗ): dãy số chứng từ = max(hiện tại, của bản) — số
+///   đã in sau lúc sao lưu không bị cấp lại; thiết bị đã thu hồi vẫn bị thu hồi; người dùng đã
+///   khoá vẫn bị khoá;
+/// - bản chụp từ **bản sao** của máy dự phòng (vd. `pre_promote`): tạo lại chỉ mục UNIQUE đã gỡ,
+///   xoá `replica_state` / `replica_peers` (trigger `change_log` đã được `Db::open` sinh lại),
+///   dãy số chứng từ nhảy [`REPLICA_SEQ_GAP`] và dựng lại FTS như khi nâng (bảng cục bộ của bản
+///   sao không theo kịp máy chính);
 /// - audit `backup.restore` (người khôi phục, file, kind, `created_at` của bản).
+#[allow(clippy::too_many_arguments)]
 pub fn finalize_restored(
     db: &mut Db,
     this_main: Option<&MainDevice>,
     epoch_floor: i64,
     bump_epoch: bool,
+    carry: &CarryOver,
     by_user: Option<&str>,
     source: &str,
     manifest: &Manifest,
@@ -190,6 +245,12 @@ pub fn finalize_restored(
     if db.store_id().is_none() {
         return Err(wrong_file("bản sao lưu chưa có cửa hàng"));
     }
+    let was_replica = {
+        let tx = db.conn().unchecked_transaction()?;
+        let was = crate::replica::promote::unreplica(&tx)?;
+        tx.commit()?;
+        was
+    };
     let backup_epoch = main_epoch(db.conn());
     let mut epoch = backup_epoch.epoch.max(epoch_floor);
     if bump_epoch {
@@ -203,11 +264,38 @@ pub fn finalize_restored(
     let source = source.to_string();
     let manifest = manifest.clone();
     let this_main = this_main.cloned();
-    db.write(&actor, move |ctx| {
+    let epoch = db.write(&actor, move |ctx| {
         ctx.tx.execute_batch(
             "DELETE FROM sessions; DELETE FROM pairing_codes; DELETE FROM login_attempts; \
              DELETE FROM device_presence;",
         )?;
+        for (prefix, next) in &carry.doc_sequences {
+            ctx.tx.execute(
+                "INSERT INTO doc_sequences(prefix, next_value) VALUES (?1, ?2) \
+                 ON CONFLICT(prefix) DO UPDATE SET next_value = max(next_value, excluded.next_value)",
+                params![prefix, next],
+            )?;
+        }
+        let this_id = this_main.as_ref().map(|d| d.id.as_str());
+        for (id, at) in &carry.revoked_devices {
+            if Some(id.as_str()) == this_id {
+                continue;
+            }
+            let s = ctx.stamp();
+            ctx.tx.execute(
+                "UPDATE devices SET revoked_at = ?1, updated_at = ?2, row_version = ?3, \
+                 updated_by_device = ?4 WHERE id = ?5 AND revoked_at IS NULL",
+                params![at, s.now, s.row_version, s.device_id, id],
+            )?;
+        }
+        for id in &carry.inactive_users {
+            let s = ctx.stamp();
+            ctx.tx.execute(
+                "UPDATE users SET active = 0, updated_at = ?1, row_version = ?2, \
+                 updated_by_device = ?3 WHERE id = ?4 AND active = 1",
+                params![s.now, s.row_version, s.device_id, id],
+            )?;
+        }
         let s = ctx.stamp();
         ctx.tx.execute(
             "UPDATE db_identity SET generation = lower(hex(randomblob(16))), created_at = ?1 \
@@ -267,8 +355,17 @@ pub fn finalize_restored(
                 "created_at": manifest.created_at,
                 "schema_version": manifest.schema_version,
                 "main_epoch": epoch,
+                "from_replica": was_replica,
             })),
         )?;
         Ok(e)
-    })
+    })?;
+    if was_replica {
+        // Bảng cục bộ (không có `change_log`): dãy số và FTS của bản sao đứng ở lúc chụp ảnh.
+        let tx = db.conn().unchecked_transaction()?;
+        crate::integrity::rebuild_doc_sequences(&tx, REPLICA_SEQ_GAP)?;
+        crate::integrity::rebuild_product_search(&tx)?;
+        tx.commit()?;
+    }
+    Ok(epoch)
 }

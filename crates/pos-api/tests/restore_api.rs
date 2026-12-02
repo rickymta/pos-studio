@@ -337,6 +337,64 @@ async fn restore_replaces_data_and_logs_everyone_out() {
     s.stop().await;
 }
 
+/// Khôi phục tại chỗ một bản cũ hơn: không cấp lại số hoá đơn đã in sau lúc sao lưu, thiết bị
+/// đã thu hồi sau lúc sao lưu vẫn bị thu hồi.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restore_keeps_issued_numbers_and_revocations() {
+    let s = start(SafetyConfig::for_test()).await;
+    let counter = {
+        let db = s.handle.db_for_test();
+        let mut db = db.lock().unwrap();
+        add_paired_device(&mut db, "Quầy 1")
+    };
+    let chu = s.login("chu").await;
+    let item = s.ready_to_sell(&chu).await;
+    let file = s.backup(&chu).await;
+    let mut printed = String::new();
+    for _ in 0..3 {
+        let id = s.sell(&chu, &item).await;
+        let (_, inv) = s
+            .call(Method::GET, &format!("/api/v1/invoices/{id}"), None, &chu)
+            .await;
+        printed = inv["code"].as_str().unwrap().to_string();
+    }
+    let (status, body) = s
+        .call(
+            Method::POST,
+            &format!("/api/v1/devices/{}/revoke", counter.0),
+            None,
+            &chu,
+        )
+        .await;
+    assert!(status.is_success(), "{body}");
+
+    let (status, body) = s.restore(&chu, json!({"file_name": file})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = login_on(&s.router, &counter.1, "chu").await;
+    assert_ne!(
+        status,
+        StatusCode::OK,
+        "thiết bị đã thu hồi đăng nhập lại được: {body}"
+    );
+    let chu = s.login("chu").await;
+    let id = s.sell(&chu, &item).await;
+    let (_, inv) = s
+        .call(Method::GET, &format!("/api/v1/invoices/{id}"), None, &chu)
+        .await;
+    let num = |code: &str| {
+        code.trim_start_matches(|c: char| !c.is_ascii_digit())
+            .parse::<i64>()
+            .unwrap()
+    };
+    let code = inv["code"].as_str().unwrap();
+    assert!(
+        num(code) > num(&printed),
+        "cấp lại số {code} (đã in {printed})"
+    );
+    s.stop().await;
+}
+
 /// RF4: luôn có bản `pre_restore` chứa dữ liệu ngay trước khi khôi phục.
 #[tokio::test]
 async fn restore_keeps_pre_restore_backup() {

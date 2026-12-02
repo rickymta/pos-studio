@@ -142,7 +142,16 @@ fn finalize_copy(
     let (floor, bump) = epoch_rule(current);
     let mut db = Db::open(prepared)?;
     let main: Option<&MainDevice> = current.main_device.as_ref();
-    let epoch = finalize_restored(&mut db, main, floor, bump, by_user, source, manifest)?;
+    let epoch = finalize_restored(
+        &mut db,
+        main,
+        floor,
+        bump,
+        &current.carry,
+        by_user,
+        source,
+        manifest,
+    )?;
     db.close()?;
     Ok(epoch.epoch)
 }
