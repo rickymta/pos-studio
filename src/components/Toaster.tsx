@@ -23,6 +23,15 @@ export function Toaster() {
           }`}
         >
           <Toast.Description className="flex-1">{t.message}</Toast.Description>
+          {t.action && (
+            <Toast.Action
+              altText={t.action.label}
+              onClick={t.action.onClick}
+              className="shrink-0 rounded border border-current px-2 py-0.5 text-sm font-medium hover:bg-white/60"
+            >
+              {t.action.label}
+            </Toast.Action>
+          )}
           <Toast.Close
             aria-label={vi.catalog.common.close}
             className="opacity-60 hover:opacity-100"

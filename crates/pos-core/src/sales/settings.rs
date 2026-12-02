@@ -75,6 +75,8 @@ pub struct ReceiptSettings {
     pub footer: String,
     pub show_barcode: bool,
     pub show_transfer_qr: bool,
+    /// In logo cửa hàng (nếu đã tải lên) ở đầu hoá đơn; mặc định bật.
+    pub show_logo: bool,
 }
 
 impl Default for ReceiptSettings {
@@ -83,6 +85,7 @@ impl Default for ReceiptSettings {
             footer: String::new(),
             show_barcode: true,
             show_transfer_qr: false,
+            show_logo: true,
         }
     }
 }

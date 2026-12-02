@@ -17,7 +17,7 @@ use crate::extract::{ApiJson, ApiQuery, Auth};
 /// Giới hạn thân request của route tải ảnh: 10 MB + 64 KB cho phần bao multipart.
 pub const UPLOAD_BODY_LIMIT: usize = images::MAX_UPLOAD_BYTES + 64 * 1024;
 
-fn multipart_error(e: &MultipartError) -> ApiError {
+pub(crate) fn multipart_error(e: &MultipartError) -> ApiError {
     if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
         CoreError::ImageTooLarge.into()
     } else {

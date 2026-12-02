@@ -247,6 +247,8 @@ impl Modify for SecuritySchemes {
         routes::roles::permissions,
         routes::store::get,
         routes::store::update,
+        routes::store::upload_logo,
+        routes::store::delete_logo,
         routes::industries::list,
         routes::industries::create,
         routes::industries::update,
@@ -660,6 +662,12 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/settings/store",
             get(store::get).patch(store::update),
+        )
+        .route(
+            "/api/v1/store/logo",
+            put(store::upload_logo)
+                .delete(store::delete_logo)
+                .layer(DefaultBodyLimit::max(images::UPLOAD_BODY_LIMIT)),
         )
         .route(
             "/api/v1/industries",

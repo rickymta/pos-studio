@@ -17,6 +17,7 @@ import { CashEntryTable } from './CashEntryTable';
 import { CloseShiftDialog } from './CloseShiftDialog';
 import { diffView, useCurrentShift } from './cashModel';
 import type { CashBook, Shift, ShiftPage as ShiftPageDto } from './cashModel';
+import { ShiftPrintActions } from './ShiftPrintActions';
 
 type OpenShiftRequest = components['schemas']['OpenShiftRequest'];
 
@@ -112,7 +113,9 @@ function OpenShiftForm() {
 
 function CurrentShiftCard({ onDetail }: { onDetail: (id: string) => void }) {
   const current = useCurrentShift();
-  const [closing, setClosing] = useState(false);
+  // Ca đang chốt: giữ riêng để hộp chốt ca (và các nút in phiếu sau khi chốt) không biến mất khi
+  // ca hiện tại về `null`.
+  const [closing, setClosing] = useState<Shift | null>(null);
   const s = current.data;
   return (
     <section className={`${cardCls} space-y-3`} aria-label={t.current}>
@@ -132,16 +135,16 @@ function CurrentShiftCard({ onDetail }: { onDetail: (id: string) => void }) {
           </p>
           <ShiftTotals shift={s} />
           <div className="flex gap-2">
-            <button type="button" className={btnPrimary} onClick={() => setClosing(true)}>
+            <button type="button" className={btnPrimary} onClick={() => setClosing(s)}>
               {t.close}
             </button>
             <button type="button" className={btnSecondary} onClick={() => onDetail(s.id)}>
               {t.viewDetail}
             </button>
           </div>
-          {closing && <CloseShiftDialog shift={s} onClose={() => setClosing(false)} />}
         </>
       )}
+      {closing && <CloseShiftDialog shift={closing} onClose={() => setClosing(null)} />}
     </section>
   );
 }
@@ -212,6 +215,9 @@ function ShiftDetail({ id }: { id: string }) {
             {t.close}
           </button>
         )}
+      </div>
+      <div role="group" aria-label={vi.cash.print.menu} className="flex flex-wrap gap-2">
+        <ShiftPrintActions shiftId={s.id} />
       </div>
       <h3 className="font-medium">{t.cashBook}</h3>
       <ShiftEntries shiftId={s.id} />

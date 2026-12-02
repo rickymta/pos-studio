@@ -1800,6 +1800,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/store/logo': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Tải logo in trên hoá đơn (multipart, field `file`: JPEG / PNG / WebP ≤ 10 MB); máy chính phủ
+     *     nền trắng, đổi xám, thu vừa 576 × 200 và lưu PNG (≤ 64 KB) trong cài đặt `store.logo`.
+     *     Cần quyền `system.settings`.
+     */
+    put: operations['upload_logo'];
+    post?: never;
+    /** Bỏ logo trên hoá đơn; cần quyền `system.settings`. */
+    delete: operations['delete_logo'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/suppliers': {
     parameters: {
       query?: never;
@@ -3321,6 +3343,8 @@ export interface components {
       discount: number;
       footer: string;
       lines: components['schemas']['ReceiptLineDto'][];
+      /** @description Logo cửa hàng (PNG xám, base64) khi đã tải lên và bật in logo; máy in hoà sắc lúc in. */
+      logo?: string | null;
       /** Format: int64 */
       paid_cash: number;
       /** Format: int64 */
@@ -3352,6 +3376,8 @@ export interface components {
       /** @description Dòng chữ cuối hoá đơn, tối đa 200 ký tự. */
       footer: string;
       show_barcode: boolean;
+      /** @description In logo cửa hàng (nếu đã tải lên) ở đầu hoá đơn. Không gửi thì là `true`. */
+      show_logo: boolean;
       show_transfer_qr: boolean;
     };
     /** @enum {string} */
@@ -3897,6 +3923,8 @@ export interface components {
     };
     StoreInfoDto: {
       address: string;
+      /** @description Logo in trên hoá đơn (PNG xám ≤ 576 × 200, base64); `null` khi chưa có. */
+      logo_png?: string | null;
       name: string;
       phone: string;
       store_id: string;
@@ -9656,6 +9684,96 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  upload_logo: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'multipart/form-data': components['schemas']['UploadImageRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['StoreInfoDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  delete_logo: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['StoreInfoDto'];
+        };
+      };
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
         headers: {
           [name: string]: unknown;
         };

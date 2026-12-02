@@ -60,6 +60,7 @@ function sampleReceipt(store?: StoreInfo, receipt?: ReceiptSettings): ReceiptDat
     footer: receipt?.footer ?? '',
     show_barcode: receipt?.show_barcode ?? true,
     transfer_qr: null,
+    logo: (receipt?.show_logo ?? true) ? (store?.logo_png ?? null) : null,
   };
 }
 

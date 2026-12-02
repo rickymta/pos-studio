@@ -59,7 +59,12 @@ function renderSection(initial: PrinterConfig = NONE) {
       <PrinterSettingsSection
         initial={initial}
         store={{ store_id: 's1', name: 'Tạp hoá An', address: 'Q1', phone: '0909' }}
-        receipt={{ footer: 'Cảm ơn quý khách', show_barcode: true, show_transfer_qr: false }}
+        receipt={{
+          footer: 'Cảm ơn quý khách',
+          show_barcode: true,
+          show_transfer_qr: false,
+          show_logo: true,
+        }}
       />
     </ApiProvider>,
   );

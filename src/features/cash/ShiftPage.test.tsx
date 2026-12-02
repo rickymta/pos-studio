@@ -6,6 +6,7 @@ import { ApiProvider } from '@/lib/api/hooks';
 import { useToasts } from '@/lib/toast';
 import { vi as t } from '@/locales/vi';
 import { useSession } from '@/stores/session';
+import type { ShiftSummary } from '@/lib/native';
 import type { Shift } from './cashModel';
 import { ShiftPage } from './ShiftPage';
 
@@ -50,6 +51,36 @@ const CLOSED = shift({
   handed_to_store_fund: 600000,
 });
 
+function summary(sh: Shift): ShiftSummary {
+  return {
+    shift: sh,
+    sales: {
+      invoice_count: 7,
+      gross: 1_250_000,
+      discount: 50_000,
+      sales: 1_200_000,
+      return_count: 1,
+      returns: 30_000,
+      net: 1_170_000,
+    },
+    payments: {
+      cash: 1_000_000,
+      transfer: 120_000,
+      debt: 80_000,
+      refund_cash: 30_000,
+      refund_transfer: 0,
+      refund_debt: 0,
+    },
+    cash_lines: [
+      { kind: 'receipt', method: 'cash', category: 'sale', count: 6, amount: 1_000_000 },
+      { kind: 'payment', method: 'cash', category: 'other_payment', count: 1, amount: 50_000 },
+    ],
+    store_name: 'Tạp hoá An',
+    store_address: '12 Nguyễn Trãi',
+    store_phone: '0909',
+  };
+}
+
 interface Call {
   method: string;
   path: string;
@@ -92,6 +123,7 @@ function fakeApi(opts: { current?: Shift | null } = {}) {
       return Promise.resolve(json(200, closed));
     }
     if (p === '/api/v1/shifts/sh0') return Promise.resolve(json(200, CLOSED));
+    if (p === '/api/v1/shifts/sh0/summary') return Promise.resolve(json(200, summary(CLOSED)));
     if (p === '/api/v1/cash-entries')
       return Promise.resolve(
         json(200, {
@@ -231,6 +263,35 @@ describe('ShiftPage', () => {
     await user.click(within(drawer).getByRole('link', { name: s.invoices }));
     await screen.findByText('invoices page');
     expect(router.state.location.search).toBe('?shift_id=sh0');
+  });
+
+  it('ngăn kéo ca: In A4 dựng ShiftCloseSheet trong print-root (doanh thu, chênh lệch)', async () => {
+    const calls = fakeApi({ current: shift() });
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+    renderAt('/shifts?id=sh0', ['cash.shift']);
+    const user = userEvent.setup();
+    const drawer = await screen.findByRole('dialog');
+    const group = await within(drawer).findByRole('group', { name: t.cash.print.menu });
+    // Trình duyệt: không in nhiệt, chỉ A4 và xem trước.
+    expect(within(group).queryByRole('button', { name: t.cash.print.thermalShort })).toBeNull();
+    await user.click(within(group).getByRole('button', { name: t.cash.print.a4 }));
+    await waitFor(() => expect(print).toHaveBeenCalled());
+    expect(calls.some((c) => c.path === '/api/v1/shifts/sh0/summary')).toBe(true);
+
+    const sheet = within(document.getElementById('print-root')!).getByTestId('shift-close-sheet');
+    const sh = t.cash.sheet;
+    expect(within(sheet).getByText(sh.title)).toBeTruthy();
+    expect(within(sheet).queryByTestId('sheet-provisional')).toBeNull();
+    expect(within(sheet).getByText('Tạp hoá An')).toBeTruthy();
+    const valueOf = (label: string) => within(sheet).getByText(label).nextSibling?.textContent;
+    expect(valueOf(sh.net)).toBe('1.170.000đ');
+    expect(valueOf(sh.diff)).toBe('-10.000đ');
+    expect(valueOf(sh.handed)).toBe('600.000đ');
+    expect(valueOf(sh.returns(1))).toBe('-30.000đ');
+    expect(
+      within(sheet).getByText(`${t.cash.kind.payment} · ${t.cashCategory.other_payment}`),
+    ).toBeTruthy();
+    print.mockRestore();
   });
 
   it('không có cash.shift thì không vào được', () => {

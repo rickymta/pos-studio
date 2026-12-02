@@ -594,6 +594,8 @@ pub struct StoreInfoDto {
     pub name: String,
     pub address: String,
     pub phone: String,
+    /// Logo in trên hoá đơn (PNG xám ≤ 576 × 200, base64); `null` khi chưa có.
+    pub logo_png: Option<String>,
 }
 
 impl From<StoreInfo> for StoreInfoDto {
@@ -603,6 +605,7 @@ impl From<StoreInfo> for StoreInfoDto {
             name: s.name,
             address: s.address,
             phone: s.phone,
+            logo_png: s.logo_png,
         }
     }
 }
@@ -2549,6 +2552,10 @@ pub struct ReceiptSettingsDto {
     pub footer: String,
     pub show_barcode: bool,
     pub show_transfer_qr: bool,
+    /// In logo cửa hàng (nếu đã tải lên) ở đầu hoá đơn. Không gửi thì là `true`.
+    #[serde(default = "default_true")]
+    #[schema(required = true)]
+    pub show_logo: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -2594,6 +2601,7 @@ impl From<SalesSettings> for SalesSettingsDto {
                 footer: s.receipt.footer,
                 show_barcode: s.receipt.show_barcode,
                 show_transfer_qr: s.receipt.show_transfer_qr,
+                show_logo: s.receipt.show_logo,
             },
         }
     }
@@ -2623,6 +2631,7 @@ impl From<SalesSettingsDto> for SalesSettings {
                 footer: s.receipt.footer,
                 show_barcode: s.receipt.show_barcode,
                 show_transfer_qr: s.receipt.show_transfer_qr,
+                show_logo: s.receipt.show_logo,
             },
         }
     }
@@ -3199,6 +3208,8 @@ pub struct ReceiptDto {
     /// Chuỗi VietQR (số tiền = tổng, nội dung = mã HD) khi bật in QR và đã cài VietQR.
     pub transfer_qr: Option<String>,
     pub cancelled: bool,
+    /// Logo cửa hàng (PNG xám, base64) khi đã tải lên và bật in logo; máy in hoà sắc lúc in.
+    pub logo: Option<String>,
 }
 
 impl From<Receipt> for ReceiptDto {
@@ -3224,6 +3235,7 @@ impl From<Receipt> for ReceiptDto {
             show_barcode: r.show_barcode,
             transfer_qr: r.transfer_qr,
             cancelled: r.cancelled,
+            logo: r.logo,
         }
     }
 }

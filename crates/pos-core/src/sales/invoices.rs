@@ -242,6 +242,8 @@ pub struct Receipt {
     /// cài VietQR (S17).
     pub transfer_qr: Option<String>,
     pub cancelled: bool,
+    /// Logo cửa hàng (PNG xám base64) khi đã tải lên và bật `show_logo` (T21).
+    pub logo: Option<String>,
 }
 
 fn has_cost(actor: &Actor) -> bool {
@@ -1259,5 +1261,6 @@ pub fn receipt(db: &Db, actor: &Actor, id: &str) -> Result<Receipt, CoreError> {
         show_barcode: s.receipt.show_barcode,
         transfer_qr,
         cancelled: inv.status == InvoiceStatus::Cancelled,
+        logo: store.logo_png.filter(|_| s.receipt.show_logo),
     })
 }

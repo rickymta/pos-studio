@@ -1,17 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Database } from 'lucide-react';
-import { useState } from 'react';
+import { Database, ImageUp, Trash2 } from 'lucide-react';
+import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { RequirePermission } from '@/app/RequirePermission';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Field } from '@/components/Field';
-import { btnPrimary, inputCls, inputErrCls } from '@/components/styles';
+import { btnPrimary, btnSecondary, inputCls, inputErrCls } from '@/components/styles';
 import type { ProductPage } from '@/features/catalog/productModel';
 import { invalidateImported } from '@/features/import/importModel';
 import type { ImportReport } from '@/features/import/importModel';
 import { ImportSummary } from '@/features/import/ImportSummary';
 import { useActorScope, useRoles } from '@/features/users/rolesModel';
-import { ApiError, errorMessage } from '@/lib/api/errors';
+import { ApiError, errorMessage, reasonMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
 import type { PrinterConfig } from '@/lib/native';
@@ -85,6 +85,120 @@ function StoreForm({ info }: { info: StoreInfo }) {
         {vi.common.save}
       </button>
     </form>
+  );
+}
+
+/**
+ * Logo in trên hoá đơn (T21): tải lên (máy chính chuẩn hoá thành PNG xám ≤ 576 × 200), xem trước
+ * đúng ảnh đã lưu, xoá (hỏi xác nhận). Bật / tắt in logo nằm ở Cài đặt bán hàng (`show_logo`).
+ */
+function LogoSection({ info, showLogo }: { info: StoreInfo; showLogo?: boolean }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const tl = t.logo;
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [confirming, setConfirming] = useState(false);
+  const logo = info.logo_png ?? null;
+
+  function saved(next: StoreInfo, message: string) {
+    qc.setQueryData(['store-settings'], next);
+    toast.success(message);
+  }
+
+  async function upload(file: File) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      saved(await api.upload<StoreInfo>('/api/v1/store/logo', file, 'PUT'), tl.uploaded);
+    } catch (e) {
+      setError(reasonMessage(e));
+    } finally {
+      setBusy(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  }
+
+  async function remove() {
+    setConfirming(false);
+    setBusy(true);
+    setError(undefined);
+    try {
+      saved(await api.del<StoreInfo>('/api/v1/store/logo'), tl.removed);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={cardCls}>
+      <p className="text-slate-600">{tl.desc}</p>
+      <div className="flex min-h-24 items-center justify-center rounded border border-dashed border-slate-300 bg-slate-50 p-3">
+        {logo ? (
+          <img
+            src={`data:image/png;base64,${logo}`}
+            alt={tl.previewAlt}
+            className="max-h-32 max-w-full [image-rendering:pixelated]"
+          />
+        ) : (
+          <span className="text-slate-500">{tl.none}</span>
+        )}
+      </div>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        aria-label={logo ? tl.replace : tl.upload}
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void upload(f);
+        }}
+      />
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => fileRef.current?.click()}
+          className={`${btnPrimary} inline-flex items-center gap-1`}
+        >
+          <ImageUp size={14} />
+          {busy ? tl.uploading : logo ? tl.replace : tl.upload}
+        </button>
+        {logo && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setConfirming(true)}
+            className={`${btnSecondary} inline-flex items-center gap-1 text-red-600`}
+          >
+            <Trash2 size={14} />
+            {tl.remove}
+          </button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="text-red-600">
+          {error}
+        </p>
+      )}
+      <p className="text-slate-500">{tl.hint}</p>
+      <p className={showLogo === false ? 'text-amber-700' : 'text-slate-500'}>
+        {showLogo === false ? tl.showLogoOff : tl.showLogoOn}
+      </p>
+      <ConfirmDialog
+        open={confirming}
+        title={tl.confirmTitle}
+        body={tl.confirmBody}
+        confirmLabel={tl.confirm}
+        danger
+        onConfirm={() => void remove()}
+        onCancel={() => setConfirming(false)}
+      />
+    </div>
   );
 }
 
@@ -263,6 +377,12 @@ function StoreSettingsContent() {
       {q.isPending && <p className="text-slate-500">{vi.catalog.common.loading}</p>}
       {q.isError && <p className="text-red-600">{vi.catalog.common.loadFailed}</p>}
       {q.data && <StoreForm info={q.data} />}
+
+      {q.data && (
+        <Section title={t.logo.title}>
+          <LogoSection info={q.data} showLogo={sales.data?.receipt.show_logo} />
+        </Section>
+      )}
 
       <Section title={t.inventory.title}>
         {inv.isPending && <p className="text-slate-500">{vi.catalog.common.loading}</p>}

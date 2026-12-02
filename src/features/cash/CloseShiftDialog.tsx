@@ -15,6 +15,7 @@ import { toast } from '@/lib/toast';
 import { vi } from '@/locales/vi';
 import { diffView } from './cashModel';
 import type { Shift } from './cashModel';
+import { ShiftPrintActions } from './ShiftPrintActions';
 
 type CloseShiftRequest = components['schemas']['CloseShiftRequest'];
 
@@ -23,6 +24,7 @@ const t = vi.cash.closeDialog;
 /**
  * Chốt ca: gõ tiền đếm được thì chênh lệch so với tiền phải có hiện ngay (đỏ thiếu, xanh thừa);
  * số tiền nộp về quỹ cửa hàng từ 0 tới tiền đếm được. Máy chính tính lại tiền phải có lúc chốt.
+ * Chốt xong hộp vẫn mở với các nút in phiếu chốt ca (nhiệt / A4 / xem trước) tới khi bấm Đóng.
  */
 export function CloseShiftDialog({
   shift,
@@ -42,6 +44,7 @@ export function CloseShiftDialog({
   const [note, setNote] = useState('');
   const [errors, setErrors] = useState<Partial<Record<string, string>>>({});
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<Shift | null>(null);
   const writeLocked = useWriteLock();
   const diff = diffView(counted - expected);
 
@@ -63,7 +66,9 @@ export function CloseShiftDialog({
       invalidateSales(qc);
       toast.success(t.closed(diffView(s.diff ?? 0).text));
       onClosed?.(s);
-      onClose();
+      // Giữ hộp mở để in phiếu chốt ca (nhiệt / A4).
+      setDone(s);
+      setBusy(false);
     } catch (e) {
       const field =
         e instanceof ApiError && e.code === 'VALIDATION_FAILED'
@@ -75,6 +80,40 @@ export function CloseShiftDialog({
       });
       setBusy(false);
     }
+  }
+
+  if (done) {
+    const d = diffView(done.diff ?? 0);
+    return (
+      <Modal
+        open
+        onClose={onClose}
+        title={t.doneTitle}
+        widthClass="w-[34rem]"
+        footer={
+          <>
+            <ShiftPrintActions shiftId={done.id} primary thermalLabel={vi.cash.print.thermal} />
+            <button type="button" className={btnSecondary} onClick={onClose}>
+              {t.close}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p>{t.done}</p>
+          <p className="flex justify-between">
+            <span className="text-slate-600">{t.diff}</span>
+            <span data-testid="closed-diff" className={`font-semibold ${d.cls}`}>
+              {d.text}
+            </span>
+          </p>
+          <p className="flex justify-between">
+            <span className="text-slate-600">{t.handed}</span>
+            <span className="font-semibold">{formatVnd(done.handed_to_store_fund)}</span>
+          </p>
+        </div>
+      </Modal>
+    );
   }
 
   return (

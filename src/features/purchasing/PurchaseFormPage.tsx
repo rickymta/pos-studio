@@ -1,5 +1,5 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Barcode, Trash2, Undo2 } from 'lucide-react';
+import { ArrowLeft, Barcode, Eye, Printer, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { RequirePermission } from '@/app/RequirePermission';
@@ -7,13 +7,18 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { MilliInput, MoneyInput } from '@/components/NumberInputs';
 import { ProductPicker } from '@/components/ProductPicker';
 import type { PickHit } from '@/components/ProductPicker';
+import { PrintPreviewDialog } from '@/components/print/PrintPreviewDialog';
+import { A4_PAGE_CSS, printDocument } from '@/components/print/PrintRoot';
 import { btnPrimary, btnSecondary, inputCls, inputErrCls } from '@/components/styles';
 import type { Product, SupplierPage } from '@/features/catalog/productModel';
+import { printErrorMessage } from '@/features/pos/printing';
 import { useWriteLock } from '@/hooks/useWriteLock';
 import { ApiError, errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { invalidateInventory } from '@/lib/api/invalidate';
+import type { components } from '@/lib/api/schema';
 import { formatDate, formatQty, formatVnd } from '@/lib/format';
+import { canPrintPage } from '@/lib/native';
 import { toast } from '@/lib/toast';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
@@ -26,6 +31,9 @@ import type {
   UpdatePurchaseLine,
 } from './purchaseModel';
 import { StatusBadge } from './PurchaseListPage';
+import { PurchasePrintSheet } from './PurchasePrintSheet';
+
+type StoreInfo = components['schemas']['StoreInfoDto'];
 
 const t = vi.purchasing.form;
 const SAVE_DELAY_MS = 400;
@@ -143,6 +151,9 @@ function PurchaseFormContent({ id }: { id: string }) {
   const [inflight, setInflight] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<'complete' | 'cancel' | null>(null);
+  const [printBusy, setPrintBusy] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewStore, setPreviewStore] = useState<StoreInfo | null>(null);
   const writeLocked = useWriteLock();
   const pickerRef = useRef<HTMLInputElement>(null);
 
@@ -384,6 +395,43 @@ function PurchaseFormContent({ id }: { id: string }) {
       : supplierItems;
   const th = 'px-2 py-2 text-left font-medium text-slate-600';
 
+  /** Thông tin cửa hàng cho đầu phiếu in (mọi người đăng nhập đều đọc được). */
+  function storeInfo(): Promise<StoreInfo | null> {
+    return qc
+      .fetchQuery({
+        queryKey: ['store-settings'],
+        queryFn: () => api.get<StoreInfo>('/api/v1/settings/store'),
+        staleTime: 60_000,
+      })
+      .catch(() => null);
+  }
+
+  async function printSheet() {
+    if (!o) return;
+    setPrintBusy(true);
+    try {
+      const store = await storeInfo();
+      await printDocument({
+        pageCss: A4_PAGE_CSS,
+        render: () => <PurchasePrintSheet order={o} store={store} />,
+      });
+    } catch (e) {
+      toast.error(vi.print.printFailed(printErrorMessage(e)));
+    } finally {
+      setPrintBusy(false);
+    }
+  }
+
+  async function openPreview() {
+    setPrintBusy(true);
+    try {
+      setPreviewStore(await storeInfo());
+      setPreviewing(true);
+    } finally {
+      setPrintBusy(false);
+    }
+  }
+
   function goReturn() {
     if (!o) return;
     const qs = new URLSearchParams();
@@ -409,6 +457,26 @@ function PurchaseFormContent({ id }: { id: string }) {
           {t.createdBy(o.created_by_name ?? '', formatDate(o.created_at))}
         </span>
         <span className="mr-auto text-slate-400">{isDraft && (saving ? t.saving : t.saved)}</span>
+        {canPrintPage() && (
+          <button
+            type="button"
+            disabled={printBusy || saving}
+            onClick={() => void printSheet()}
+            className={`${btnSecondary} inline-flex items-center gap-1`}
+          >
+            <Printer size={14} />
+            {printBusy ? vi.print.printing : vi.purchasing.print.button}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={printBusy || saving}
+          onClick={() => void openPreview()}
+          className={`${btnSecondary} inline-flex items-center gap-1`}
+        >
+          <Eye size={14} />
+          {vi.purchasing.print.preview}
+        </button>
         {o.status === 'completed' && canLabels && (
           <button
             type="button"
@@ -733,6 +801,16 @@ function PurchaseFormContent({ id }: { id: string }) {
         onConfirm={() => void cancelOrder()}
         onCancel={() => setConfirm(null)}
       />
+      {previewing && (
+        <PrintPreviewDialog
+          name={vi.purchasing.print.sheetName}
+          onClose={() => setPreviewing(false)}
+          onPrint={() => void printSheet()}
+          printing={printBusy}
+        >
+          <PurchasePrintSheet order={o} store={previewStore} />
+        </PrintPreviewDialog>
+      )}
     </div>
   );
 }

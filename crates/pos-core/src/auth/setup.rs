@@ -126,6 +126,7 @@ pub fn setup_store(db: &mut Db, input: SetupInput) -> Result<SetupOutput, CoreEr
                 name: store_name,
                 address: String::new(),
                 phone: String::new(),
+                logo_png: None,
             },
         )?;
 

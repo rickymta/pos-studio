@@ -4,8 +4,9 @@ use std::time::{Duration, Instant};
 
 use image::GrayImage;
 use pos_print::{
-    DRAWER_KICK, Paper, PrintError, PrinterKind, PrinterSetup, ReceiptData, ReceiptLine, Target,
-    escpos_raster, font_has_glyph, print_job, render, render_test_page, render_text_line, send,
+    DRAWER_KICK, Paper, PrintError, PrinterKind, PrinterSetup, ReceiptData, ReceiptLine,
+    ShiftCloseData, Target, escpos_raster, font_has_glyph, print_job, render, render_shift_close,
+    render_test_page, render_text_line, send,
 };
 
 fn line(name: &str) -> ReceiptLine {
@@ -43,6 +44,7 @@ fn receipt(lines: usize) -> ReceiptData {
         show_barcode: true,
         transfer_qr: None,
         cancelled: false,
+        logo: None,
     }
 }
 
@@ -189,6 +191,155 @@ fn barcode_and_qr_increase_height() {
     let t58 = render_test_page(Paper::Mm58);
     assert_eq!(t58.width(), 384);
     assert!(is_binary(&t58));
+}
+
+/// PNG base64: chữ nhật xám chuyển sắc 500 × 150 trên nền trong suốt.
+fn logo_png() -> String {
+    use base64::Engine;
+    let img = image::RgbaImage::from_fn(500, 150, |x, y| {
+        if (20..480).contains(&x) && (20..130).contains(&y) {
+            let v = (x * 255 / 500) as u8;
+            image::Rgba([v, v, v, 255])
+        } else {
+            image::Rgba([0, 0, 0, 0])
+        }
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+}
+
+#[test]
+fn receipt_with_logo_is_taller_and_binary() {
+    for paper in [Paper::Mm58, Paper::Mm80] {
+        let plain = render(&receipt(2), paper);
+        let mut r = receipt(2);
+        r.logo = Some(logo_png());
+        let img = render(&r, paper);
+        assert_eq!(img.width(), paper.dots());
+        assert!(is_binary(&img));
+        // Logo rộng ≤ 0,8 khổ giấy → 500 × 150 thu về 307 × 92 (58 mm) hoặc 460 × 138 (80 mm).
+        let logo_h = match paper {
+            Paper::Mm58 => 92,
+            Paper::Mm80 => 138,
+        };
+        assert_eq!(img.height(), plain.height() + logo_h + 6, "{paper:?}");
+        // Hoà sắc: vùng chuyển sắc có cả đen lẫn trắng, nhiều chấm đen hơn bản không logo.
+        assert!(black_count(&img) > black_count(&plain) + 1000);
+        // Phần trên (vùng logo) có chấm đen, không tràn lề trái / phải 0,1 khổ.
+        let top = image::imageops::crop_imm(&img, 0, 8, img.width(), logo_h).to_image();
+        assert!(black_count(&top) > 0);
+        let edge = paper.dots() / 10 - 1;
+        assert!(
+            top.enumerate_pixels()
+                .all(|(x, _, p)| { p.0[0] == 255 || (x >= edge && x < paper.dots() - edge) })
+        );
+
+        // Logo hỏng → giống hệt không logo, không panic.
+        for broken in ["", "@@@không phải base64", "aGVsbG8gd29ybGQ="] {
+            r.logo = Some(broken.into());
+            assert_eq!(render(&r, paper), plain, "{broken:?}");
+        }
+    }
+    // JSON cũ không có trường logo vẫn đọc được.
+    let mut v = serde_json::to_value(receipt(1)).unwrap();
+    v.as_object_mut().unwrap().remove("logo");
+    let back: ReceiptData = serde_json::from_value(v).unwrap();
+    assert_eq!(back.logo, None);
+}
+
+fn shift_close(closed: bool, diff: i64) -> ShiftCloseData {
+    serde_json::from_value(serde_json::json!({
+        "shift": {
+            "id": "s1", "device_id": "d1", "device_name": "Quầy chính",
+            "opened_by": "u1", "opened_by_name": "Nguyễn Thị Hằng",
+            "opened_at": "2026-11-28T00:30:00.000Z", "opening_cash": 500_000,
+            "closed_by": if closed { serde_json::json!("u1") } else { serde_json::Value::Null },
+            "closed_by_name": if closed { serde_json::json!("Nguyễn Thị Hằng") } else { serde_json::Value::Null },
+            "closed_at": if closed { serde_json::json!("2026-11-28T10:45:00.000Z") } else { serde_json::Value::Null },
+            "expected_cash": if closed { serde_json::json!(3_250_000) } else { serde_json::Value::Null },
+            "counted_cash": if closed { serde_json::json!(3_250_000 + diff) } else { serde_json::Value::Null },
+            "diff": if closed { serde_json::json!(diff) } else { serde_json::Value::Null },
+            "handed_to_store_fund": 0, "note": "Ghi chú: thiếu tiền lẻ",
+            "totals": {
+                "cash_receipts": 2_900_000, "cash_payments": 150_000,
+                "transfer_receipts": 1_200_000, "transfer_payments": 0,
+                "invoice_count": 42, "expected_cash": 3_250_000
+            }
+        },
+        "sales": {
+            "invoice_count": 42, "gross": 4_350_000, "discount": 50_000, "sales": 4_300_000,
+            "return_count": 1, "returns": 100_000, "net": 4_200_000
+        },
+        "payments": {
+            "cash": 2_850_000, "transfer": 1_200_000, "debt": 250_000,
+            "refund_cash": 100_000, "refund_transfer": 0, "refund_debt": 0
+        },
+        "cash_lines": [
+            {"kind": "receipt", "method": "cash", "category": "sale", "count": 30, "amount": 2_850_000},
+            {"kind": "payment", "method": "cash", "category": "danh_muc_moi", "count": 1, "amount": 50_000}
+        ],
+        "store_name": "Tạp hoá Bà Tư",
+        "store_address": "12 Nguyễn Trãi, Quận 1",
+        "store_phone": "0901234567"
+    }))
+    .unwrap()
+}
+
+#[test]
+fn shift_close_renders_both_papers() {
+    for paper in [Paper::Mm58, Paper::Mm80] {
+        let closed = render_shift_close(&shift_close(true, -20_000), paper);
+        assert_eq!(closed.width(), paper.dots());
+        assert!(is_binary(&closed));
+        assert!(closed.height() > 600, "{paper:?}: {}", closed.height());
+        // Ca chưa chốt: thêm "TẠM TÍNH", bớt các dòng đếm / chênh lệch / nộp quỹ / giờ chốt.
+        let open = render_shift_close(&shift_close(false, 0), paper);
+        assert!(is_binary(&open));
+        assert_ne!(open, closed);
+        // Chênh lệch âm in dấu trừ: khác ảnh chênh lệch dương cùng độ lớn.
+        let plus = render_shift_close(&shift_close(true, 20_000), paper);
+        assert_eq!(plus.height(), closed.height());
+        assert_ne!(plus, closed);
+        let b64 = pos_print::shift_close_preview(&shift_close(true, 0), paper).unwrap();
+        assert!(b64.starts_with("iVBORw0KGgo"));
+    }
+    // Mọi chữ tiếng Việt của phiếu có glyph.
+    let texts = [
+        pos_print::labels::SHIFT_TITLE,
+        pos_print::labels::SHIFT_PROVISIONAL,
+        pos_print::labels::SHIFT_DRAWER,
+        pos_print::labels::SHIFT_HANDOVER,
+        pos_print::labels::cash_category_label("sale_return_cancel"),
+        pos_print::labels::cash_category_label("supplier_payment"),
+    ];
+    for t in texts {
+        for c in t.chars().filter(|c| !c.is_whitespace()) {
+            assert!(font_has_glyph(c, true) && font_has_glyph(c, false), "{c:?}");
+        }
+    }
+    assert_eq!(
+        pos_print::labels::cash_category_label("danh_muc_moi"),
+        "danh_muc_moi"
+    );
+    assert_eq!(
+        pos_print::labels::cash_category_label("other_receipt"),
+        "Thu khác"
+    );
+    // Không có máy in → PRINTER_NOT_FOUND.
+    let none = PrinterSetup {
+        kind: PrinterKind::None,
+        address: String::new(),
+        system_name: String::new(),
+        paper: Paper::Mm80,
+        copies: 1,
+    };
+    assert_eq!(
+        pos_print::print_shift_close(&shift_close(true, 0), &none)
+            .unwrap_err()
+            .code(),
+        "PRINTER_NOT_FOUND"
+    );
 }
 
 #[test]

@@ -75,6 +75,7 @@ fn sales_settings_defaults_validation_audit() {
             footer: String::new(),
             show_barcode: true,
             show_transfer_qr: false,
+            show_logo: true,
         }
     );
 
@@ -165,6 +166,7 @@ fn sales_settings_defaults_validation_audit() {
             footer: "Cảm ơn quý khách!".into(),
             show_barcode: false,
             show_transfer_qr: true,
+            show_logo: true,
         },
     };
     let saved = settings::update(&mut db, &owner, new.clone()).unwrap();
@@ -2245,6 +2247,7 @@ fn receipt_has_store_lines_and_optional_qr() {
             footer: "Cảm ơn quý khách!".into(),
             show_barcode: true,
             show_transfer_qr: show,
+            show_logo: true,
         },
         ..SalesSettings::default()
     };

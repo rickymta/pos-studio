@@ -318,4 +318,63 @@ describe('PurchaseFormPage', () => {
       '/purchase-returns/new?supplier=s1&order=po1',
     );
   });
+
+  it('In phiếu A4: không có cột đơn giá khi DTO không có giá (thu_kho không view_cost)', async () => {
+    const p = t.purchasing.print;
+    const strip = (l: Line): Line => {
+      const copy = { ...l };
+      delete copy.unit_price;
+      delete copy.discount;
+      delete copy.line_total;
+      return copy;
+    };
+    const noPrice = {
+      ...order([strip(coca), strip({ ...milk, lot_no: 'L01', expiry_date: '2027-03-01' })], {
+        status: 'completed',
+        completed_at: '2026-11-26T09:00:00.000Z',
+      }),
+    } as Record<string, unknown>;
+    for (const k of ['subtotal', 'discount', 'total', 'paid', 'debt']) delete noPrice[k];
+    fakeApi(noPrice as ReturnType<typeof order>, {
+      'GET /api/v1/settings/store': () =>
+        json(200, { store_id: 'st', name: 'Tạp hoá An', address: 'Q1', phone: '0909' }),
+    });
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+    renderPage(['purchase.create', 'product.view']);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: p.button }));
+    await waitFor(() => expect(print).toHaveBeenCalled());
+
+    const root = document.getElementById('print-root')!;
+    const sheet = within(root).getByTestId('purchase-sheet');
+    expect(within(sheet).getByText(p.title)).toBeTruthy();
+    expect(within(sheet).getByText('Tạp hoá An')).toBeTruthy();
+    expect(within(sheet).getByText(`${p.supplier}: NCC Một`)).toBeTruthy();
+    expect(within(sheet).getByText('Coca lon')).toBeTruthy();
+    expect(within(sheet).getByText('L01 · 01/03/2027')).toBeTruthy();
+    const headers = within(sheet)
+      .getAllByRole('columnheader')
+      .map((h) => h.textContent);
+    expect(headers).toEqual([p.index, p.product, p.unit, p.qty, p.lot]);
+    expect(within(sheet).queryByText(p.unitPrice)).toBeNull();
+    expect(within(sheet).queryByText(p.debt)).toBeNull();
+    print.mockRestore();
+  });
+
+  it('Xem trước phiếu nhập có giá: cột đơn giá, thành tiền và còn nợ', async () => {
+    const p = t.purchasing.print;
+    fakeApi(order([coca, milk], { paid: 18000, debt: 50000 }), {
+      'GET /api/v1/settings/store': () =>
+        json(200, { store_id: 'st', name: 'Tạp hoá An', address: '', phone: '' }),
+    });
+    renderPage();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: p.preview }));
+    const dialog = await screen.findByRole('dialog');
+    const sheet = within(dialog).getByTestId('purchase-sheet');
+    expect(within(sheet).getByText(p.draft)).toBeTruthy();
+    expect(within(sheet).getByText(p.unitPrice)).toBeTruthy();
+    expect(within(sheet).getByText('60.000đ')).toBeTruthy();
+    expect(within(sheet).getByText(p.debt).nextSibling?.textContent).toBe('50.000đ');
+  });
 });

@@ -8809,6 +8809,130 @@
         ]
       }
     },
+    "/api/v1/store/logo": {
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Tải logo in trên hoá đơn (multipart, field `file`: JPEG / PNG / WebP ≤ 10 MB); máy chính phủ\nnền trắng, đổi xám, thu vừa 576 × 200 và lưu PNG (≤ 64 KB) trong cài đặt `store.logo`.\nCần quyền `system.settings`.",
+        "operationId": "upload_logo",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadImageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreInfoDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Bỏ logo trên hoá đơn; cần quyền `system.settings`.",
+        "operationId": "delete_logo",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreInfoDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/suppliers": {
       "get": {
         "tags": [
@@ -13663,6 +13787,13 @@
               "$ref": "#/components/schemas/ReceiptLineDto"
             }
           },
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Logo cửa hàng (PNG xám, base64) khi đã tải lên và bật in logo; máy in hoà sắc lúc in."
+          },
           "paid_cash": {
             "type": "integer",
             "format": "int64"
@@ -13740,7 +13871,8 @@
         "required": [
           "footer",
           "show_barcode",
-          "show_transfer_qr"
+          "show_transfer_qr",
+          "show_logo"
         ],
         "properties": {
           "footer": {
@@ -13749,6 +13881,10 @@
           },
           "show_barcode": {
             "type": "boolean"
+          },
+          "show_logo": {
+            "type": "boolean",
+            "description": "In logo cửa hàng (nếu đã tải lên) ở đầu hoá đơn. Không gửi thì là `true`."
           },
           "show_transfer_qr": {
             "type": "boolean"
@@ -15330,6 +15466,13 @@
         "properties": {
           "address": {
             "type": "string"
+          },
+          "logo_png": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Logo in trên hoá đơn (PNG xám ≤ 576 × 200, base64); `null` khi chưa có."
           },
           "name": {
             "type": "string"

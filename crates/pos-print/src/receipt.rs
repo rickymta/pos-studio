@@ -8,6 +8,7 @@ use crate::barcode::code128_modules;
 use crate::font::Style;
 use crate::labels;
 use crate::layout::{Align, Canvas};
+use crate::logo::logo_bitmap;
 use crate::qr::qr_modules;
 
 /// Khổ giấy in nhiệt (203 dpi).
@@ -27,8 +28,13 @@ impl Paper {
         }
     }
 
+    /// Bề rộng tối đa của logo: 0,8 × khổ giấy (307 / 460 chấm).
+    pub(crate) fn logo_max_width(self) -> u32 {
+        self.dots() * 4 / 5
+    }
+
     /// Cỡ chữ thường (chấm).
-    fn body_px(self) -> f32 {
+    pub(crate) fn body_px(self) -> f32 {
         match self {
             Paper::Mm58 => 22.0,
             Paper::Mm80 => 26.0,
@@ -89,6 +95,9 @@ pub struct ReceiptData {
     /// Chuỗi VietQR; có thì in mã QR chuyển khoản.
     pub transfer_qr: Option<String>,
     pub cancelled: bool,
+    /// Logo cửa hàng (PNG base64); có thì in giữa, trên tên cửa hàng. Hỏng thì bỏ qua.
+    #[serde(default)]
+    pub logo: Option<String>,
 }
 
 /// `1234567` → `1.234.567`.
@@ -120,22 +129,22 @@ pub(crate) fn qty(qty_milli: i64) -> String {
 }
 
 /// Dấu thời gian UTC ISO → `dd/mm/yyyy HH:MM` theo giờ máy; đọc không được thì in nguyên văn.
-fn local_time(iso: &str) -> String {
+pub(crate) fn local_time(iso: &str) -> String {
     DateTime::parse_from_rfc3339(iso)
         .map(|t| t.with_timezone(&Local).format("%d/%m/%Y %H:%M").to_string())
         .unwrap_or_else(|_| iso.to_string())
 }
 
-struct Styles {
-    body: Style,
-    bold: Style,
-    small: Style,
-    title: Style,
-    big: Style,
+pub(crate) struct Styles {
+    pub body: Style,
+    pub bold: Style,
+    pub small: Style,
+    pub title: Style,
+    pub big: Style,
 }
 
 impl Styles {
-    fn for_paper(paper: Paper) -> Styles {
+    pub(crate) fn for_paper(paper: Paper) -> Styles {
         let px = paper.body_px();
         Styles {
             body: Style { px, bold: false },
@@ -156,7 +165,7 @@ impl Styles {
     }
 }
 
-const MARGIN: u32 = 8;
+pub(crate) const MARGIN: u32 = 8;
 
 /// Code128 (module 2 chấm, thu về 1 chấm nếu quá rộng, cao 60 chấm) căn giữa, kèm mã bên dưới.
 fn barcode(c: &mut Canvas, st: &Styles, code: &str) {
@@ -191,14 +200,23 @@ fn qr(c: &mut Canvas, st: &Styles, data: &str, module: u32, caption: &str) {
 
 /// Dựng hoá đơn thành ảnh 1-bit (chỉ hai mức 0 / 255) rộng `paper.dots()` chấm.
 ///
-/// Thứ tự: tên cửa hàng (đậm, ×1,3, căn giữa), địa chỉ, điện thoại, tiêu đề, "ĐÃ HUỶ" nếu đã
-/// huỷ, số / ngày / thu ngân / khách; từng dòng hàng (tên xuống dòng theo bề rộng, rồi
-/// "SL đơn vị × đơn giá" bên trái và thành tiền bên phải); phần tổng; mã vạch Code128 của mã hoá
-/// đơn; QR chuyển khoản; lời chào cuối. Chữ được chuẩn hoá NFC trước khi vẽ.
+/// Thứ tự: logo (nếu có, rộng ≤ 0,8 khổ giấy, hoà sắc), tên cửa hàng (đậm, ×1,3, căn giữa), địa
+/// chỉ, điện thoại, tiêu đề, "ĐÃ HUỶ" nếu đã huỷ, số / ngày / thu ngân / khách; từng dòng hàng
+/// (tên xuống dòng theo bề rộng, rồi "SL đơn vị × đơn giá" bên trái và thành tiền bên phải);
+/// phần tổng; mã vạch Code128 của mã hoá đơn; QR chuyển khoản; lời chào cuối. Chữ được chuẩn hoá
+/// NFC trước khi vẽ.
 pub fn render(r: &ReceiptData, paper: Paper) -> GrayImage {
     let st = Styles::for_paper(paper);
     let mut c = Canvas::new(paper.dots(), MARGIN);
     c.gap(8);
+    if let Some(logo) = r
+        .logo
+        .as_deref()
+        .and_then(|b64| logo_bitmap(b64, paper.logo_max_width()))
+    {
+        c.image(&logo);
+        c.gap(6);
+    }
     c.text(st.title, &r.store_name, Align::Center);
     if !r.store_address.trim().is_empty() {
         c.text(st.small, &r.store_address, Align::Center);

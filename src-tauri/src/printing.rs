@@ -2,7 +2,7 @@
 //! mạng, spooler đều chặn). Lỗi trả về là mã `PRINTER_UNREACHABLE`, `PRINTER_NOT_FOUND` hoặc
 //! `PRINT_FAILED`.
 
-use pos_print::{Paper, PrintError, PrinterSetup, ReceiptData};
+use pos_print::{Paper, PrintError, PrinterSetup, ReceiptData, ShiftCloseData};
 
 /// Cấu hình máy in giao diện đọc từ `GET /settings/printer` rồi truyền nguyên vào lệnh.
 pub type PrinterConfigArg = PrinterSetup;
@@ -50,6 +50,21 @@ pub async fn list_printers() -> Vec<String> {
 #[tauri::command]
 pub async fn receipt_preview(receipt: ReceiptData, paper: Paper) -> Result<String, String> {
     blocking(move || pos_print::receipt_preview(&receipt, paper)).await
+}
+
+/// In một bản phiếu chốt ca; `summary` là JSON của `GET /shifts/{id}/summary`.
+#[tauri::command]
+pub async fn print_shift_close(
+    summary: ShiftCloseData,
+    config: PrinterConfigArg,
+) -> Result<(), String> {
+    blocking(move || pos_print::print_shift_close(&summary, &config)).await
+}
+
+/// Ảnh xem trước phiếu chốt ca, PNG base64.
+#[tauri::command]
+pub async fn shift_close_preview(summary: ShiftCloseData, paper: Paper) -> Result<String, String> {
+    blocking(move || pos_print::shift_close_preview(&summary, paper)).await
 }
 
 /// Mở hộp thoại in của hệ điều hành cho trang đang hiện (tem mã vạch, phiếu A4; T17):

@@ -266,6 +266,19 @@ export function receiptPreview(receipt: ReceiptData, paper: Paper): Promise<stri
   return printCommand<string>('receipt_preview', { receipt, paper });
 }
 
+/** JSON của `GET /shifts/{id}/summary`, truyền nguyên vào lệnh in phiếu chốt ca. */
+export type ShiftSummary = components['schemas']['ShiftSummaryDto'];
+
+/** In một bản phiếu chốt ca nhiệt (không mở ngăn kéo). */
+export function printShiftClose(summary: ShiftSummary, config: PrinterConfig): Promise<void> {
+  return printCommand<void>('print_shift_close', { summary, config });
+}
+
+/** Ảnh xem trước phiếu chốt ca nhiệt, PNG base64. */
+export function shiftClosePreview(summary: ShiftSummary, paper: Paper): Promise<string> {
+  return printCommand<string>('shift_close_preview', { summary, paper });
+}
+
 // ===== In trang qua hộp thoại in của hệ điều hành (tem, phiếu A4) =====
 
 /** Có hộp thoại in trang không: trình duyệt và vỏ desktop; điện thoại thì không (A1). */

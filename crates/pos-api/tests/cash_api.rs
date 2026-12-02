@@ -194,3 +194,71 @@ async fn shift_and_cash_book_over_http() {
     assert_eq!(status, StatusCode::OK, "{one}");
     assert_eq!(one["handed_to_store_fund"], 600000);
 }
+
+/// JSON của `GET /shifts/{id}/summary` (ca còn mở và đã chốt, có phiếu quỹ) đọc thẳng được thành
+/// `pos_print::ShiftCloseData` và ghi ra lại đúng JSON; phiếu in được ở cả hai khổ.
+#[tokio::test]
+async fn shift_summary_json_reads_into_shift_close_data() {
+    let app = TestApp::new();
+    let chu = app.login("chu").await;
+    let ngan = app.login("thu_ngan").await;
+    let (status, shift) = app
+        .call(
+            Method::POST,
+            "/api/v1/shifts",
+            Some(json!({"opening_cash": 500000, "note": "Ca sáng"})),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{shift}");
+    let id = shift["id"].as_str().unwrap().to_string();
+    for (kind, amount) in [("receipt", 200000), ("payment", 50000)] {
+        let (status, body) = app
+            .call(
+                Method::POST,
+                "/api/v1/cash-entries",
+                Some(json!({"kind": kind, "method": "cash", "amount": amount,
+                            "source": "shift", "note": "Phiếu thử"})),
+                Some(&chu),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let path = format!("/api/v1/shifts/{id}/summary");
+
+    let check = |summary: &serde_json::Value| {
+        let data: pos_print::ShiftCloseData =
+            serde_json::from_value(summary.clone()).expect("ShiftCloseData");
+        assert_eq!(&serde_json::to_value(&data).unwrap(), summary);
+        for paper in [pos_print::Paper::Mm58, pos_print::Paper::Mm80] {
+            let img = pos_print::render_shift_close(&data, paper);
+            assert_eq!(img.width(), paper.dots());
+        }
+        data
+    };
+
+    let (status, open) = app.call(Method::GET, &path, None, Some(&ngan)).await;
+    assert_eq!(status, StatusCode::OK, "{open}");
+    let data = check(&open);
+    assert!(!data.closed());
+    assert_eq!(data.cash_lines.len(), 2, "{open}");
+    assert_eq!(data.shift.totals.expected_cash, 650000);
+
+    let (status, _) = app
+        .call(
+            Method::POST,
+            &format!("/api/v1/shifts/{id}/close"),
+            Some(json!({"counted_cash": 640000, "handed_to_store_fund": 600000})),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, closed) = app.call(Method::GET, &path, None, Some(&ngan)).await;
+    assert_eq!(status, StatusCode::OK, "{closed}");
+    let data = check(&closed);
+    assert!(data.closed());
+    assert_eq!(data.shift.diff, Some(-10000));
+    assert_eq!(data.shift.handed_to_store_fund, 600000);
+    // Phiếu nộp quỹ lúc chốt không nằm trong các dòng quỹ của ca.
+    assert_eq!(data.cash_lines.len(), 2, "{closed}");
+}

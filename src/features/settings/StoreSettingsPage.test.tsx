@@ -44,21 +44,41 @@ interface Call {
   path: string;
   query: Record<string, string>;
   body?: string;
+  file?: File;
 }
+
+const LOGO =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAG7buVgAAAABJRU5ErkJggg==';
 
 function fakeApi({ hasProducts = false } = {}) {
   const calls: Call[] = [];
   let inventory = { expiry_warning_days: 30, block_expired_sale: true };
+  const store = {
+    store_id: 's1',
+    name: 'Tạp hoá An',
+    address: '',
+    phone: '',
+    logo_png: null as string | null,
+  };
   const fn = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const method = init?.method ?? 'GET';
     const body = typeof init?.body === 'string' ? init.body : undefined;
-    calls.push({ method, path: url.pathname, query: Object.fromEntries(url.searchParams), body });
+    const file = init?.body instanceof FormData ? (init.body.get('file') as File) : undefined;
+    calls.push({
+      method,
+      path: url.pathname,
+      query: Object.fromEntries(url.searchParams),
+      body,
+      file,
+    });
     switch (url.pathname) {
       case '/api/v1/settings/store':
-        return Promise.resolve(
-          json(200, { store_id: 's1', name: 'Tạp hoá An', address: '', phone: '' }),
-        );
+        return Promise.resolve(json(200, store));
+      case '/api/v1/store/logo':
+        // Máy chính chuẩn hoá ảnh thành PNG xám; ở đây trả ảnh 1×1 cố định.
+        store.logo_png = method === 'PUT' ? LOGO : null;
+        return Promise.resolve(json(200, store));
       case '/api/v1/settings/inventory':
         if (method === 'PUT') inventory = JSON.parse(body!) as typeof inventory;
         return Promise.resolve(json(200, inventory));
@@ -74,7 +94,7 @@ function fakeApi({ hasProducts = false } = {}) {
               value_decimals: 3,
             },
             vietqr: null,
-            receipt: { footer: '', show_barcode: true, show_transfer_qr: false },
+            receipt: { footer: '', show_barcode: true, show_transfer_qr: false, show_logo: true },
           }),
         );
       case '/api/v1/settings/printer':
@@ -186,6 +206,35 @@ describe('StoreSettingsPage', () => {
     expect(await screen.findByRole('form', { name: s.printer.title })).toBeTruthy();
     expect(calls.some((c) => c.path === '/api/v1/settings/sales')).toBe(true);
     expect(calls.some((c) => c.path === '/api/v1/settings/printer')).toBe(true);
+  });
+
+  it('tải logo → xem trước data URL; Xoá logo hỏi xác nhận rồi gọi DELETE', async () => {
+    const calls = fakeApi();
+    renderPage('r-mgr');
+    const user = userEvent.setup();
+    const l = s.logo;
+    expect(await screen.findByText(l.none)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: l.remove })).toBeNull();
+
+    const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'logo.png', {
+      type: 'image/png',
+    });
+    await user.upload(screen.getByLabelText(l.upload), png);
+    const img = await screen.findByRole('img', { name: l.previewAlt });
+    expect(img.getAttribute('src')).toBe(`data:image/png;base64,${LOGO}`);
+    const put = calls.find((c) => c.path === '/api/v1/store/logo');
+    expect(put?.method).toBe('PUT');
+    expect(put?.file?.name).toBe('logo.png');
+    expect(useToasts.getState().items.map((i) => i.message)).toContain(l.uploaded);
+    expect(screen.getByRole('button', { name: l.replace })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: l.remove }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: l.confirm }));
+    await screen.findByText(l.none);
+    expect(calls.find((c) => c.method === 'DELETE')?.path).toBe('/api/v1/store/logo');
+    expect(screen.queryByRole('img', { name: l.previewAlt })).toBeNull();
   });
 
   it('không có system.settings thì không thấy trang cài đặt', () => {

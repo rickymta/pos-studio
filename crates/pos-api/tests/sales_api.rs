@@ -82,6 +82,8 @@ async fn sales_settings_endpoints() {
     // Không gửi `internal_prefix` (client cũ): giữ mặc định `29`.
     let mut expected = settings_body(4);
     expected["internal_prefix"] = json!("29");
+    // Không gửi `show_logo` (client cũ): mặc định bật.
+    expected["receipt"]["show_logo"] = json!(true);
     assert_eq!(body, expected);
     let (_, body) = app
         .call(Method::GET, "/api/v1/settings/sales", None, Some(&ngan))
@@ -166,13 +168,120 @@ fn receipt_dto_roundtrips_into_print_data() {
         show_barcode: true,
         transfer_qr: Some("000201".into()),
         cancelled: true,
+        logo: Some("iVBORw0KGgo=".into()),
     };
     let json = serde_json::to_value(pos_api::dto::ReceiptDto::from(receipt)).unwrap();
     let data: pos_print::ReceiptData = serde_json::from_value(json.clone()).unwrap();
     assert_eq!(data.customer_name.as_deref(), Some("Chị Hằng"));
     assert_eq!(data.lines[0].discount, 1_000);
     assert!(data.cancelled);
+    assert_eq!(data.logo.as_deref(), Some("iVBORw0KGgo="));
     assert_eq!(serde_json::to_value(&data).unwrap(), json);
+}
+
+/// PNG 300 × 100 đen trên nền trong suốt.
+fn logo_png() -> Vec<u8> {
+    let img = image::RgbaImage::from_fn(300, 100, |x, _| {
+        image::Rgba([0, 0, 0, if x < 150 { 255 } else { 0 }])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+/// `GET /invoices/{id}/receipt` mang logo (khi có logo và bật `show_logo`); JSON đọc thẳng
+/// thành `pos_print::ReceiptData`, ghi ra lại đúng JSON, và hoá đơn in ra cao hơn.
+#[tokio::test]
+async fn receipt_json_with_logo_reads_into_receipt_data() {
+    let app = TestApp::new();
+    let chu = app.login("chu").await;
+    let ngan = app.login("thu_ngan").await;
+    let (status, p) = app
+        .call(
+            Method::POST,
+            "/api/v1/products",
+            Some(product_body("Nước suối", "8930000000011", true)),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    let product_id = p["id"].as_str().unwrap().to_string();
+    let unit_id = p["units"][0]["id"].as_str().unwrap().to_string();
+    {
+        let mut db = app.db.lock().unwrap();
+        let system = pos_core::auth::Actor::system(app.ids.device_id.clone());
+        pos_core::testing::post_for_test(
+            &mut db,
+            &system,
+            pos_core::inventory::ledger::Movement {
+                product_id: &product_id,
+                lot: pos_core::inventory::ledger::LotRef::None,
+                qty_delta_milli: 24_000,
+                kind: pos_core::inventory::ledger::MovementKind::Opening,
+                ref_type: "test",
+                ref_id: "opening",
+                ref_line_id: None,
+                amount: Some(168_000),
+            },
+        );
+        let owner = pos_core::testing::actor_for(&db, &app.ids.owner_user_id);
+        pos_core::store::set_logo(&mut db, &owner, &logo_png()).unwrap();
+    }
+    let (status, _) = app
+        .call(
+            Method::POST,
+            "/api/v1/shifts",
+            Some(json!({"opening_cash": 0})),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, inv) = app
+        .call(
+            Method::POST,
+            "/api/v1/invoices",
+            Some(json!({
+                "id": pos_core::ids::new_id(),
+                "lines": [{"product_id": product_id, "unit_id": unit_id, "qty_milli": 1_000}],
+                "paid_cash": 10_000,
+                "paid_transfer": 0,
+            })),
+            Some(&ngan),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{inv}");
+    let path = format!("/api/v1/invoices/{}/receipt", inv["id"].as_str().unwrap());
+
+    let (status, r) = app.call(Method::GET, &path, None, Some(&ngan)).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert!(
+        r["logo"].as_str().unwrap().starts_with("iVBORw0KGgo"),
+        "{r}"
+    );
+    let data: pos_print::ReceiptData = serde_json::from_value(r.clone()).expect("ReceiptData");
+    assert_eq!(serde_json::to_value(&data).unwrap(), r);
+    let without_logo = pos_print::ReceiptData {
+        logo: None,
+        ..data.clone()
+    };
+    assert!(
+        pos_print::render(&data, pos_print::Paper::Mm80).height()
+            > pos_print::render(&without_logo, pos_print::Paper::Mm80).height()
+    );
+
+    // Tắt `show_logo` → không còn logo.
+    let (_, mut s) = app
+        .call(Method::GET, "/api/v1/settings/sales", None, Some(&chu))
+        .await;
+    assert_eq!(s["receipt"]["show_logo"], true);
+    s["receipt"]["show_logo"] = json!(false);
+    let (status, body) = app
+        .call(Method::PUT, "/api/v1/settings/sales", Some(s), Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["receipt"]["show_logo"], false);
+    let (_, r) = app.call(Method::GET, &path, None, Some(&ngan)).await;
+    assert_eq!(r["logo"], serde_json::Value::Null);
 }
 
 async fn error_json(e: CoreError) -> (StatusCode, serde_json::Value) {

@@ -151,6 +151,18 @@ impl Canvas {
         }
     }
 
+    /// Ảnh 1-bit (pixel 0 = đen) căn giữa trang; ảnh rộng hơn trang thì phần thừa bị cắt.
+    pub fn image(&mut self, img: &GrayImage) {
+        let w = img.width();
+        let x0 = self.margin + (self.width - 2 * self.margin).saturating_sub(w) / 2;
+        let top = self.grow(img.height());
+        for (x, y, p) in img.enumerate_pixels() {
+            if p.0[0] == 0 {
+                self.set_black(i64::from(x0 + x), i64::from(top + y));
+            }
+        }
+    }
+
     pub fn finish(mut self) -> GrayImage {
         if self.height == 0 {
             self.grow(1);

@@ -309,6 +309,14 @@ export function SalesSettingsSection({ initial }: { initial: SalesSettings }) {
           />
           {t.receipt.showTransferQr}
         </label>
+        <label className="flex cursor-pointer items-center gap-2">
+          <input
+            type="checkbox"
+            checked={form.showLogo}
+            onChange={(e) => set('showLogo', e.target.checked)}
+          />
+          {t.receipt.showLogo}
+        </label>
       </Sub>
 
       <button type="submit" disabled={saving} className={btnPrimary}>

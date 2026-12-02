@@ -19,6 +19,7 @@ export interface SalesForm {
   footer: string;
   showBarcode: boolean;
   showTransferQr: boolean;
+  showLogo: boolean;
 }
 
 /** Field lỗi theo tên field của máy chính (`scale.plu_len`, `vietqr.bank_bin`, …). */
@@ -39,6 +40,7 @@ export function formFromSettings(s: SalesSettings): SalesForm {
     footer: s.receipt.footer,
     showBarcode: s.receipt.show_barcode,
     showTransferQr: s.receipt.show_transfer_qr,
+    showLogo: s.receipt.show_logo,
   };
 }
 
@@ -137,6 +139,7 @@ export function validateSales(
         footer,
         show_barcode: f.showBarcode,
         show_transfer_qr: f.showTransferQr,
+        show_logo: f.showLogo,
       },
     },
   };

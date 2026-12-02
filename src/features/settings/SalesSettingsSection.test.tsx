@@ -22,7 +22,7 @@ const DEFAULTS: SalesSettings = {
   },
   internal_prefix: '29',
   vietqr: null,
-  receipt: { footer: '', show_barcode: true, show_transfer_qr: false },
+  receipt: { footer: '', show_barcode: true, show_transfer_qr: false, show_logo: true },
 };
 
 interface Call {
@@ -117,7 +117,7 @@ describe('SalesSettingsSection', () => {
       scale: { ...DEFAULTS.scale, plu_len: 6 },
       internal_prefix: '29',
       vietqr: { bank_bin: '970436', account_no: '0071000123456', account_name: 'NGUYEN VAN DUC' },
-      receipt: { footer: '', show_barcode: true, show_transfer_qr: true },
+      receipt: { footer: '', show_barcode: true, show_transfer_qr: true, show_logo: true },
     });
     expect(useToasts.getState().items.map((i) => i.message)).toContain(s.saved);
   });

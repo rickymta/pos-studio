@@ -104,6 +104,18 @@ pub struct PreparedImage {
 /// Kiểm tra, giải mã JPEG/PNG/WebP (áp dụng xoay theo EXIF) rồi dựng hai bản JPEG: full và thumb.
 /// Thuần tuý, không đụng DB: gọi ngoài khoá DB vì giải mã/thu nhỏ có thể mất vài giây.
 pub fn prepare(bytes: &[u8]) -> Result<PreparedImage, CoreError> {
+    let img = decode_upload(bytes)?;
+    let full = shrink(img, FULL_MAX_EDGE);
+    let thumb = shrink(full.clone(), THUMB_MAX_EDGE);
+    Ok(PreparedImage {
+        full: encode_jpeg(&full)?,
+        thumb: encode_jpeg(&thumb)?,
+    })
+}
+
+/// Giải mã ảnh tải lên (JPEG / PNG / WebP) với các giới hạn R23 (≤ 10 MB, ≤ 10.000 px mỗi cạnh,
+/// ≤ 40 MP), đã xoay theo EXIF. Dùng chung cho ảnh sản phẩm và logo cửa hàng.
+pub(crate) fn decode_upload(bytes: &[u8]) -> Result<DynamicImage, CoreError> {
     if bytes.len() > MAX_UPLOAD_BYTES {
         return Err(CoreError::ImageTooLarge);
     }
@@ -134,13 +146,7 @@ pub fn prepare(bytes: &[u8]) -> Result<PreparedImage, CoreError> {
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(|_| CoreError::ImageInvalid)?;
     img.apply_orientation(orientation);
-
-    let full = shrink(img, FULL_MAX_EDGE);
-    let thumb = shrink(full.clone(), THUMB_MAX_EDGE);
-    Ok(PreparedImage {
-        full: encode_jpeg(&full)?,
-        thumb: encode_jpeg(&thumb)?,
-    })
+    Ok(img)
 }
 
 /// JPEG có đủ dữ liệu ảnh không: sau tiêu đề quét đầu tiên (SOS) phải gặp marker EOI (`FF D9`).
@@ -188,7 +194,7 @@ fn shrink(img: DynamicImage, max_edge: u32) -> DynamicImage {
 }
 
 /// JPEG không có kênh alpha: ghép ảnh trong suốt lên nền trắng.
-fn flatten_on_white(img: &DynamicImage) -> RgbImage {
+pub(crate) fn flatten_on_white(img: &DynamicImage) -> RgbImage {
     let rgba = img.to_rgba8();
     let mut out = RgbImage::new(rgba.width(), rgba.height());
     for (x, y, p) in rgba.enumerate_pixels() {

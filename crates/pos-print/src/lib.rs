@@ -6,7 +6,9 @@
 //! - [`send`] gửi byte tới máy in qua TCP 9100 hoặc máy in của hệ điều hành.
 //!
 //! Các hàm [`print_receipt`], [`print_test`], [`open_cash_drawer`], [`receipt_preview`] gói
-//! các bước trên để lệnh Tauri chỉ việc gọi.
+//! các bước trên để lệnh Tauri chỉ việc gọi; [`print_shift_close`] / [`shift_close_preview`]
+//! làm tương tự cho phiếu chốt ca ([`ShiftCloseData`], đúng JSON của `ShiftSummaryDto`).
+//! Logo cửa hàng ([`ReceiptData::logo`], PNG base64) được hoà sắc Floyd–Steinberg lúc in.
 //!
 //! # Font
 //!
@@ -30,8 +32,10 @@ mod escpos;
 mod font;
 pub mod labels;
 mod layout;
+mod logo;
 mod qr;
 mod receipt;
+mod shift_close;
 mod transport;
 
 use std::io::Cursor;
@@ -43,6 +47,10 @@ pub use barcode::{code128_modules, ean8_modules, ean13_modules};
 pub use escpos::{DRAWER_KICK, drawer_job, escpos_raster, print_job};
 pub use font::{font_has_glyph, render_text_line};
 pub use receipt::{Paper, ReceiptData, ReceiptLine, render, render_test_page};
+pub use shift_close::{
+    ShiftCloseCashLine, ShiftCloseData, ShiftCloseInfo, ShiftClosePayments, ShiftCloseSales,
+    ShiftCloseTotals, render_shift_close,
+};
 pub use transport::{PrintError, Target, list_system_printers, send};
 
 /// Loại máy in trong cấu hình thiết bị.
@@ -107,6 +115,18 @@ pub fn print_test(setup: &PrinterSetup) -> Result<(), PrintError> {
 /// Chỉ mở ngăn kéo đựng tiền (gửi xung qua máy in).
 pub fn open_cash_drawer(setup: &PrinterSetup) -> Result<(), PrintError> {
     send(&setup.target()?, &drawer_job())
+}
+
+/// In một bản phiếu chốt ca (không mở ngăn kéo).
+pub fn print_shift_close(d: &ShiftCloseData, setup: &PrinterSetup) -> Result<(), PrintError> {
+    let target = setup.target()?;
+    let img = render_shift_close(d, setup.paper);
+    send(&target, &print_job(&img, 1, false))
+}
+
+/// Ảnh xem trước của phiếu chốt ca: PNG mã hoá base64.
+pub fn shift_close_preview(d: &ShiftCloseData, paper: Paper) -> Result<String, PrintError> {
+    png_base64(&render_shift_close(d, paper))
 }
 
 /// Ảnh xem trước của hoá đơn: PNG mã hoá base64.

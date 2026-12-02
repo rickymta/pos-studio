@@ -8,6 +8,8 @@ import type { Root } from 'react-dom/client';
 import { printPage } from '@/lib/native';
 
 export const PRINT_ROOT_ID = 'print-root';
+/** Phiếu A4 dọc (phiếu chốt ca, phiếu nhập), lề 12 mm: vùng in rộng 186 mm. */
+export const A4_PAGE_CSS = '@page { size: A4 portrait; margin: 12mm; }';
 /** Gỡ vùng in muộn nhất sau từng này kể từ khi lệnh in trả về (vỏ không phát `afterprint`). */
 export const PRINT_CLEANUP_MS = 60_000;
 
