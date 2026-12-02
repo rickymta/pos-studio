@@ -6,19 +6,19 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use pos_api::discovery::DiscoveredServer;
-use pos_api::{BoxError, ServerConfig, ServerHandle};
+use pos_api::{BoxError, GateState, GuardMode, ServeError, ServerConfig, ServerHandle};
 use tauri::Manager;
 
 use crate::credentials::{self, Credentials};
 use crate::device_config::{DeviceConfig, DeviceMode, validate_server_url};
-use crate::{Shell, lock};
+use crate::{ServerError, Shell, lock};
 
 /// Server nhúng đang chạy. Khoá async: `get_connection` giữ nó trong lúc hỏi server nhúng về
 /// token máy chính.
 pub type ServerState = tauri::async_runtime::Mutex<Option<ServerHandle>>;
 
 /// Chờ server cũ dừng êm trước khi mở lại hoặc tắt.
-const RESTART_TIMEOUT: Duration = Duration::from_secs(5);
+pub const RESTART_TIMEOUT: Duration = Duration::from_secs(5);
 /// Chờ khi thoát ứng dụng.
 pub const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 /// Thời gian tìm lại máy chính khi quầy phụ mất kết nối nhiều lần (N12).
@@ -31,14 +31,44 @@ const DISCOVER_MAX_MS: u64 = 10_000;
 
 const DISCOVERY_FAILED: &str = "DISCOVERY_FAILED";
 
+/// Mã lỗi khởi động server nhúng cho giao diện: chặn hai máy chính (`ANOTHER_MAIN_RUNNING`,
+/// `MAIN_SUPERSEDED`), cổng bận (`PORT_IN_USE`), còn lại `SERVER_START_FAILED`.
 fn error_code(e: &BoxError) -> &'static str {
+    if let Some(guard) = e.downcast_ref::<ServeError>() {
+        return guard.code();
+    }
     match e.downcast_ref::<std::io::Error>() {
         Some(io) if io.kind() == std::io::ErrorKind::AddrInUse => "PORT_IN_USE",
         _ => "SERVER_START_FAILED",
     }
 }
 
+/// Mã lỗi kèm địa chỉ máy chính kia (nếu có).
+fn server_error(e: &BoxError) -> ServerError {
+    let url = match e.downcast_ref::<ServeError>() {
+        Some(ServeError::AnotherMainRunning { url }) => Some(url.clone()),
+        Some(ServeError::MainSuperseded { url, .. }) => url.clone(),
+        None => None,
+    };
+    ServerError::new(error_code(e), url)
+}
+
 impl Shell {
+    /// Máy chính đang chạy mà bị máy chính mới thay (kiểm định kỳ, V12): ghi `MAIN_SUPERSEDED`
+    /// (kèm địa chỉ máy mới từ file đánh dấu) để giao diện hiện màn bị thay.
+    pub(crate) async fn note_superseded(&self) {
+        let superseded = self
+            .server
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|h| h.gate_state() == GateState::Superseded);
+        if superseded {
+            let url = pos_api::guard::read_marker(&self.data_dir).map(|m| m.url);
+            *lock(&self.error) = Some(ServerError::new(pos_api::error::MAIN_SUPERSEDED, url));
+        }
+    }
+
     /// Máy chính: bảo đảm token đã lưu là token máy chính còn hiệu lực, mất / sai thì cấp lại
     /// cho đúng thiết bị cũ (N3). Lỗi chỉ ghi log và giữ token đang có.
     pub(crate) async fn refresh_main_credentials(&self) {
@@ -106,8 +136,13 @@ impl Shell {
             advertise: true,
             // Vỏ ứng dụng chỉ dùng danh sách CORS cố định (A21).
             dev_cors_origins: Vec::new(),
-            // Sao lưu hằng ngày / khi chốt ca theo cài đặt (M7).
-            safety: pos_api::SafetyConfig::default(),
+            // Sao lưu hằng ngày / khi chốt ca theo cài đặt; chặn hai máy chính của cùng cửa hàng
+            // qua mDNS lúc khởi động và định kỳ (M7, V12).
+            safety: pos_api::SafetyConfig {
+                guard: GuardMode::Mdns,
+                backup_scheduler: true,
+                ..pos_api::SafetyConfig::default()
+            },
         };
         match pos_api::serve(config).await {
             Ok(handle) => {
@@ -116,7 +151,7 @@ impl Shell {
             }
             Err(e) => {
                 eprintln!("[pos-studio] không khởi động được server nhúng: {e}");
-                *lock(&self.error) = Some(error_code(&e).to_string());
+                *lock(&self.error) = Some(server_error(&e));
             }
         }
     }
@@ -259,6 +294,8 @@ pub async fn rediscover_server(
         .save(&shell.config_dir)
         .map_err(|e| e.to_string())?;
     *lock(&shell.config) = candidate;
+    // `Replicator` nối tới địa chỉ mới.
+    shell.reconcile_standby().await;
     Ok(shell.info())
 }
 
@@ -313,6 +350,32 @@ mod tests {
             ..counter
         };
         assert_eq!(server_action(None, &main), ServerAction::Start(47615));
+    }
+
+    #[test]
+    fn error_code_maps_guard_errors() {
+        let superseded: BoxError = Box::new(ServeError::MainSuperseded {
+            url: Some("http://192.168.1.20:47615".into()),
+            epoch: 2,
+        });
+        assert_eq!(error_code(&superseded), "MAIN_SUPERSEDED");
+        assert_eq!(
+            server_error(&superseded),
+            ServerError::new("MAIN_SUPERSEDED", Some("http://192.168.1.20:47615".into()))
+        );
+        let other: BoxError = Box::new(ServeError::AnotherMainRunning {
+            url: "http://192.168.1.21:47615".into(),
+        });
+        assert_eq!(error_code(&other), "ANOTHER_MAIN_RUNNING");
+        assert_eq!(
+            server_error(&other).url.as_deref(),
+            Some("http://192.168.1.21:47615")
+        );
+        let busy: BoxError = Box::new(std::io::Error::from(std::io::ErrorKind::AddrInUse));
+        assert_eq!(error_code(&busy), "PORT_IN_USE");
+        assert_eq!(server_error(&busy), ServerError::new("PORT_IN_USE", None));
+        let other_io: BoxError = Box::new(std::io::Error::other("x"));
+        assert_eq!(error_code(&other_io), "SERVER_START_FAILED");
     }
 
     fn found(store_id: &str, urls: &[&str]) -> DiscoveredServer {

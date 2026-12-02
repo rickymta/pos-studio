@@ -6,9 +6,13 @@ mod credentials;
 #[cfg(desktop)]
 mod desktop;
 mod device_config;
+#[cfg(desktop)]
+mod files;
 mod platform;
 #[cfg(desktop)]
 mod printing;
+#[cfg(desktop)]
+mod standby;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -26,8 +30,12 @@ pub struct ConnectionInfo {
     pub mode: Option<DeviceMode>,
     pub base_url: Option<String>,
     pub app_version: String,
-    /// `PORT_IN_USE` khi cổng của máy chính đang bận; `SERVER_START_FAILED` với lỗi khởi động khác.
+    /// `PORT_IN_USE` khi cổng của máy chính đang bận; `ANOTHER_MAIN_RUNNING` khi một máy chính
+    /// khác của cửa hàng đang chạy; `MAIN_SUPERSEDED` khi đã có máy chính mới (lúc khởi động hoặc
+    /// khi đang chạy); `SERVER_START_FAILED` với lỗi khởi động khác.
     pub error: Option<String>,
+    /// Địa chỉ máy chính kia khi `error` là `ANOTHER_MAIN_RUNNING` / `MAIN_SUPERSEDED` (nếu biết).
+    pub error_url: Option<String>,
     /// Token thiết bị do vỏ giữ (`device.json`); `None` khi chưa ghép nối / chưa thiết lập.
     pub device_token: Option<String>,
     pub device_id: Option<String>,
@@ -46,9 +54,30 @@ struct Shell {
     /// Server nhúng của máy chính (chỉ desktop).
     #[cfg(desktop)]
     server: desktop::ServerState,
-    error: Mutex<Option<String>>,
+    /// `Replicator` của quầy phụ desktop (máy dự phòng, chỉ desktop).
+    #[cfg(desktop)]
+    standby: standby::StandbyState,
+    error: Mutex<Option<ServerError>>,
     /// Giữ suốt một lần đổi chế độ / ghi token để hai lần gọi không đan xen.
     op: tauri::async_runtime::Mutex<()>,
+}
+
+/// Lỗi của server nhúng mà giao diện cần biết (mã + địa chỉ máy chính kia nếu có).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(mobile, allow(dead_code))]
+struct ServerError {
+    code: String,
+    url: Option<String>,
+}
+
+impl ServerError {
+    #[cfg(desktop)]
+    fn new(code: &str, url: Option<String>) -> Self {
+        Self {
+            code: code.to_string(),
+            url,
+        }
+    }
 }
 
 const NOT_COUNTER: &str = "NOT_COUNTER";
@@ -63,13 +92,18 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn connection_info(
     cfg: &DeviceConfig,
     creds: Option<&Credentials>,
-    error: Option<String>,
+    error: Option<ServerError>,
 ) -> ConnectionInfo {
+    let (error, error_url) = match error {
+        Some(e) => (Some(e.code), e.url),
+        None => (None, None),
+    };
     ConnectionInfo {
         mode: cfg.mode,
         base_url: cfg.base_url(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         error,
+        error_url,
         device_token: creds.map(|c| c.device_token.clone()),
         device_id: creds.map(|c| c.device_id.clone()),
         store_id: creds.map(|c| c.store_id.clone()),
@@ -104,7 +138,10 @@ impl Shell {
 async fn get_connection(shell: tauri::State<'_, Shell>) -> Result<ConnectionInfo, String> {
     let _guard = shell.op.lock().await;
     #[cfg(desktop)]
-    shell.refresh_main_credentials().await;
+    {
+        shell.note_superseded().await;
+        shell.refresh_main_credentials().await;
+    }
     Ok(shell.info())
 }
 
@@ -136,6 +173,7 @@ async fn set_mode(
     {
         shell.reconcile_server().await;
         shell.refresh_main_credentials().await;
+        shell.reconcile_standby().await;
     }
     Ok(shell.info())
 }
@@ -158,14 +196,20 @@ async fn save_device_credentials(
             device_id,
             store_id,
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    #[cfg(desktop)]
+    shell.reconcile_standby().await;
+    Ok(())
 }
 
 /// Xoá token khi thiết bị bị thu hồi; giữ chế độ và địa chỉ máy chính (để ghép lại).
 #[tauri::command]
 async fn clear_device_credentials(shell: tauri::State<'_, Shell>) -> Result<(), String> {
     let _guard = shell.op.lock().await;
-    shell.drop_credentials().map_err(|e| e.to_string())
+    shell.drop_credentials().map_err(|e| e.to_string())?;
+    #[cfg(desktop)]
+    shell.reconcile_standby().await;
+    Ok(())
 }
 
 /// Chỉ ở thiết bị khách (quầy phụ, điện thoại): xoá token, địa chỉ máy chính và chế độ (về màn
@@ -186,7 +230,10 @@ async fn forget_server(shell: tauri::State<'_, Shell>) -> Result<ConnectionInfo,
         .map_err(|e| e.to_string())?;
     *lock(&shell.config) = candidate;
     #[cfg(desktop)]
-    shell.reconcile_server().await;
+    {
+        shell.reconcile_server().await;
+        shell.reconcile_standby().await;
+    }
     Ok(shell.info())
 }
 
@@ -201,8 +248,9 @@ fn device_hostname() -> String {
     )
 }
 
-/// Desktop: 13 lệnh của M4 (server nhúng, mDNS, in hoá đơn), `print_page` (hộp thoại in, M6) và
-/// `print_shift_close` / `shift_close_preview` (phiếu chốt ca, M6).
+/// Desktop: 13 lệnh của M4 (server nhúng, mDNS, in hoá đơn), `print_page` (hộp thoại in, M6),
+/// `print_shift_close` / `shift_close_preview` (phiếu chốt ca, M6), máy dự phòng / nâng / lùi khi
+/// bị thay và hộp thoại file (M7).
 #[cfg(desktop)]
 fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
@@ -222,6 +270,13 @@ fn handlers() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         printing::print_shift_close,
         printing::shift_close_preview,
         printing::print_page,
+        standby::standby_status,
+        standby::standby_refresh,
+        standby::promote_standby,
+        standby::demote_to_counter,
+        files::pick_folder,
+        files::pick_backup_file,
+        files::save_file,
     ]
 }
 
@@ -246,6 +301,9 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         desktop::focus_main(app)
     }));
+    // Hộp thoại chọn thư mục / file và lưu file, chỉ gọi từ lệnh của vỏ (V16).
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
     // Quét mã bằng camera; giao diện gọi thẳng plugin (A5).
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
@@ -262,6 +320,8 @@ pub fn run() {
                 credentials: Mutex::new(saved),
                 #[cfg(desktop)]
                 server: desktop::ServerState::new(None),
+                #[cfg(desktop)]
+                standby: standby::StandbyState::new(None),
                 error: Mutex::new(None),
                 op: tauri::async_runtime::Mutex::new(()),
             };
@@ -269,6 +329,7 @@ pub fn run() {
             tauri::async_runtime::block_on(async {
                 shell.reconcile_server().await;
                 shell.refresh_main_credentials().await;
+                shell.reconcile_standby().await;
             });
             app.manage(shell);
             Ok(())
@@ -279,7 +340,11 @@ pub fn run() {
     #[cfg(desktop)]
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
-            tauri::async_runtime::block_on(app.state::<Shell>().stop_server(desktop::EXIT_TIMEOUT));
+            let shell = app.state::<Shell>();
+            tauri::async_runtime::block_on(async {
+                shell.stop_standby().await;
+                shell.stop_server(desktop::EXIT_TIMEOUT).await;
+            });
         }
     });
     #[cfg(mobile)]
