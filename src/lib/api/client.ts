@@ -1,3 +1,4 @@
+import { canPickFiles, saveFile } from '@/lib/native';
 import { vi } from '@/locales/vi';
 import { ApiError } from './errors';
 
@@ -41,6 +42,8 @@ export interface ApiClientOptions {
   onDeviceUnknown?: () => void;
   /** `true` khi mất kết nối: request ghi bị từ chối bằng `OFFLINE` **trước khi gửi** (N10). */
   isWriteLocked?: () => boolean;
+  /** 503 `SERVER_MAINTENANCE`: máy chính đang khôi phục dữ liệu — khoá ghi như mất kết nối (M7). */
+  onMaintenance?: () => void;
 }
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -87,7 +90,26 @@ export function filenameFromDisposition(header: string | null): string | null {
   return name || null;
 }
 
-/** Lưu Blob thành file qua thẻ `<a download>` tạm thời. */
+/**
+ * Lưu file tải về (V16): ứng dụng desktop mở hộp thoại lưu của vỏ (`native.saveFile`, không phụ
+ * thuộc `<a download>` của WebView2); trình duyệt dùng `<a download>`. `false` khi người dùng huỷ
+ * hộp thoại lưu.
+ */
+export async function saveDownload(blob: Blob, filename: string): Promise<boolean> {
+  if (!canPickFiles()) {
+    saveBlob(blob, filename);
+    return true;
+  }
+  // jsdom / WebView cũ có thể thiếu `Blob.arrayBuffer`.
+  const buf =
+    typeof blob.arrayBuffer === 'function'
+      ? await blob.arrayBuffer()
+      : await new Response(blob).arrayBuffer();
+  const saved = await saveFile(new Uint8Array(buf), filename);
+  return saved !== null;
+}
+
+/** Lưu Blob thành file qua thẻ `<a download>` tạm thời (trình duyệt). */
 export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -175,6 +197,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
       if (res.status === 401 && code === 'UNAUTHENTICATED') opts.onUnauthenticated();
       if (res.status === 401 && code === 'DEVICE_REVOKED') opts.onDeviceRevoked?.();
       if (res.status === 401 && code === 'DEVICE_UNKNOWN') opts.onDeviceUnknown?.();
+      if (res.status === 503 && code === 'SERVER_MAINTENANCE') opts.onMaintenance?.();
       if (res.status === 409 && code === 'API_VERSION_MISMATCH') {
         opts.onVersionMismatch(versionMismatch(parsed?.details));
       }

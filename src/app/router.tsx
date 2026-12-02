@@ -1,5 +1,6 @@
 import { createHashRouter, Navigate } from 'react-router';
 import type { RouteObject } from 'react-router';
+import { BackupPage } from '@/features/backup/BackupPage';
 import { CashBookPage } from '@/features/cash/CashBookPage';
 import { ShiftPage } from '@/features/cash/ShiftPage';
 import { GroupsPage } from '@/features/catalog/GroupsPage';
@@ -75,6 +76,14 @@ export const appRoutes: RouteObject[] = [
       { path: 'roles', element: <RolesPage /> },
       { path: 'devices', element: <DevicesPage /> },
       { path: 'settings', element: <StoreSettingsPage /> },
+      {
+        path: 'backup',
+        element: (
+          <RequirePermission perm="system.backup">
+            <BackupPage />
+          </RequirePermission>
+        ),
+      },
     ],
   },
 ];

@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type { components } from '@/lib/api/schema';
 import { vi } from '@/locales/vi';
 
@@ -16,8 +17,13 @@ export interface ConnectionInfo {
   mode: DeviceMode | null;
   base_url: string | null;
   app_version: string;
-  /** `PORT_IN_USE` hoặc `SERVER_START_FAILED` khi máy chủ nhúng không chạy được. */
+  /**
+   * `PORT_IN_USE` hoặc `SERVER_START_FAILED` khi máy chủ nhúng không chạy được;
+   * `ANOTHER_MAIN_RUNNING` / `MAIN_SUPERSEDED` khi chặn hai máy chính (M7).
+   */
   error?: string | null;
+  /** Địa chỉ máy chính kia khi `error` là `ANOTHER_MAIN_RUNNING` / `MAIN_SUPERSEDED` (nếu biết). */
+  error_url?: string | null;
   /** Token thiết bị do vỏ giữ (`device.json`; trình duyệt: `pos.devCredentials`). */
   device_token?: string | null;
   device_id?: string | null;
@@ -300,4 +306,95 @@ export function printPage(): Promise<void> {
   }
   if (!canPrint()) return Promise.resolve();
   return invoke<void>('print_page');
+}
+
+// ===== Hộp thoại file và cập nhật (chỉ ứng dụng desktop, M7) =====
+
+/**
+ * Có hộp thoại chọn thư mục / file và lưu file của vỏ không: chỉ ứng dụng desktop. Trình duyệt
+ * (dev) gõ đường dẫn tay và tải file bằng `<a download>`.
+ */
+/** Lý do từ chối khi gọi lệnh file ngoài ứng dụng desktop. */
+export const FILES_UNAVAILABLE = 'FILES_UNAVAILABLE';
+
+export function canPickFiles(): boolean {
+  return currentPlatform() === 'desktop';
+}
+
+/** Chọn một thư mục (thư mục sao lưu); huỷ hoặc ngoài desktop → `null`. */
+export function pickFolder(title: string): Promise<string | null> {
+  if (!canPickFiles()) return Promise.resolve(null);
+  return invoke<string | null>('pick_folder', { title });
+}
+
+/** Chọn một gói sao lưu `*.posbak`; huỷ hoặc ngoài desktop → `null`. */
+export function pickBackupFile(): Promise<string | null> {
+  if (!canPickFiles()) return Promise.resolve(null);
+  return invoke<string | null>('pick_backup_file');
+}
+
+/**
+ * Lưu byte thành file qua hộp thoại lưu của vỏ (V16): thân là byte thô, tên gợi ý trong header
+ * `x-file-name` (URI-encoded, vỏ làm sạch). Trả đường dẫn đã lưu; huỷ → `null`.
+ */
+export function saveFile(bytes: Uint8Array, name: string): Promise<string | null> {
+  if (!canPickFiles()) return Promise.reject(FILES_UNAVAILABLE);
+  return invoke<string | null>('save_file', bytes, {
+    headers: { 'x-file-name': encodeURIComponent(name) },
+  });
+}
+
+/** Bản mới trên nơi phát hành. */
+export interface AvailableUpdate {
+  version: string;
+  /** `pub_date` của `latest.json` (nguyên văn). */
+  date: string | null;
+  notes: string | null;
+}
+
+/** Kết quả kiểm cập nhật của vỏ. */
+export interface UpdateInfo {
+  /** `false`: bản dựng chưa cấu hình tự cập nhật (cài bản mới bằng tay). */
+  enabled: boolean;
+  current_version: string;
+  available: AvailableUpdate | null;
+  /** Lỗi khi kiểm (mạng, chữ ký, `latest.json` hỏng). */
+  error: string | null;
+}
+
+/** Tiến độ tải bản cập nhật (sự kiện `update-progress` của vỏ). */
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
+}
+
+/** Mã lỗi `installUpdate`: bản dựng chưa cấu hình tự cập nhật. */
+export const UPDATER_DISABLED = 'UPDATER_DISABLED';
+
+/** Kiểm bản mới (chỉ desktop; nơi khác: `enabled: false`, không gọi gì). */
+export function checkUpdate(): Promise<UpdateInfo> {
+  if (!canPickFiles()) {
+    return Promise.resolve({
+      enabled: false,
+      current_version: '',
+      available: null,
+      error: null,
+    });
+  }
+  return invoke<UpdateInfo>('check_update');
+}
+
+/**
+ * Tải và cài bản mới. Máy chính: vỏ sao lưu trước, tắt server rồi cài; Windows: trình cài chạy và
+ * ứng dụng thoát. Từ chối với `UPDATER_DISABLED`, `NO_UPDATE`, `BACKUP_FAILED: …` hoặc lỗi tải.
+ */
+export function installUpdate(): Promise<void> {
+  if (!canPickFiles()) return Promise.reject(UPDATER_DISABLED);
+  return invoke<void>('install_update');
+}
+
+/** Nghe tiến độ tải bản cập nhật; trả hàm huỷ nghe. */
+export async function onUpdateProgress(cb: (p: UpdateProgress) => void): Promise<() => void> {
+  if (!canPickFiles()) return () => {};
+  return listen<UpdateProgress>('update-progress', (e) => cb(e.payload));
 }

@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { RequirePermission } from '@/app/RequirePermission';
 import { btnPrimary, btnSecondary, inputCls } from '@/components/styles';
 import { useWriteLock } from '@/hooks/useWriteLock';
-import { saveBlob } from '@/lib/api/client';
+import { saveDownload } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { toast } from '@/lib/toast';
@@ -89,7 +89,7 @@ function ImportContent() {
   async function download(path: string, filename: string) {
     setBusy('download');
     try {
-      saveBlob(await api.download(path), filename);
+      await saveDownload(await api.download(path), filename);
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {

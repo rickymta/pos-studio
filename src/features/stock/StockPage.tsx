@@ -13,7 +13,7 @@ import type { Category, Industry } from '@/features/catalog/productModel';
 import { formatDay } from '@/features/purchasing/purchaseModel';
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
-import { saveBlob } from '@/lib/api/client';
+import { saveDownload } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { formatQty, formatStockQty, formatVnd } from '@/lib/format';
@@ -103,8 +103,7 @@ function StockTab({
     setExporting(true);
     try {
       const blob = await api.download('/api/v1/exports/products.xlsx');
-      saveBlob(blob, t.exportFileName);
-      toast.success(t.exported);
+      if (await saveDownload(blob, t.exportFileName)) toast.success(t.exported);
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {

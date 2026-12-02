@@ -1,4 +1,6 @@
 import { btnPrimary, btnSecondary } from '@/components/styles';
+import { UpdateSection } from '@/features/backup/UpdateSection';
+import { canPickFiles } from '@/lib/native';
 import { vi } from '@/locales/vi';
 import { compareApi } from './connectModel';
 
@@ -35,6 +37,8 @@ export function IncompatiblePage({
       <div role="alert" className="w-full max-w-lg space-y-4 rounded-lg bg-white p-5 shadow sm:p-6">
         <h1 className="text-lg font-semibold">{vi.incompatible.title}</h1>
         <p>{message}</p>
+        {/* Ứng dụng desktop: kiểm / cài bản mới ngay tại đây (V15). */}
+        {canPickFiles() && <UpdateSection />}
         <div className="flex justify-end gap-2">
           {onBack && (
             <button type="button" className={`${btnSecondary} min-h-11`} onClick={onBack}>

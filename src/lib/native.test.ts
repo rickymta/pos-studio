@@ -5,8 +5,17 @@ const tauri = vi.hoisted(() => ({
   invoke: vi.fn(() => Promise.resolve(undefined as unknown)),
 }));
 vi.mock('@tauri-apps/api/core', () => tauri);
+const events = vi.hoisted(() => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
+vi.mock('@tauri-apps/api/event', () => events);
 
 import {
+  canPickFiles,
+  checkUpdate,
+  installUpdate,
+  onUpdateProgress,
+  pickBackupFile,
+  pickFolder,
+  saveFile,
   canDiscover,
   canPrint,
   canScanCamera,
@@ -306,5 +315,48 @@ describe('in trang (hộp thoại hệ điều hành, RF7)', () => {
     expect(tauri.invoke).not.toHaveBeenCalled();
     expect(print).toHaveBeenCalledTimes(1);
     print.mockRestore();
+  });
+});
+
+describe('hộp thoại file và cập nhật (M7)', () => {
+  beforeEach(() => {
+    tauri.invoke.mockReset();
+    events.listen.mockClear();
+  });
+
+  it('trình duyệt: không gọi vỏ (null / enabled false / từ chối); desktop gọi đúng lệnh', async () => {
+    tauri.isTauri.mockReturnValue(false);
+    expect(canPickFiles()).toBe(false);
+    expect(await pickFolder('Chọn')).toBeNull();
+    expect(await pickBackupFile()).toBeNull();
+    expect((await checkUpdate()).enabled).toBe(false);
+    await expect(installUpdate()).rejects.toBe('UPDATER_DISABLED');
+    await expect(saveFile(new Uint8Array([1]), 'a.xlsx')).rejects.toBe('FILES_UNAVAILABLE');
+    await onUpdateProgress(() => {});
+    expect(tauri.invoke).not.toHaveBeenCalled();
+    expect(events.listen).not.toHaveBeenCalled();
+
+    tauri.isTauri.mockReturnValue(true);
+    tauri.invoke.mockResolvedValueOnce({ mode: 'main', base_url: 'http://x', platform: 'desktop' });
+    await getConnection();
+    tauri.invoke.mockReset();
+    tauri.invoke.mockResolvedValue(null);
+    expect(canPickFiles()).toBe(true);
+    await pickFolder('Chọn thư mục');
+    await pickBackupFile();
+    const bytes = new Uint8Array([1, 2, 3]);
+    await saveFile(bytes, 'báo cáo.xlsx');
+    await checkUpdate();
+    await installUpdate();
+    expect(tauri.invoke.mock.calls).toEqual([
+      ['pick_folder', { title: 'Chọn thư mục' }],
+      ['pick_backup_file'],
+      ['save_file', bytes, { headers: { 'x-file-name': 'b%C3%A1o%20c%C3%A1o.xlsx' } }],
+      ['check_update'],
+      ['install_update'],
+    ]);
+    const cb = vi.fn();
+    await onUpdateProgress(cb);
+    expect(events.listen).toHaveBeenCalledWith('update-progress', expect.any(Function));
   });
 });

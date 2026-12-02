@@ -4,7 +4,16 @@ import type { EventKind, ServerEvent } from './events';
 
 // `label-items`: dữ liệu tem (tên, giá, mã vạch của đơn vị).
 const PRODUCT = ['products', 'product', 'product-picker', 'barcode', 'label-items'];
-const SETTINGS = ['sales-settings', 'inventory-settings', 'store-settings', 'vietqr', 'health'];
+// `backups`: cài đặt sao lưu (khoá `backup`); `replica-status`: chỉ định máy dự phòng (`standby`).
+const SETTINGS = [
+  'sales-settings',
+  'inventory-settings',
+  'store-settings',
+  'vietqr',
+  'health',
+  'backups',
+  'replica-status',
+];
 
 /**
  * Bảng đủ mọi `EventKind` (thiếu kind là lỗi kiểu): `'all'` là làm mới toàn bộ; `[]` là tin

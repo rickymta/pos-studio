@@ -1,4 +1,4 @@
-import { CircleCheck, PowerOff, WifiOff } from 'lucide-react';
+import { CircleCheck, DatabaseBackup, PowerOff, WifiOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useIsNarrow } from '@/hooks/useMediaQuery';
 import { useWriteLock } from '@/hooks/useWriteLock';
@@ -17,6 +17,7 @@ export function ConnectionBanner() {
   const status = useConnection((s) => s.status);
   const reason = useConnection((s) => s.reason);
   const nextRetryAt = useConnection((s) => s.nextRetryAt);
+  const maintenance = useConnection((s) => s.maintenance);
   const [countdown, setCountdown] = useState<{ at: number; secs: number } | null>(null);
   const [recovered, setRecovered] = useState(false);
   // Điện thoại: câu ngắn, để banner không chiếm ba dòng.
@@ -51,6 +52,17 @@ export function ConnectionBanner() {
     };
   }, []);
 
+  if (maintenance || (status === 'offline' && reason === 'maintenance')) {
+    return (
+      <div
+        role="status"
+        className="flex shrink-0 items-center gap-2 border-b border-amber-600 bg-amber-500 px-3 py-2 text-white sm:px-4"
+      >
+        <DatabaseBackup size={16} className="shrink-0" />
+        <span className="flex-1">{vi.connection.maintenance}</span>
+      </div>
+    );
+  }
   if (status === 'offline') {
     if (reason === 'shutdown') {
       return (

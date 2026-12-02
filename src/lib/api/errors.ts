@@ -48,7 +48,10 @@ export function isOffline(e: unknown): boolean {
  */
 export function definitelyNotSaved(e: unknown, earlierUnknown: boolean): boolean {
   if (!(e instanceof ApiError)) return false;
-  if (e.code === 'OFFLINE' || (e.status === 503 && e.code === 'SERVER_SHUTTING_DOWN')) {
+  if (
+    e.code === 'OFFLINE' ||
+    (e.status === 503 && (e.code === 'SERVER_SHUTTING_DOWN' || e.code === 'SERVER_MAINTENANCE'))
+  ) {
     return !earlierUnknown;
   }
   if (e.status < 400 || e.status >= 500) return false;
@@ -61,6 +64,7 @@ const LOCAL_MESSAGES = [
   'BUILTIN_ROLE_LOCKED',
   'OFFLINE',
   'SERVER_SHUTTING_DOWN',
+  'SERVER_MAINTENANCE',
   'DEVICE_REVOKED',
 ] as const;
 

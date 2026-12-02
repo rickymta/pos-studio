@@ -5,6 +5,7 @@ import {
   ChartColumn,
   ClipboardCheck,
   Clock,
+  DatabaseBackup,
   Contact,
   LayoutDashboard,
   FileSpreadsheet,
@@ -26,6 +27,7 @@ import {
 import { useEffect } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { ConnectionBanner } from '@/components/ConnectionBanner';
+import { SafetyBanner } from '@/components/SafetyBanner';
 import { Toaster } from '@/components/Toaster';
 import { REPORT_NAV_PERMS } from '@/features/reports/reportModel';
 import { useApi } from '@/lib/api/hooks';
@@ -77,6 +79,7 @@ const items: { to: string; label: string; icon: typeof Package; perm: string | s
   { to: '/roles', label: vi.nav.roles, icon: ShieldCheck, perm: 'system.users' },
   { to: '/devices', label: vi.nav.devices, icon: MonitorSmartphone, perm: 'system.devices' },
   { to: '/settings', label: vi.nav.settings, icon: Settings, perm: 'system.settings' },
+  { to: '/backup', label: vi.nav.backup, icon: DatabaseBackup, perm: 'system.backup' },
 ];
 
 export function Layout() {
@@ -154,6 +157,7 @@ export function Layout() {
           </div>
         </header>
         <ConnectionBanner />
+        <SafetyBanner />
         <main className="min-h-0 flex-1 overflow-auto">
           <Outlet />
         </main>

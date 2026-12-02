@@ -13,6 +13,8 @@ export type WsHello = components['schemas']['WsHelloDto'];
 export const CLOSE = {
   NORMAL: 1000,
   GOING_AWAY: 1001,
+  /** Máy chính khôi phục dữ liệu (`server.restarted`, M7): nối lại ngay rồi làm mới toàn bộ. */
+  SERVICE_RESTART: 1012,
   BAD_HELLO: 4400,
   UNAUTHENTICATED: 4401,
   DEVICE_REVOKED: 4403,
@@ -76,6 +78,8 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
   let mismatch: VersionMismatch | null = null;
   let everReady = false;
   let failures = 0;
+  /** Số lần đóng 1012 liên tiếp chưa có `ready` (lần đầu nối lại ngay, sau đó theo backoff). */
+  let restarts = 0;
   let lastSeq: number | undefined;
   let silenceTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -149,6 +153,7 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
         // chờ): sự kiện trong lúc mất không được phát lại → làm mới toàn bộ (N9).
         const resync = everReady || failures > 0;
         failures = 0;
+        restarts = 0;
         report('online', { attempt: 0 });
         if (resync) {
           opts.onEvent({
@@ -196,6 +201,18 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
         done = true;
         opts.onIncompatible(mismatch ?? { server: '?' });
         return;
+    }
+    if (code === CLOSE.SERVICE_RESTART) {
+      restarts += 1;
+      if (restarts === 1) {
+        // Máy chính vừa khôi phục xong (hoặc bắt đầu): nối lại ngay, không chờ backoff. Lần
+        // `ready` sau đó phát `resync` vì dữ liệu đã thay toàn bộ.
+        report('offline', { reason: 'maintenance', attempt: failures });
+        connect();
+        return;
+      }
+      scheduleRetry('maintenance');
+      return;
     }
     const reason: OfflineReason =
       code === CLOSE.GOING_AWAY || shutdownSeen ? 'shutdown' : opened ? 'lost' : 'network';

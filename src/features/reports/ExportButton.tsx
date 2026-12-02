@@ -4,7 +4,7 @@
 import { Download, LoaderCircle } from 'lucide-react';
 import { useState } from 'react';
 import { btnSecondary } from '@/components/styles';
-import { saveBlob } from '@/lib/api/client';
+import { saveDownload } from '@/lib/api/client';
 import { errorMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import { toast } from '@/lib/toast';
@@ -33,8 +33,7 @@ export function ExportButton({
       const { blob, filename } = await api.downloadFile(`/api/v1/reports/${path}`, query);
       const name =
         filename ?? reportFileName(fileKind, String(query.from ?? ''), String(query.to ?? ''));
-      saveBlob(blob, name);
-      toast.success(t.exported(name));
+      if (await saveDownload(blob, name)) toast.success(t.exported(name));
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {

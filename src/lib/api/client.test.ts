@@ -1,5 +1,14 @@
-import { createApiClient, filenameFromDisposition, saveBlob } from './client';
+import { isWriteLocked, useConnection } from '@/stores/connection';
+import { createApiClient, filenameFromDisposition, saveBlob, saveDownload } from './client';
 import { ApiError } from './errors';
+
+const native = vi.hoisted(() => ({
+  canPickFiles: vi.fn(() => false),
+  saveFile: vi.fn<(bytes: Uint8Array, name: string) => Promise<string | null>>(() =>
+    Promise.resolve('C:/x.xlsx'),
+  ),
+}));
+vi.mock('@/lib/native', async (orig) => ({ ...(await orig<object>()), ...native }));
 
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -8,7 +17,10 @@ function jsonResponse(status: number, body: unknown) {
   });
 }
 
-function setup(fetchImpl: typeof fetch, opts: { locked?: () => boolean } = {}) {
+function setup(
+  fetchImpl: typeof fetch,
+  opts: { locked?: () => boolean; onMaintenance?: () => void } = {},
+) {
   vi.stubGlobal('fetch', fetchImpl);
   const onUnauthenticated = vi.fn();
   const onVersionMismatch = vi.fn();
@@ -22,6 +34,7 @@ function setup(fetchImpl: typeof fetch, opts: { locked?: () => boolean } = {}) {
     onDeviceRevoked,
     onDeviceUnknown,
     isWriteLocked: opts.locked,
+    onMaintenance: opts.onMaintenance,
   });
   return { client, onUnauthenticated, onVersionMismatch, onDeviceRevoked, onDeviceUnknown };
 }
@@ -235,6 +248,76 @@ describe('api client download', () => {
     const err = await client.download('/x').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).code).toBe('PERMISSION_DENIED');
+  });
+
+  it('503 SERVER_MAINTENANCE: khoá ghi như mất kết nối', async () => {
+    useConnection.setState(useConnection.getInitialState(), true);
+    useConnection.getState().setStatus('online');
+    const f = vi
+      .fn()
+      .mockResolvedValue(
+        jsonResponse(503, { code: 'SERVER_MAINTENANCE', message: 'Đang khôi phục' }),
+      );
+    const onMaintenance = vi.fn(() => useConnection.getState().noteMaintenance());
+    const { client } = setup(f, { locked: isWriteLocked, onMaintenance });
+    vi.useFakeTimers();
+    try {
+      const err = await client.get('/api/v1/products').catch((e: unknown) => e);
+      expect((err as ApiError).code).toBe('SERVER_MAINTENANCE');
+      expect(onMaintenance).toHaveBeenCalledOnce();
+      expect(isWriteLocked()).toBe(true);
+      // Ghi bị chặn trước khi gửi (như mất kết nối).
+      const write = await client.post('/api/v1/sales/checkout', {}).catch((e: unknown) => e);
+      expect((write as ApiError).code).toBe('OFFLINE');
+      expect(f).toHaveBeenCalledTimes(1);
+      // Kênh sự kiện nối lại (máy chính xong khôi phục) → mở khoá.
+      useConnection.getState().setStatus('online');
+      expect(isWriteLocked()).toBe(false);
+      // Hoặc tự hết sau một lúc.
+      useConnection.getState().noteMaintenance();
+      expect(isWriteLocked()).toBe(true);
+      vi.advanceTimersByTime(15_000);
+      expect(isWriteLocked()).toBe(false);
+      // 503 khác (máy chính tắt) không phải bảo trì.
+      f.mockResolvedValue(jsonResponse(503, { code: 'SERVER_SHUTTING_DOWN', message: 'Tắt' }));
+      await client.get('/api/v1/products').catch(() => {});
+      expect(onMaintenance).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('downloadFile trên desktop gọi saveFile với byte và tên file; trình duyệt dùng <a download>', async () => {
+    native.canPickFiles.mockReturnValue(true);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      expect(await saveDownload(new Blob(['abc']), 'báo cáo.xlsx')).toBe(true);
+      expect(native.saveFile).toHaveBeenCalledOnce();
+      const [bytes, name] = native.saveFile.mock.calls[0]!;
+      expect(Array.from(bytes)).toEqual([97, 98, 99]);
+      expect(name).toBe('báo cáo.xlsx');
+      expect(click).not.toHaveBeenCalled();
+      // Huỷ hộp thoại lưu.
+      native.saveFile.mockResolvedValueOnce(null);
+      expect(await saveDownload(new Blob(['x']), 'a.xlsx')).toBe(false);
+
+      native.canPickFiles.mockReturnValue(false);
+      native.saveFile.mockClear();
+      const orig = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+      URL.createObjectURL = vi.fn(() => 'blob:x');
+      URL.revokeObjectURL = vi.fn();
+      try {
+        expect(await saveDownload(new Blob(['x']), 'a.xlsx')).toBe(true);
+      } finally {
+        URL.createObjectURL = orig.create;
+        URL.revokeObjectURL = orig.revoke;
+      }
+      expect(click).toHaveBeenCalledOnce();
+      expect(native.saveFile).not.toHaveBeenCalled();
+    } finally {
+      click.mockRestore();
+      native.canPickFiles.mockReturnValue(false);
+    }
   });
 
   it('saveBlob lưu file qua thẻ <a download> rồi dọn dẹp', () => {

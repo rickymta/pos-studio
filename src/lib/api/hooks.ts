@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { IncompatiblePage } from '@/features/connect/IncompatiblePage';
 import { clearDeviceCredentials, isClientMode } from '@/lib/native';
 import type { DeviceMode } from '@/lib/native';
-import { isWriteLocked } from '@/stores/connection';
+import { isWriteLocked, useConnection } from '@/stores/connection';
 import { useSession } from '@/stores/session';
 import { apiVersion, createApiClient } from './client';
 import type { ApiClient, VersionMismatch } from './client';
@@ -130,6 +130,7 @@ export function ApiProvider({
         onDeviceRevoked: control.deviceRevoked,
         onDeviceUnknown: control.deviceUnknown,
         isWriteLocked,
+        onMaintenance: () => useConnection.getState().noteMaintenance(),
       }),
     [baseUrl, control],
   );

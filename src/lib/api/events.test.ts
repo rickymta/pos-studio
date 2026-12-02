@@ -246,6 +246,30 @@ describe('createEventStream', () => {
     expect(second.closedWith).toBe(1000);
   });
 
+  it('đóng 1012 (server.restarted) → nối lại ngay, lần đóng 1012 kế tiếp theo backoff; ready phát resync', () => {
+    const { opts } = start();
+    FakeWebSocket.last().open();
+    FakeWebSocket.last().receive(READY);
+    expect(lastStatus(opts.onStatus)[0]).toBe('online');
+    FakeWebSocket.last().receive(event('server.restarted'));
+    FakeWebSocket.last().serverClose(1012);
+    // Nối lại ngay, không chờ hẹn giờ.
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(lastStatus(opts.onStatus)).toEqual(['offline', { reason: 'maintenance', attempt: 0 }]);
+    // Máy chính còn đang khôi phục: bắt tay bị đóng 1012 lần nữa → chờ backoff.
+    FakeWebSocket.last().open();
+    FakeWebSocket.last().serverClose(1012);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(lastStatus(opts.onStatus)[1].reason).toBe('maintenance');
+    vi.advanceTimersByTime(500);
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    opts.onEvent.mockClear();
+    FakeWebSocket.last().open();
+    FakeWebSocket.last().receive(READY);
+    expect(lastStatus(opts.onStatus)[0]).toBe('online');
+    expect(opts.onEvent.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['resync']);
+  });
+
   it('tin hỏng bị bỏ qua, không làm vỡ kết nối', () => {
     const { opts, stream } = start();
     const ws = FakeWebSocket.last();
