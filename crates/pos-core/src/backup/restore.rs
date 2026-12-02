@@ -58,6 +58,8 @@ pub struct CurrentIdentity {
 pub struct PreparedRestore {
     pub db_path: PathBuf,
     pub manifest: Manifest,
+    /// Cửa hàng đọc từ chính CSDL của gói.
+    pub store_id: String,
 }
 
 fn read_store_id(conn: &Connection) -> Result<Option<String>, CoreError> {
@@ -191,7 +193,7 @@ pub fn prepare_restore(
     }
     let manifest = extract_db(archive, &db_path)?;
     // Cửa hàng đọc từ chính CSDL (manifest không nằm trong SHA-256).
-    let checked = (|| {
+    let checked = (|| -> Result<String, CoreError> {
         let conn = open_read(&db_path)?;
         let store = read_store_id(&conn)?;
         drop(conn);
@@ -205,13 +207,20 @@ pub fn prepare_restore(
         {
             return Err(wrong_file("bản sao lưu của cửa hàng khác"));
         }
-        Ok(())
+        Ok(store)
     })();
-    if let Err(e) = checked {
-        let _ = fs::remove_file(&db_path);
-        return Err(e);
-    }
-    Ok(PreparedRestore { db_path, manifest })
+    let store_id = match checked {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = fs::remove_file(&db_path);
+            return Err(e);
+        }
+    };
+    Ok(PreparedRestore {
+        db_path,
+        manifest,
+        store_id,
+    })
 }
 
 /// Chỉnh CSDL vừa khôi phục (đã `Db::open`, đã migrate) cho máy đang chạy, trong một giao dịch:

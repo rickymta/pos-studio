@@ -646,6 +646,74 @@ async fn running_main_demotes_itself_when_higher_epoch_appears() {
     a.shutdown_and_wait(Duration::from_secs(5)).await;
 }
 
+/// Máy giả mạo trong LAN tự nhận "cùng cửa hàng, kỷ nguyên cao hơn" qua `/health` nhưng không
+/// có CSDL thật (không chứng minh được token thiết bị): máy chính **không** tự tắt, không ghi
+/// file đánh dấu, chỉ báo xung đột; khởi động lại thì từ chối như hai máy chính (không đánh dấu).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn spoofed_higher_epoch_does_not_supersede() {
+    let (dir_a, ids) = seeded_dir();
+    let dir_p = tempfile::tempdir().unwrap();
+    copy_db(dir_a.path(), dir_p.path());
+    set_epoch(&dir_p.path().join("pos.db"), 2);
+    {
+        let conn = Connection::open(dir_p.path().join("pos.db")).unwrap();
+        conn.execute("UPDATE devices SET token_hash = 'gia-mao-' || id", [])
+            .unwrap();
+    }
+    let port_p = free_port();
+    let url_p = format!("http://127.0.0.1:{port_p}");
+    // A chạy trước (lúc khởi động chưa thấy ai), máy giả mạo xuất hiện sau.
+    let a = serve(config(
+        dir_a.path(),
+        0,
+        GuardMode::Peers(vec![url_p.clone()]),
+    ))
+    .await
+    .unwrap();
+    let p = serve(config(dir_p.path(), port_p, GuardMode::Off))
+        .await
+        .unwrap();
+    let router_a = a.router_for_test();
+    let owner = login_on(&router_a, &ids.device_token, "chu").await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let conflict = loop {
+        let (status, body) = send(
+            &router_a,
+            Method::GET,
+            "/api/v1/replica/status",
+            None,
+            &headers(&owner),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if !body["conflict"].is_null() {
+            break body["conflict"].clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "không thấy xung đột"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(conflict["kind"], "another_main", "{conflict}");
+    assert_eq!(conflict["url"], url_p.as_str());
+    assert_eq!(a.gate_state(), GateState::Open);
+    assert!(read_marker(dir_a.path()).is_none());
+    a.shutdown_and_wait(Duration::from_secs(5)).await;
+
+    let err = serve_err(
+        serve(config(
+            dir_a.path(),
+            0,
+            GuardMode::Peers(vec![url_p.clone()]),
+        ))
+        .await,
+    );
+    assert_eq!(err, ServeError::AnotherMainRunning { url: url_p }, "{err}");
+    assert!(read_marker(dir_a.path()).is_none());
+    p.shutdown_and_wait(Duration::from_secs(5)).await;
+}
+
 #[tokio::test]
 async fn promote_refuses_while_main_reachable() {
     let a = Main::start(GuardMode::Off).await;

@@ -115,6 +115,19 @@ pub async fn restore_at_setup(
     restore(state, archive, None).await
 }
 
+/// Dò máy chính khác (theo `SafetyConfig::guard`): còn máy chính cùng cửa hàng chưa "bị thay"
+/// trả lời → 409 `MAIN_STILL_RUNNING`.
+async fn ensure_no_live_main(state: &AppState, store_id: &str) -> Result<(), ApiError> {
+    let peers = crate::guard::probe(&state.guard_mode, state.guard_timeout).await;
+    match peers
+        .iter()
+        .find(|p| p.store_id.as_deref() == Some(store_id) && !p.superseded)
+    {
+        Some(p) => Err(ApiError::main_still_running(&p.url)),
+        None => Ok(()),
+    }
+}
+
 fn file_name_of(archive: &Path) -> String {
     archive
         .file_name()
@@ -197,6 +210,12 @@ async fn restore(
             return Err(e.into());
         }
     };
+    // Máy mới thay máy chính hỏng: kỷ nguyên sẽ cao hơn máy chính cũ, máy cũ còn chạy sẽ tự tắt
+    // (dữ liệu bán sau lúc sao lưu nằm lại ở đó) → từ chối khi còn thấy máy chính cùng cửa hàng.
+    if at_setup && let Err(e) = ensure_no_live_main(state, &prepared.store_id).await {
+        let _ = fs::remove_dir_all(&work);
+        return Err(e);
+    }
 
     // 2. Bảo trì.
     if !state.gate.begin_maintenance() {

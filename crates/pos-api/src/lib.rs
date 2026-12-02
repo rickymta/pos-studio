@@ -156,6 +156,11 @@ pub struct AppState {
     /// Lỗi giả / điểm dừng của khôi phục (chỉ test đặt).
     #[doc(hidden)]
     pub restore_faults: restore::RestoreFaults,
+    /// Nguồn dò máy chính khác ([`GuardMode`], từ `SafetyConfig::guard`): khôi phục lúc thiết lập
+    /// dùng để từ chối khi máy chính cũ của cửa hàng còn chạy.
+    pub guard_mode: GuardMode,
+    /// Thời gian chờ một lần dò.
+    pub guard_timeout: std::time::Duration,
 }
 
 impl AppState {
@@ -186,6 +191,8 @@ impl AppState {
             gate: Arc::new(ServerGate::default()),
             replica: Arc::new(replica::ReplicaHub::default()),
             restore_faults: restore::RestoreFaults::default(),
+            guard_mode: GuardMode::Off,
+            guard_timeout: SafetyConfig::default().guard_timeout,
         }
     }
 
@@ -1402,9 +1409,11 @@ pub async fn serve_with_hub(
     // lời là chính mình (cổng 0).
     let stale = match guard::identity_of(&db, 0) {
         Some(own) => {
+            let keys = guard::proof_keys(&db);
             let checked = guard::check_at_start(
                 &config.data_dir,
                 &own,
+                &keys,
                 &config.safety.guard,
                 config.safety.guard_timeout,
             )
@@ -1442,6 +1451,8 @@ pub async fn serve_with_hub(
     state.dev_cors_origins = config.dev_cors_origins;
     state.db_path = Some(db_path.clone());
     state.restore_faults = config.safety.restore_faults.clone();
+    state.guard_mode = config.safety.guard.clone();
+    state.guard_timeout = config.safety.guard_timeout;
     state.replica = Arc::new(replica::ReplicaHub::new(config.safety.replica.clone()));
     if let Some(outcome) = &stale {
         state.replica.set_conflict(guard::conflict_of(outcome));

@@ -14,6 +14,13 @@
 //!
 //! "Chính mình" nhận theo **địa chỉ** (IP của máy này + cổng đang lắng nghe), không theo
 //! `main_device_id`: bản chép CSDL sang máy khác có cùng `main_device_id` mà vẫn là máy thứ hai.
+//!
+//! `/health` không xác thực: máy nào trong LAN cũng tự nhận được "cùng cửa hàng, kỷ nguyên cao
+//! hơn". Trước khi tự chuyển "bị thay", máy này đòi máy kia **chứng minh có CSDL của cửa hàng**
+//! ([`confirm_superseded`]): `POST /devices/prove` cho một thiết bị còn hiệu lực trong CSDL của
+//! mình (quầy phụ trước, rồi chính máy này), so bằng chứng HMAC với `token_hash` mình có. Máy
+//! chính mới thật (nâng từ máy dự phòng / khôi phục từ bản sao lưu) có các thiết bị đó; máy giả
+//! mạo thì không → coi như xung đột (`Conflict`: cảnh báo, không tự tắt, không ghi file đánh dấu).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -83,6 +90,58 @@ pub enum GuardOutcome {
         url: String,
         epoch: i64,
     },
+}
+
+/// `(id thiết bị, token_hash)` dùng để đòi máy khác chứng minh có CSDL của cửa hàng.
+pub type ProofKey = (String, String);
+
+/// Tối đa số thiết bị đem ra hỏi trong một lần xác minh.
+const MAX_PROOF_KEYS: usize = 6;
+
+/// Thiết bị còn hiệu lực trong CSDL này (quầy / điện thoại trước — chúng giữ nguyên token qua
+/// nâng máy dự phòng và khôi phục lúc thiết lập; máy chính sau cùng).
+pub(crate) fn proof_keys(db: &pos_core::db::Db) -> Vec<ProofKey> {
+    let rows = db.conn().prepare(
+        "SELECT id, token_hash FROM devices WHERE revoked_at IS NULL AND deleted_at IS NULL \
+         ORDER BY kind = 'main', paired_at DESC, id LIMIT ?1",
+    );
+    let Ok(mut stmt) = rows else {
+        return Vec::new();
+    };
+    stmt.query_map([MAX_PROOF_KEYS as i64], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map(|it| it.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+}
+
+/// `Superseded` chỉ được giữ khi máy kia chứng minh được có CSDL của cửa hàng (đầu module):
+/// một trong `keys` cho bằng chứng khớp. Không chứng minh được → `Conflict` (cảnh báo, không tự
+/// tắt). Không có khoá nào để hỏi → giữ nguyên (không xác minh được, như trước).
+pub async fn confirm_superseded(
+    outcome: GuardOutcome,
+    keys: &[ProofKey],
+    timeout: Duration,
+) -> GuardOutcome {
+    let GuardOutcome::Superseded { url, epoch } = &outcome else {
+        return outcome;
+    };
+    if keys.is_empty() {
+        return outcome;
+    }
+    for (device_id, token_hash) in keys {
+        if let Ok(true) =
+            crate::proof::verify_server_hash(url, device_id, token_hash, timeout).await
+        {
+            return outcome;
+        }
+    }
+    eprintln!(
+        "[pos-api] máy ở {url} tự nhận kỷ nguyên {epoch} cao hơn nhưng không chứng minh được có \
+         CSDL của cửa hàng: coi là xung đột, không tự tắt"
+    );
+    GuardOutcome::Conflict {
+        url: url.clone(),
+        epoch: *epoch,
+    }
 }
 
 /// Máy chính không được chạy (lỗi của [`crate::serve`], vỏ đọc mã bằng `downcast_ref`).
@@ -300,6 +359,7 @@ fn marker_for(own: &OwnIdentity, peers: &[PeerHealth], url: &str, epoch: i64) ->
 pub(crate) async fn check_at_start(
     data_dir: &Path,
     own: &OwnIdentity,
+    keys: &[ProofKey],
     mode: &GuardMode,
     timeout: Duration,
 ) -> Result<Option<GuardOutcome>, ServeError> {
@@ -312,7 +372,7 @@ pub(crate) async fn check_at_start(
         });
     }
     let peers = probe(mode, timeout).await;
-    match decide(own, &peers) {
+    match confirm_superseded(decide(own, &peers), keys, timeout).await {
         GuardOutcome::Clear => Ok(None),
         stale @ GuardOutcome::OtherIsStale { .. } => Ok(Some(stale)),
         GuardOutcome::Conflict { url, .. } => Err(ServeError::AnotherMainRunning { url }),
@@ -343,13 +403,14 @@ pub(crate) fn conflict_of(outcome: &GuardOutcome) -> Option<ConflictDto> {
     })
 }
 
-/// Danh tính của CSDL đang phục vụ (`None` khi chưa thiết lập / DB đã đóng).
-fn own_identity(state: &AppState, port: u16) -> Option<OwnIdentity> {
+/// Danh tính của CSDL đang phục vụ và khoá để xác minh máy khác (`None` khi chưa thiết lập / DB
+/// đã đóng).
+fn own_identity(state: &AppState, port: u16) -> Option<(OwnIdentity, Vec<ProofKey>)> {
     let guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
     if guard.is_closed() {
         return None;
     }
-    identity_of(&guard, port)
+    identity_of(&guard, port).map(|own| (own, proof_keys(&guard)))
 }
 
 /// Danh tính của một CSDL đã mở (`None` khi chưa thiết lập).
@@ -402,15 +463,20 @@ pub(crate) fn start_periodic(
             }
             let port = state.port.unwrap_or(0);
             let st = state.clone();
-            let Ok(Some(own)) = tokio::task::spawn_blocking(move || own_identity(&st, port)).await
+            let Ok(Some((own, keys))) =
+                tokio::task::spawn_blocking(move || own_identity(&st, port)).await
             else {
                 continue;
             };
-            let peers = tokio::select! {
+            let outcome = tokio::select! {
                 _ = hub.closed() => break,
-                p = probe(&mode, timeout) => p,
+                o = async {
+                    let peers = probe(&mode, timeout).await;
+                    let outcome = confirm_superseded(decide(&own, &peers), &keys, timeout).await;
+                    (outcome, peers)
+                } => o,
             };
-            let outcome = decide(&own, &peers);
+            let (outcome, peers) = outcome;
             if let GuardOutcome::Superseded { url, epoch } = &outcome {
                 if state.gate.state() == GateState::Maintenance {
                     // Đang khôi phục: kỷ nguyên có thể đổi, kiểm lại lần sau.

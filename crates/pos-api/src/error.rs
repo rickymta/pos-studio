@@ -26,6 +26,8 @@ pub const SERVER_MAINTENANCE: &str = "SERVER_MAINTENANCE";
 pub const MAIN_SUPERSEDED: &str = "MAIN_SUPERSEDED";
 /// Khôi phục lỗi giữa chừng (500): dữ liệu cũ đã được đưa về, server chạy tiếp.
 pub const RESTORE_FAILED: &str = "RESTORE_FAILED";
+/// Máy chính của cửa hàng vẫn đang chạy (khôi phục lúc thiết lập / nâng máy dự phòng bị từ chối).
+pub const MAIN_STILL_RUNNING: &str = "MAIN_STILL_RUNNING";
 
 /// Thân phản hồi lỗi chung của mọi endpoint.
 #[derive(Debug, Serialize, ToSchema)]
@@ -119,6 +121,21 @@ impl ApiError {
     /// Mã lỗi ổn định (`SERVER_MAINTENANCE`, `PERMISSION_DENIED`, ...).
     pub fn code(&self) -> &str {
         &self.0.code
+    }
+
+    /// 409: máy chính của cửa hàng ở `url` vẫn trả lời; khôi phục lên máy mới lúc này sẽ tạo hai
+    /// máy chính (máy cũ tự tắt vì kỷ nguyên mới cao hơn).
+    pub fn main_still_running(url: &str) -> ApiError {
+        let mut e = ApiError::new(
+            StatusCode::CONFLICT,
+            MAIN_STILL_RUNNING,
+            &format!(
+                "Máy chính của cửa hàng ở {url} vẫn đang chạy. Chỉ khôi phục lên máy mới khi máy \
+                 chính cũ đã hỏng hoặc đã tắt; nếu muốn dùng máy này, hãy ghép nối nó làm quầy phụ."
+            ),
+        );
+        e.0.details = Some(json!({ "url": url }));
+        e
     }
 
     pub fn main_device_required() -> ApiError {

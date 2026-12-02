@@ -728,6 +728,64 @@ async fn setup_restore_only_when_not_setup_and_loopback() {
     handle.shutdown_and_wait(Duration::from_secs(5)).await;
 }
 
+/// Khôi phục lên máy mới khi máy chính cũ của cửa hàng **vẫn chạy** (dò thấy): 409
+/// `MAIN_STILL_RUNNING`, máy mới vẫn chưa thiết lập (kỷ nguyên mới sẽ làm máy cũ tự tắt và dữ
+/// liệu bán sau lúc sao lưu nằm lại ở đó). Máy cũ tắt rồi thì khôi phục được.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn setup_restore_refused_while_old_main_alive() {
+    let old = start(SafetyConfig::for_test()).await;
+    let chu = old.login("chu").await;
+    let file = old.backup(&chu).await;
+    let archive_copy = tempfile::tempdir().unwrap();
+    let archive_path = archive_copy.path().join(&file);
+    std::fs::copy(old.backups_dir().join(&file), &archive_path).unwrap();
+    let old_url = format!("http://{}", old.handle.local_addr);
+
+    let dir = tempfile::tempdir().unwrap();
+    let safety = SafetyConfig {
+        guard: pos_api::GuardMode::Peers(vec![old_url.clone()]),
+        guard_timeout: Duration::from_millis(500),
+        ..SafetyConfig::for_test()
+    };
+    let handle = serve(config(dir.path(), safety)).await.unwrap();
+    let router = handle.router_for_test();
+    let version = [("x-pos-api-version", "1".to_string())];
+    let body = json!({"path": archive_path.display().to_string()});
+    let (status, resp) = send(
+        &router,
+        Method::POST,
+        "/api/v1/setup/restore",
+        Some(body.clone()),
+        &version,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{resp}");
+    assert_eq!(resp["code"], "MAIN_STILL_RUNNING");
+    assert_eq!(resp["details"]["url"], old_url.as_str());
+    let (_, health) = send(&router, Method::GET, "/api/v1/health", None, &[]).await;
+    assert_eq!(health["setup_required"], true, "{health}");
+    assert!(
+        !dir.path()
+            .join("restore-tmp")
+            .read_dir()
+            .is_ok_and(|mut d| d.next().is_some())
+    );
+
+    // Máy cũ đã tắt → khôi phục được.
+    old.stop().await;
+    let (status, resp) = send(
+        &router,
+        Method::POST,
+        "/api/v1/setup/restore",
+        Some(body),
+        &version,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    assert_eq!(resp["restore"]["main_epoch"], 2);
+    handle.shutdown_and_wait(Duration::from_secs(5)).await;
+}
+
 /// `pos-server --restore`: khôi phục khi server tắt; chạy lại thấy dữ liệu của bản.
 #[tokio::test]
 async fn restore_offline_for_cli() {

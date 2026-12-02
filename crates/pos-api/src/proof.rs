@@ -98,6 +98,17 @@ pub async fn verify_server(
     device_token: &str,
     timeout: Duration,
 ) -> std::io::Result<bool> {
+    verify_server_hash(base_url, device_id, &sha256_hex(device_token), timeout).await
+}
+
+/// Như [`verify_server`] khi chỉ biết `token_hash` của thiết bị (máy chính hỏi một máy chính
+/// khác tự nhận kỷ nguyên cao hơn: máy đó phải có CSDL thật của cửa hàng, V12).
+pub async fn verify_server_hash(
+    base_url: &str,
+    device_id: &str,
+    token_hash: &str,
+    timeout: Duration,
+) -> std::io::Result<bool> {
     let Some(authority) = base_url.trim_end_matches('/').strip_prefix("http://") else {
         return Ok(false);
     };
@@ -119,7 +130,7 @@ pub async fn verify_server(
     let Some(proof) = proof_of(&resp) else {
         return Ok(false);
     };
-    let expected = device_proof(&sha256_hex(device_token), device_id, &nonce, authority);
+    let expected = device_proof(token_hash, device_id, &nonce, authority);
     Ok(constant_time_eq(proof.as_bytes(), expected.as_bytes()))
 }
 

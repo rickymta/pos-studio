@@ -69,7 +69,8 @@ fn require_loopback(parts: &Parts) -> Result<(), ApiError> {
 /// Khôi phục bản sao lưu lên máy **chưa thiết lập** (máy mới thay máy chính hỏng, V5): chỉ từ
 /// chính máy này (loopback), không cần phiên. Kỷ nguyên máy chính = của bản + 1; máy chính của
 /// bản được cấp token mới (trả về một lần như thiết lập). Đã thiết lập → 409
-/// `SETUP_ALREADY_DONE`.
+/// `SETUP_ALREADY_DONE`. Còn dò thấy máy chính của cùng cửa hàng đang chạy (mDNS trên vỏ) → 409
+/// `MAIN_STILL_RUNNING` (khôi phục sẽ tạo máy chính kỷ nguyên mới và làm máy cũ tự tắt).
 #[utoipa::path(
     post,
     path = "/api/v1/setup/restore",
@@ -80,7 +81,7 @@ fn require_loopback(parts: &Parts) -> Result<(), ApiError> {
         (status = 200, body = SetupRestoreResponse),
         (status = 400, description = "VALIDATION_FAILED: field path / file", body = ErrorBody),
         (status = 403, description = "PERMISSION_DENIED (setup.local_only): chỉ khôi phục từ chính máy chủ", body = ErrorBody),
-        (status = 409, description = "SETUP_ALREADY_DONE, SCHEMA_TOO_NEW hoặc API_VERSION_MISMATCH", body = ErrorBody),
+        (status = 409, description = "SETUP_ALREADY_DONE, SCHEMA_TOO_NEW, MAIN_STILL_RUNNING (máy chính cùng cửa hàng còn chạy, details.url) hoặc API_VERSION_MISMATCH", body = ErrorBody),
         (status = 500, description = "RESTORE_FAILED: lỗi giữa chừng, máy vẫn ở trạng thái chưa thiết lập", body = ErrorBody),
     )
 )]

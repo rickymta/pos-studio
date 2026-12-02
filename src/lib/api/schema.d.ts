@@ -1688,7 +1688,8 @@ export interface paths {
      * Khôi phục bản sao lưu lên máy **chưa thiết lập** (máy mới thay máy chính hỏng, V5): chỉ từ
      *     chính máy này (loopback), không cần phiên. Kỷ nguyên máy chính = của bản + 1; máy chính của
      *     bản được cấp token mới (trả về một lần như thiết lập). Đã thiết lập → 409
-     *     `SETUP_ALREADY_DONE`.
+     *     `SETUP_ALREADY_DONE`. Còn dò thấy máy chính của cùng cửa hàng đang chạy (mDNS trên vỏ) → 409
+     *     `MAIN_STILL_RUNNING` (khôi phục sẽ tạo máy chính kỷ nguyên mới và làm máy cũ tự tắt).
      */
     post: operations['restore'];
     delete?: never;
@@ -11876,7 +11877,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description SETUP_ALREADY_DONE, SCHEMA_TOO_NEW hoặc API_VERSION_MISMATCH */
+      /** @description SETUP_ALREADY_DONE, SCHEMA_TOO_NEW, MAIN_STILL_RUNNING (máy chính cùng cửa hàng còn chạy, details.url) hoặc API_VERSION_MISMATCH */
       409: {
         headers: {
           [name: string]: unknown;
