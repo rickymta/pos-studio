@@ -12523,7 +12523,7 @@
             "items": {
               "$ref": "#/components/schemas/ShiftDto"
             },
-            "description": "`cash.view_all_shifts`: mọi quầy; chỉ `cash.shift`: ca của quầy này."
+            "description": "`cash.view_all_shifts`: mọi quầy; chỉ `cash.shift`: ca của quầy này và ca chính người\ndùng mở ở quầy khác."
           },
           "today": {
             "oneOf": [
@@ -12758,7 +12758,7 @@
           },
           "label": {
             "type": "string",
-            "description": "Nhãn ngắn để hiện: `03/11`, `02/11–08/11`, `11/2026`."
+            "description": "Nhãn ngắn để hiện: `03/11`, `02/11–08/11`, `11/2026`; khi các kỳ trải qua hơn một năm\nthì nhãn ngày / tuần có năm: `31/12/2026`, `28/12/2026–03/01/2027`."
           },
           "start": {
             "type": "string",

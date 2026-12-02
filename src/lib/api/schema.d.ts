@@ -2929,7 +2929,10 @@ export interface components {
       /** @description 30 ngày tới hôm nay, kỳ cuối là hôm nay; cần `report.sales`. */
       last_30_days?: components['schemas']['OverviewDayDto'][] | null;
       low_stock?: null | components['schemas']['LowStockDto'];
-      /** @description `cash.view_all_shifts`: mọi quầy; chỉ `cash.shift`: ca của quầy này. */
+      /**
+       * @description `cash.view_all_shifts`: mọi quầy; chỉ `cash.shift`: ca của quầy này và ca chính người
+       *     dùng mở ở quầy khác.
+       */
       open_shifts?: components['schemas']['ShiftDto'][] | null;
       today?: null | components['schemas']['SalesTotalsDto'];
       yesterday?: null | components['schemas']['SalesTotalsDto'];
@@ -3014,7 +3017,10 @@ export interface components {
       end: string;
       /** @description Ngày `2026-11-03`; tuần là thứ Hai đầu tuần `2026-11-02`; tháng `2026-11`. */
       key: string;
-      /** @description Nhãn ngắn để hiện: `03/11`, `02/11–08/11`, `11/2026`. */
+      /**
+       * @description Nhãn ngắn để hiện: `03/11`, `02/11–08/11`, `11/2026`; khi các kỳ trải qua hơn một năm
+       *     thì nhãn ngày / tuần có năm: `31/12/2026`, `28/12/2026–03/01/2027`.
+       */
       label: string;
       /** @description `YYYY-MM-DD`. */
       start: string;

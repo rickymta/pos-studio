@@ -1,6 +1,6 @@
 //! DTO của API (JSON) và chuyển đổi từ kiểu của `pos-core`.
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use pos_core::auth::devices::{DeviceInfo, DeviceKind, Paired, PairingCode};
 use pos_core::auth::roles::{PermissionGrant, RoleInfo};
 use pos_core::auth::session::LoginOutput;
@@ -3499,14 +3499,25 @@ pub struct PeriodDto {
     pub start: String,
     /// `YYYY-MM-DD`, gồm cả ngày này.
     pub end: String,
-    /// Nhãn ngắn để hiện: `03/11`, `02/11–08/11`, `11/2026`.
+    /// Nhãn ngắn để hiện: `03/11`, `02/11–08/11`, `11/2026`; khi các kỳ trải qua hơn một năm
+    /// thì nhãn ngày / tuần có năm: `31/12/2026`, `28/12/2026–03/01/2027`.
     pub label: String,
 }
 
-fn period_dto(p: Period, group: Group) -> PeriodDto {
+/// Các kỳ trải qua hơn một năm dương lịch (nhãn ngày / tuần khi đó phải có năm).
+fn spans_years<'a>(mut periods: impl Iterator<Item = &'a Period>) -> bool {
+    let Some(first) = periods.next() else {
+        return false;
+    };
+    let year = first.start.year();
+    first.end.year() != year || periods.any(|p| p.start.year() != year || p.end.year() != year)
+}
+
+fn period_dto(p: Period, group: Group, with_year: bool) -> PeriodDto {
+    let dm = if with_year { "%d/%m/%Y" } else { "%d/%m" };
     let label = match group {
-        Group::Day => p.start.format("%d/%m").to_string(),
-        Group::Week => format!("{}–{}", p.start.format("%d/%m"), p.end.format("%d/%m")),
+        Group::Day => p.start.format(dm).to_string(),
+        Group::Week => format!("{}–{}", p.start.format(dm), p.end.format(dm)),
         Group::Month => p.start.format("%m/%Y").to_string(),
     };
     PeriodDto {
@@ -3564,9 +3575,10 @@ pub struct PeriodRowDto {
 }
 
 fn period_rows(rows: Vec<PeriodRow>, group: Group) -> Vec<PeriodRowDto> {
+    let with_year = spans_years(rows.iter().map(|r| &r.period));
     rows.into_iter()
         .map(|r| PeriodRowDto {
-            period: period_dto(r.period, group),
+            period: period_dto(r.period, group, with_year),
             totals: r.totals.into(),
         })
         .collect()
@@ -4012,7 +4024,8 @@ pub struct OverviewDto {
     /// Cần `product.view`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expiring: Option<ExpiringSummaryDto>,
-    /// `cash.view_all_shifts`: mọi quầy; chỉ `cash.shift`: ca của quầy này.
+    /// `cash.view_all_shifts`: mọi quầy; chỉ `cash.shift`: ca của quầy này và ca chính người
+    /// dùng mở ở quầy khác.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_shifts: Option<Vec<ShiftDto>>,
 }
@@ -4023,9 +4036,10 @@ impl From<Overview> for OverviewDto {
             today: o.today.map(Into::into),
             yesterday: o.yesterday.map(Into::into),
             last_30_days: o.last_30_days.map(|s| {
+                let with_year = spans_years(s.iter().map(|d| &d.period));
                 s.into_iter()
                     .map(|d| OverviewDayDto {
-                        period: period_dto(d.period, Group::Day),
+                        period: period_dto(d.period, Group::Day, with_year),
                         invoice_count: d.invoice_count,
                         sales: d.sales,
                         return_count: d.return_count,

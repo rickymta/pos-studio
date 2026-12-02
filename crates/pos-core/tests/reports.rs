@@ -2812,6 +2812,17 @@ fn overview_sections_follow_permissions() {
             .collect::<Vec<_>>(),
         std::slice::from_ref(&fx.s2)
     );
+    // Cùng thu ngân đăng nhập ở két chính: ca của két chính và ca mình mở ở Quầy 2 (như `can_see`).
+    let roaming = actor_on(&fx.db, &fx.ids.cashier_user_id, &fx.owner.device_id);
+    let mut open: Vec<String> = overview(fx.db.conn(), &roaming, &clock)
+        .unwrap()
+        .open_shifts
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    open.sort();
+    assert_eq!(open, both);
 
     // Chỉ report.sales: doanh thu không lợi nhuận, không hàng thiếu / hạn dùng / ca.
     let seller = actor_with(&fx.db, &fx.ids, &[Permission::ReportSales]);

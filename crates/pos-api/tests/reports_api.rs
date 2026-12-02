@@ -280,6 +280,25 @@ async fn sales_report_over_http_matches_core() {
     assert_eq!(status, StatusCode::OK, "{r}");
     assert_eq!(r["series"][0]["period"]["label"], "11/2026");
     assert_eq!(r["series"][0]["totals"]["net"], 208_000);
+
+    // Khoảng qua năm mới: nhãn ngày / tuần có năm.
+    let (status, r) = get(
+        &app,
+        "/api/v1/reports/sales?from=2025-12-29&to=2026-01-04&group=day",
+        &chu,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["series"][2]["period"]["label"], "31/12/2025");
+    assert_eq!(r["series"][3]["period"]["label"], "01/01/2026");
+    let (status, r) = get(
+        &app,
+        "/api/v1/reports/sales?from=2025-12-29&to=2026-01-04&group=week",
+        &chu,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["series"][0]["period"]["label"], "29/12/2025–04/01/2026");
 }
 
 #[tokio::test]

@@ -69,7 +69,8 @@ pub struct Overview {
     pub low_stock: Option<LowStock>,
     /// `product.view`.
     pub expiring: Option<ExpiringSummary>,
-    /// `cash.view_all_shifts` → mọi két; chỉ `cash.shift` → ca của két này.
+    /// `cash.view_all_shifts` → mọi két; chỉ `cash.shift` → ca của két này và ca chính người
+    /// dùng mở ở két khác (như quyền xem ca).
     pub open_shifts: Option<Vec<Shift>>,
 }
 
@@ -273,7 +274,7 @@ pub fn overview(
         if has(Permission::CashViewAllShifts) {
             out.open_shifts = Some(shifts::open_shifts(conn, None)?);
         } else if has(Permission::CashShift) {
-            out.open_shifts = Some(shifts::open_shifts(conn, Some(&actor.device_id))?);
+            out.open_shifts = Some(shifts::open_shifts(conn, Some(actor))?);
         }
         Ok(out)
     })

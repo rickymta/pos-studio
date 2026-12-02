@@ -179,17 +179,22 @@ pub(crate) fn opened_between(
     Ok(items)
 }
 
-/// Ca đang mở (mọi két, hoặc chỉ két `device_id`), theo tên két, kèm tổng tiền.
+/// Ca đang mở theo tên két, kèm tổng tiền: `None` → mọi két; `Some(actor)` → các ca `actor`
+/// được xem khi thiếu `cash.view_all_shifts`, như `can_see` (ca của két này, hoặc ca chính người
+/// đó mở ở két khác).
 pub(crate) fn open_shifts(
     conn: &Connection,
-    device_id: Option<&str>,
+    visible_to: Option<&Actor>,
 ) -> Result<Vec<Shift>, CoreError> {
+    let device_id = visible_to.map(|a| a.device_id.as_str());
+    let user_id = visible_to.and_then(|a| a.user_id.as_deref());
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {COLS} {FROM} WHERE s.deleted_at IS NULL AND s.closed_at IS NULL \
-         AND (?1 IS NULL OR s.device_id = ?1) ORDER BY d.name, s.opened_at, s.id"
+         AND (?1 IS NULL OR s.device_id = ?1 OR (?2 IS NOT NULL AND s.opened_by = ?2)) \
+         ORDER BY d.name, s.opened_at, s.id"
     ))?;
     let mut items: Vec<Shift> = stmt
-        .query_map(params![device_id], row)?
+        .query_map(params![device_id, user_id], row)?
         .collect::<Result<_, _>>()?;
     for s in &mut items {
         s.totals = totals(conn, &s.id, s.opening_cash)?;

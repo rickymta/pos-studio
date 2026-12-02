@@ -143,6 +143,9 @@ async fn logo_upload_and_delete() {
     let (status, body) = app.upload("file", &png_with_alpha(100, 50), &ngan).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["details"]["permission"], "system.settings");
+    // Kiểm quyền trước khi đọc thân: thân sai (thiếu field file) vẫn là 403, không phải 400.
+    let (status, body) = app.upload("other", b"x", &ngan).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
     let seq = app.hub.last_seq();
     let (status, info) = app.upload("file", &png_with_alpha(1200, 300), &chu).await;

@@ -85,6 +85,8 @@ pub async fn upload_logo(
     Auth(actor): Auth,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<Json<StoreInfoDto>, ApiError> {
+    // Kiểm quyền trước khi đọc thân yêu cầu (không nhận cả file ảnh của người không có quyền).
+    actor.require(Permission::SystemSettings)?;
     let mut multipart =
         multipart.map_err(|_| ApiError::bad_body("yêu cầu phải là multipart/form-data"))?;
     let mut file = None;
@@ -99,8 +101,7 @@ pub async fn upload_logo(
         }
     }
     let bytes = file.ok_or_else(|| CoreError::validation("file", "thiếu file ảnh"))?;
-    // Kiểm quyền trước, rồi giải mã / nén NGOÀI khoá DB như ảnh hàng hoá.
-    actor.require(Permission::SystemSettings)?;
+    // Giải mã / nén NGOÀI khoá DB như ảnh hàng hoá.
     let logo = tokio::task::spawn_blocking(move || prepare_logo(&bytes))
         .await
         .map_err(|e| ApiError::internal(&e.to_string()))??;
