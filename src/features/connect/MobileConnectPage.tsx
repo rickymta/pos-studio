@@ -21,17 +21,19 @@ type Target = { urls: string[]; storeId?: string; code?: string };
 
 /**
  * Vì sao một địa chỉ không dùng được, xếp theo mức liên quan khi **không** địa chỉ nào dùng được:
- * khác phiên bản (nhiều khả năng đúng máy chính, cần cập nhật) > cửa hàng khác > máy chưa thiết
- * lập > không tới được.
+ * khác phiên bản (nhiều khả năng đúng máy chính, cần cập nhật) > máy chính cũ (V12) > cửa hàng
+ * khác > máy chưa thiết lập > không tới được.
  */
 type Miss =
   | { kind: 'incompatible'; server: string; serverApp?: string }
+  | { kind: 'stale' }
   | { kind: 'other-store' }
   | { kind: 'not-setup' }
   | { kind: 'unreachable' };
 
 const MISS_RANK: Record<Miss['kind'], number> = {
-  incompatible: 3,
+  incompatible: 4,
+  stale: 3,
   'other-store': 2,
   'not-setup': 1,
   unreachable: 0,
@@ -95,9 +97,11 @@ export function MobileConnectPage({ onDone }: { onDone: () => void }) {
         setError(
           m.kind === 'other-store'
             ? t.otherStore
-            : m.kind === 'not-setup'
-              ? vi.connect.notSetUp
-              : t.unreachable,
+            : m.kind === 'stale'
+              ? vi.connect.staleServer
+              : m.kind === 'not-setup'
+                ? vi.connect.notSetUp
+                : t.unreachable,
         );
       }
     } finally {

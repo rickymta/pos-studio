@@ -3,20 +3,20 @@ import { TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router';
 import { BACKUPS_KEY, backupWarnings } from '@/features/backup/backupModel';
 import type { BackupOverview } from '@/features/backup/backupModel';
+import { REPLICA_STATUS_KEY, standbyWarnings } from '@/features/standby/standbyModel';
+import type { ReplicaStatusDto } from '@/features/standby/standbyModel';
 import { useApi } from '@/lib/api/hooks';
-import type { components } from '@/lib/api/schema';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
-
-type ReplicaStatus = components['schemas']['ReplicaStatusDto'];
 
 /** Banner hỏi lại mỗi chừng này (V10). */
 export const SAFETY_POLL_MS = 60_000;
 
 /**
  * Cảnh báo an toàn dữ liệu cho người có `system.backup` (hỏi `GET /backups` và
- * `GET /replica/status` mỗi 60 s): sao lưu quá hạn / lỗi / thư mục không dùng được, máy chính khác
- * cùng cửa hàng (`conflict`). Không có cảnh báo thì ẩn. (Máy dự phòng chậm / mất kết nối: Task 12.)
+ * `GET /replica/status` mỗi 60 s): sao lưu quá hạn / lỗi / thư mục không dùng được, máy dự phòng
+ * chậm (> 60 s) / mất kết nối (> 10 phút), máy chính khác cùng cửa hàng (`conflict`). Không có cảnh
+ * báo thì ẩn.
  */
 export function SafetyBanner() {
   const api = useApi();
@@ -28,8 +28,8 @@ export function SafetyBanner() {
     refetchInterval: SAFETY_POLL_MS,
   });
   const replica = useQuery({
-    queryKey: ['replica-status'],
-    queryFn: () => api.get<ReplicaStatus>('/api/v1/replica/status'),
+    queryKey: REPLICA_STATUS_KEY,
+    queryFn: () => api.get<ReplicaStatusDto>('/api/v1/replica/status'),
     enabled: allowed,
     refetchInterval: SAFETY_POLL_MS,
   });
@@ -41,6 +41,7 @@ export function SafetyBanner() {
       if (w.severity === 'warn') messages.push(w.message);
     }
   }
+  messages.push(...standbyWarnings(replica.data));
   const conflict = replica.data?.conflict;
   if (conflict) {
     messages.push(

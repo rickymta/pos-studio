@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ChangeAddressButton } from '@/features/connect/ChangeAddressDialog';
 import { retryAfterSecs } from '@/lib/api/errors';
 import { useApi, useApiControl } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
@@ -148,6 +149,9 @@ export function LoginPage() {
         >
           {usePin ? vi.login.usePassword : vi.login.usePin}
         </button>
+        {counter && (
+          <ChangeAddressButton className="min-h-11 w-full text-slate-500 hover:underline" />
+        )}
         {counter && (
           <button
             type="button"

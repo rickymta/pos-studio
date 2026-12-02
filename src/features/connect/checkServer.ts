@@ -2,6 +2,7 @@ import { apiVersion, createApiClient } from '@/lib/api/client';
 import type { VersionMismatch } from '@/lib/api/client';
 import type { components } from '@/lib/api/schema';
 import { compareApi } from './connectModel';
+import { isStaleHealth } from './epochFence';
 
 export type Health = components['schemas']['HealthResponse'];
 
@@ -9,13 +10,16 @@ export type ServerCheck =
   | { kind: 'ok'; health: Health }
   | { kind: 'unreachable' }
   | { kind: 'not-setup' }
-  | { kind: 'incompatible'; server: string; serverApp?: string };
+  | { kind: 'incompatible'; server: string; serverApp?: string }
+  /** Máy chính cũ: đã bị thay, hoặc kỷ nguyên thấp hơn kỷ nguyên đã thấy (V12). */
+  | { kind: 'stale'; health: Health };
 
 const TIMED_OUT = Symbol('timeout');
 
 /**
  * Gọi `GET /health` của địa chỉ (không token) và xét có dùng được làm máy chính không. Có
  * `timeoutMs` thì quá hạn coi như không tới được (điện thoại thử lần lượt nhiều địa chỉ trong QR).
+ * Máy trả lời là máy chính cũ (rào kỷ nguyên) → `stale`.
  */
 export async function checkServer(
   url: string,
@@ -57,5 +61,6 @@ export async function checkServer(
     return { kind: 'incompatible', server: health.api_version, serverApp: health.app_version };
   }
   if (health.setup_required) return { kind: 'not-setup' };
+  if (isStaleHealth(health)) return { kind: 'stale', health };
   return { kind: 'ok', health };
 }

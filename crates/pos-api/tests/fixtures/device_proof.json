@@ -1,0 +1,8 @@
+{
+  "_comment": "Bằng chứng devices/prove (P2): proof = HMAC-SHA256 hex, khoá = SHA-256 hex của token, trên 'pos-studio/device-proof/v1' + LF + device_id + LF + nonce + LF + host. Rust (proof.rs) và TS (verifyServer.test.ts) cùng đọc file này.",
+  "token": "Zq3xV8mN2pL7wK4tR9yB6cH1dF5gJ0sA-device-token",
+  "device_id": "0190a5e0-7b3c-7000-8000-00000000c0de",
+  "nonce": "n0nce_ABCdef-0123456789xyz",
+  "host": "192.168.1.10:47615",
+  "proof": "c36edaadc09d7e8a42112205f7cb56be788664bdf8b468a99213772d29552deb"
+}

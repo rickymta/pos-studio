@@ -59,6 +59,10 @@ export function FindServerPage({ onDone, onBack }: { onDone: () => void; onBack?
           setError(vi.connect.notSetUp);
           return;
         }
+        if (r.kind === 'stale') {
+          setError(vi.connect.staleServer);
+          return;
+        }
         // Quầy phụ phải ghép nối riêng: bỏ token cũ trong bộ nhớ (vỏ còn giữ thì nạp lại sau).
         useSession.getState().clearDevice();
         try {

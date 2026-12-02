@@ -177,6 +177,29 @@ mod tests {
         assert!(validate_request(&"d".repeat(65), &"a".repeat(16)).is_err());
     }
 
+    /// Công thức bằng chứng khớp với giao diện (`src/features/connect/verifyServer.ts`, V20):
+    /// cả hai cùng đọc `tests/fixtures/device_proof.json`.
+    #[test]
+    fn device_proof_matches_shared_fixture() {
+        let raw = include_str!("../tests/fixtures/device_proof.json");
+        let f: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let s = |k: &str| f[k].as_str().unwrap().to_string();
+        let (token, device_id, nonce, host) = (s("token"), s("device_id"), s("nonce"), s("host"));
+        assert!(validate_request(&device_id, &nonce).is_ok());
+        let proof = device_proof(&sha256_hex(&token), &device_id, &nonce, &host);
+        assert_eq!(proof, s("proof"));
+        // Host khác → bằng chứng khác.
+        assert_ne!(
+            device_proof(
+                &sha256_hex(&token),
+                &device_id,
+                &nonce,
+                "192.168.1.11:47615"
+            ),
+            s("proof")
+        );
+    }
+
     #[test]
     fn parse_proof_response_reads_only_200_json() {
         let ok = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 13\r\n\r\n{\"proof\":\"ab\"}";

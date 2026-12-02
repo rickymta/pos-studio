@@ -70,4 +70,44 @@ describe('SafetyBanner', () => {
     expect(screen.queryByText(t.backup.warnings.sameDisk)).toBeNull();
     expect(banner.querySelector('a')?.getAttribute('href')).toBe('/backup');
   });
+  it('máy dự phòng chậm / mất kết nối lên banner; đang sao chép thì không', async () => {
+    let state = 'streaming';
+    stubApi((c) => {
+      if (c.path === '/api/v1/backups') return json(500, { code: 'X', message: 'x' });
+      if (c.path === '/api/v1/replica/status') {
+        return json(200, {
+          standby: {
+            device_id: 'q1',
+            name: 'Quầy 1',
+            state,
+            connected: state !== 'disconnected',
+            acked_seq: 1,
+            head_seq: 5,
+            lag_rows: 4,
+            lag_seconds: 125,
+            since: old,
+            disconnected_at: state === 'disconnected' ? old : null,
+          },
+          conflict: null,
+        });
+      }
+      return undefined;
+    });
+    loginAs(['system.backup'], 'Chủ', 'Chủ cửa hàng');
+    const a = mount();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByRole('alert')).toBeNull();
+    a.unmount();
+
+    state = 'lagging';
+    const b = mount();
+    expect(
+      await screen.findByText('Máy dự phòng Quầy 1 chậm: 4 thay đổi chưa sao, chậm 2 phút.'),
+    ).toBeTruthy();
+    b.unmount();
+
+    state = 'disconnected';
+    mount();
+    expect(await screen.findByText(/^Máy dự phòng Quầy 1 mất kết nối từ/)).toBeTruthy();
+  });
 });

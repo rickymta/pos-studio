@@ -19,6 +19,13 @@ interface SessionState {
   deviceUnknown: boolean;
   /** Tên thiết bị trước khi mất token (thu hồi / không còn nhận ra): tên mặc định khi ghép lại. */
   lastDeviceName?: string;
+  /**
+   * Kỷ nguyên máy chính cao nhất đã thấy theo cửa hàng (`store_id` → `main_epoch`, V12): máy trả
+   * lời kỷ nguyên thấp hơn là máy chính cũ, không nối. Giữ qua đổi máy chính / ghép nối lại.
+   */
+  knownEpoch: Record<string, number>;
+  /** Ghi nhận kỷ nguyên `epoch` của cửa hàng (chỉ tăng). */
+  noteEpoch: (storeId: string, epoch: number) => void;
   /** Đặt token thiết bị; `name` không truyền thì giữ tên cũ khi token không đổi. */
   setDevice: (token: string, name?: string) => void;
   /** Bị thu hồi: xoá token thiết bị và phiên, bật `deviceRevoked`, nhớ tên thiết bị. */
@@ -60,6 +67,13 @@ export const useSession = create<SessionState>()(
       permissions: [],
       deviceRevoked: false,
       deviceUnknown: false,
+      knownEpoch: {},
+      noteEpoch: (storeId, epoch) => {
+        if (!storeId || !Number.isFinite(epoch)) return;
+        const known = get().knownEpoch[storeId];
+        if (known !== undefined && known >= epoch) return;
+        set((s) => ({ knownEpoch: { ...s.knownEpoch, [storeId]: epoch } }));
+      },
       setDevice: (token, name) =>
         set((s) => ({
           deviceToken: token,
@@ -119,6 +133,7 @@ export const useSession = create<SessionState>()(
         user: s.user,
         permissions: s.permissions,
         discountMaxPct: s.discountMaxPct,
+        knownEpoch: s.knownEpoch,
       }),
     },
   ),

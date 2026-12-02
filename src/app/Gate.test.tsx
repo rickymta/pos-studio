@@ -1,11 +1,12 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ApiProvider } from '@/lib/api/hooks';
+import { ApiProvider, createQueryClient } from '@/lib/api/hooks';
 import type { ConnectionInfo } from '@/lib/native';
 import { vi as t } from '@/locales/vi';
 import { useSession } from '@/stores/session';
+import { App } from './App';
 import { Gate } from './Gate';
 import { loadConnection } from './loadConnection';
 
@@ -15,6 +16,9 @@ const native = vi.hoisted(() => ({
   deviceHostname: vi.fn(() => Promise.resolve('QUAY-1')),
   canDiscover: vi.fn(() => false),
   clearDeviceCredentials: vi.fn(() => Promise.resolve()),
+  demoteToCounter: vi.fn(),
+  setMode: vi.fn(),
+  rediscoverServer: vi.fn(),
 }));
 vi.mock('@/lib/native', async (orig) => ({ ...(await orig<object>()), ...native }));
 
@@ -298,5 +302,90 @@ describe('Gate', () => {
     });
     await loadConnection();
     await waitFor(() => expect(useSession.getState().deviceToken).toBe('moi'));
+  });
+  it('ConnectionInfo.error MAIN_SUPERSEDED → SupersededScreen; Chuyển thành quầy phụ gọi demoteToCounter', async () => {
+    stub({});
+    useSession.setState({ deviceToken: 'tok-main', sessionToken: 's' });
+    const superseded = {
+      mode: 'main',
+      base_url: 'http://127.0.0.1:47615',
+      app_version: '0.1.0',
+      error: 'MAIN_SUPERSEDED',
+      error_url: 'http://192.168.1.20:47615',
+    };
+    native.getConnection.mockResolvedValue(superseded);
+    native.demoteToCounter.mockImplementation(() => {
+      native.getConnection.mockResolvedValue({ mode: null, base_url: null, app_version: '0.1.0' });
+      return Promise.resolve({ mode: null, base_url: null, app_version: '0.1.0' });
+    });
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <App />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(t.superseded.title)).toBeTruthy();
+    expect(screen.getByText(t.superseded.body('http://192.168.1.20:47615'))).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: t.superseded.demote }));
+    const confirm = await screen.findByRole('alertdialog', { name: t.superseded.demoteTitle });
+    expect(native.demoteToCounter).not.toHaveBeenCalled();
+    await userEvent.click(within(confirm).getByRole('button', { name: t.superseded.demote }));
+    await waitFor(() => expect(native.demoteToCounter).toHaveBeenCalledOnce());
+    // Về màn chọn chế độ; token của máy chính cũ bị bỏ.
+    expect(await screen.findByText(t.mode.title)).toBeTruthy();
+    expect(useSession.getState().deviceToken).toBeUndefined();
+  });
+
+  it('ANOTHER_MAIN_RUNNING: Thử lại mở lại máy chủ; chuyển thành quầy phụ của máy kia', async () => {
+    stub({});
+    native.getConnection.mockResolvedValue({
+      mode: 'main',
+      base_url: 'http://127.0.0.1:47615',
+      app_version: '0.1.0',
+      error: 'ANOTHER_MAIN_RUNNING',
+      error_url: 'http://192.168.1.20:47615',
+    });
+    native.setMode.mockResolvedValue({});
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <App />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText(t.superseded.anotherBody('http://192.168.1.20:47615')),
+    ).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: t.common.retry }));
+    await waitFor(() => expect(native.setMode).toHaveBeenCalledWith('main'));
+
+    await userEvent.click(screen.getByRole('button', { name: t.superseded.toCounter }));
+    const confirm = await screen.findByRole('alertdialog', { name: t.superseded.toCounterTitle });
+    await userEvent.click(within(confirm).getByRole('button', { name: t.superseded.toCounter }));
+    await waitFor(() =>
+      expect(native.setMode).toHaveBeenCalledWith('counter', 'http://192.168.1.20:47615'),
+    );
+  });
+
+  it('rào kỷ nguyên: quầy phụ gặp máy kỷ nguyên thấp hơn → màn máy chính cũ; máy chính tự thấy bị thay → SupersededScreen', async () => {
+    useSession.setState({ deviceToken: 'd1' });
+    stub({ 'GET /api/v1/health': () => json(200, { ...HEALTH, status: 'ok', main_epoch: 3 }) });
+    const a = mount({ mode: 'counter', store_id: 's1' });
+    expect(await screen.findByRole('button', { name: t.login.submit })).toBeTruthy();
+    // Kỷ nguyên của máy chính đang dùng được ghi nhớ.
+    await waitFor(() => expect(useSession.getState().knownEpoch).toEqual({ s1: 3 }));
+    a.unmount();
+
+    stub({ 'GET /api/v1/health': () => json(200, { ...HEALTH, status: 'ok', main_epoch: 2 }) });
+    const b = mount({ mode: 'counter', store_id: 's1' });
+    expect(await screen.findByText(t.connect.staleTitle)).toBeTruthy();
+    expect(screen.getByRole('button', { name: t.connect.changeAddress })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: t.login.submit })).toBeNull();
+    expect(useSession.getState().knownEpoch).toEqual({ s1: 3 });
+    b.unmount();
+
+    stub({
+      'GET /api/v1/health': () => json(200, { ...HEALTH, status: 'superseded', main_epoch: 1 }),
+    });
+    mount({ mode: 'main', store_id: 's1' });
+    expect(await screen.findByText(t.superseded.title)).toBeTruthy();
   });
 });

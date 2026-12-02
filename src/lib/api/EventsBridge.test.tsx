@@ -14,6 +14,8 @@ const native = vi.hoisted(() => ({
     Promise.resolve({ mode: 'counter', base_url: 'http://10.0.0.9:47615', app_version: '0.1.0' }),
   ),
   canDiscover: vi.fn(() => false),
+  canStandby: vi.fn(() => false),
+  standbyRefresh: vi.fn(() => Promise.resolve()),
 }));
 vi.mock('@/lib/native', async (orig) => ({ ...(await orig<object>()), ...native }));
 
@@ -36,7 +38,7 @@ function Probe() {
   return null;
 }
 
-function mount(mode: 'main' | 'counter' = 'main') {
+function mount(mode: 'main' | 'counter' | 'mobile' = 'main') {
   return render(
     <ApiProvider baseUrl="http://x:47615" mode={mode}>
       <Probe />
@@ -64,6 +66,8 @@ beforeEach(() => {
   native.clearDeviceCredentials.mockClear();
   native.rediscoverServer.mockClear();
   native.canDiscover.mockReturnValue(false);
+  native.canStandby.mockReturnValue(false);
+  native.standbyRefresh.mockClear();
 });
 
 afterEach(() => {
@@ -209,6 +213,35 @@ describe('EventsBridge', () => {
     }
     await act(async () => {});
     expect(native.rediscoverServer).toHaveBeenCalledOnce();
+  });
+
+  it('settings.changed id standby trên quầy desktop gọi standbyRefresh; máy chính / điện thoại thì không; đóng 4410 gọi rediscoverServer', async () => {
+    native.canStandby.mockReturnValue(true);
+    const a = mount('counter');
+    let ws = online();
+    act(() => ws.receive({ ...ev('settings.changed', ['printer.q1']) }));
+    expect(native.standbyRefresh).not.toHaveBeenCalled();
+    act(() => ws.receive({ ...ev('settings.changed', ['standby']) }));
+    expect(native.standbyRefresh).toHaveBeenCalledOnce();
+
+    // Máy chính đã bị thay: không tự nối lại, tìm máy chính mới.
+    act(() => ws.serverClose(4410));
+    await act(async () => {});
+    expect(native.rediscoverServer).toHaveBeenCalledOnce();
+    expect(useConnection.getState()).toMatchObject({ status: 'offline' });
+    const count = FakeWebSocket.instances.length;
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(FakeWebSocket.instances).toHaveLength(count);
+    a.unmount();
+
+    for (const mode of ['main', 'mobile'] as const) {
+      native.standbyRefresh.mockClear();
+      const v = mount(mode);
+      ws = online();
+      act(() => ws.receive({ ...ev('settings.changed', ['standby']) }));
+      expect(native.standbyRefresh).not.toHaveBeenCalled();
+      v.unmount();
+    }
   });
 
   it('máy chính không tìm lại máy chính; chưa có phiên thì không nối', () => {

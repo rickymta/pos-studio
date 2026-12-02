@@ -6,14 +6,18 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Field } from '@/components/Field';
 import { Modal } from '@/components/Modal';
 import { btnPrimary, btnSecondary, inputCls } from '@/components/styles';
+import { REPLICA_STATUS_KEY } from '@/features/standby/standbyModel';
+import { StandbyStatusCard } from '@/features/standby/StandbyStatusCard';
+import { useWriteLock } from '@/hooks/useWriteLock';
 import { errorMessage, reasonMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
 import { formatDateTime } from '@/lib/format';
 import { toast } from '@/lib/toast';
 import { vi } from '@/locales/vi';
+import { useSession } from '@/stores/session';
 import { AddDeviceDialog } from './AddDeviceDialog';
-import { canRepair, canRevoke, deviceStatus } from './devicesModel';
+import { canBeStandby, canRepair, canRevoke, deviceStatus } from './devicesModel';
 import type { Device } from './devicesModel';
 
 type Health = components['schemas']['HealthResponse'];
@@ -100,6 +104,8 @@ function DevicesContent() {
   /** "Ghép lại" một thiết bị chưa thu hồi: hỏi trước, vì máy đang dùng sẽ bị ngắt (N2). */
   const [repairing, setRepairing] = useState<Device | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const canBackup = useSession((s) => s.can('system.backup'));
+  const locked = useWriteLock();
   const devices = useQuery({
     queryKey: ['devices'],
     queryFn: () => api.get<Device[]>('/api/v1/devices'),
@@ -131,6 +137,20 @@ function DevicesContent() {
       toast.error(reasonMessage(e));
     } finally {
       void qc.invalidateQueries({ queryKey: ['devices'] });
+    }
+  }
+
+  /** Chỉ định / bỏ chỉ định máy dự phòng (V9, `system.backup`); mọi client nhận `settings.changed`. */
+  async function setStandby(d: Device, on: boolean) {
+    try {
+      if (on) await api.put('/api/v1/replica/standby', { device_id: d.id });
+      else await api.del('/api/v1/replica/standby');
+      toast.success(on ? t.standbySet(d.name) : t.standbyCleared);
+    } catch (e) {
+      toast.error(reasonMessage(e));
+    } finally {
+      void qc.invalidateQueries({ queryKey: ['devices'] });
+      void qc.invalidateQueries({ queryKey: REPLICA_STATUS_KEY });
     }
   }
 
@@ -178,7 +198,14 @@ function DevicesContent() {
                       </span>
                     )}
                   </td>
-                  <td className="px-3 py-2">{t.kinds[d.kind]}</td>
+                  <td className="px-3 py-2">
+                    {t.kinds[d.kind]}
+                    {d.is_standby && (
+                      <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-800">
+                        {t.standbyBadge}
+                      </span>
+                    )}
+                  </td>
                   <td
                     className={`px-3 py-2 ${
                       st.kind === 'online'
@@ -219,6 +246,17 @@ function DevicesContent() {
                         {t.repair}
                       </button>
                     )}
+                    {canBackup && canBeStandby(d) && (
+                      <button
+                        type="button"
+                        className="text-blue-700 hover:underline disabled:opacity-50"
+                        disabled={locked}
+                        title={d.is_standby ? undefined : t.standbyOnlyDesktop}
+                        onClick={() => void setStandby(d, !d.is_standby)}
+                      >
+                        {d.is_standby ? t.unmakeStandby : t.makeStandby}
+                      </button>
+                    )}
                     {canRevoke(d) && (
                       <button
                         type="button"
@@ -235,6 +273,8 @@ function DevicesContent() {
           </tbody>
         </table>
       )}
+
+      {canBackup && <StandbyStatusCard />}
 
       {adding && (
         <AddDeviceDialog

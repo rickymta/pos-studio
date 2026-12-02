@@ -55,6 +55,7 @@ const Q2 = device({
   last_seen_at: new Date(NOW - 5 * 60_000).toISOString(),
 });
 const OLD = device({ id: 'q3', name: 'Quầy cũ', revoked_at: '2026-11-27T09:00:00.000Z' });
+const PHONE = device({ id: 'p1', name: 'Điện thoại kho', kind: 'mobile' });
 
 const QR_PAYLOAD = 'posstudio://pair?v=1&s=s1&c=482913&u=http://192.168.1.10:47615';
 const QR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect/></svg>';
@@ -66,7 +67,10 @@ interface Call {
 }
 
 function fakeApi(opts: { holdCode?: Promise<void> } = {}) {
-  const state = { devices: [MAIN, Q1, Q2, OLD] };
+  const state: { devices: Device[]; standby: string | null } = {
+    devices: [MAIN, Q1, Q2, OLD, PHONE],
+    standby: null,
+  };
   const calls: Call[] = [];
   vi.stubGlobal(
     'fetch',
@@ -104,14 +108,39 @@ function fakeApi(opts: { holdCode?: Promise<void> } = {}) {
           ),
         );
       }
+      if (path === '/api/v1/replica/standby') {
+        state.standby = method === 'PUT' ? (body as { device_id: string }).device_id : null;
+        state.devices = state.devices.map((x) => ({ ...x, is_standby: x.id === state.standby }));
+        return Promise.resolve(method === 'PUT' ? json(200, {}) : json(204, null));
+      }
+      if (path === '/api/v1/replica/status') {
+        const sb = state.devices.find((x) => x.id === state.standby);
+        return Promise.resolve(
+          json(200, {
+            standby: sb && {
+              device_id: sb.id,
+              name: sb.name,
+              state: 'lagging',
+              connected: true,
+              acked_seq: 90,
+              head_seq: 102,
+              lag_rows: 12,
+              lag_seconds: 75,
+              since: '2026-11-28T07:00:00.000Z',
+              last_ack_at: '2026-11-28T07:58:45.000Z',
+            },
+            conflict: null,
+          }),
+        );
+      }
       return Promise.resolve(json(404, { code: 'NOT_FOUND', message: 'Không tìm thấy' }));
     }),
   );
   return { calls, state };
 }
 
-function renderPage() {
-  useSession.setState({ permissions: ['system.devices'], sessionToken: 's' });
+function renderPage(permissions = ['system.devices']) {
+  useSession.setState({ permissions, sessionToken: 's' });
   return render(
     <ApiProvider baseUrl="http://x">
       <DevicesPage />
@@ -119,7 +148,7 @@ function renderPage() {
   );
 }
 
-const row = (name: string) => screen.getByText(name).closest('tr')!;
+const row = (name: string) => within(screen.getByRole('table')).getByText(name).closest('tr')!;
 
 beforeEach(() => {
   // Chỉ giả đồng hồ và setInterval (đếm ngược, hỏi lại danh sách); setTimeout thật cho
@@ -310,5 +339,44 @@ describe('DevicesPage', () => {
       .filter((c) => c.path.startsWith('/api/v1/devices/pairing-codes'))
       .map((c) => c.method);
     expect(order).toEqual(['POST', 'DELETE']);
+  });
+  it('Đặt làm máy dự phòng chỉ cho quầy phụ desktop; nhãn Máy dự phòng; thẻ trạng thái hiện độ trễ', async () => {
+    const { calls } = fakeApi();
+    // Không có system.backup: không có nút, không có thẻ, không hỏi /replica/status.
+    const a = renderPage();
+    await screen.findByText('Quầy 1');
+    expect(screen.queryByRole('button', { name: d.makeStandby })).toBeNull();
+    expect(screen.queryByRole('region', { name: t.standby.cardTitle })).toBeNull();
+    expect(calls.some((c) => c.path === '/api/v1/replica/status')).toBe(false);
+    a.unmount();
+
+    renderPage(['system.devices', 'system.backup']);
+    await screen.findByText('Quầy 1');
+    const card = await screen.findByRole('region', { name: t.standby.cardTitle });
+    expect(await within(card).findByText(t.standby.none)).toBeTruthy();
+    // Chỉ quầy phụ chưa thu hồi: không phải máy chính, điện thoại, quầy đã thu hồi.
+    expect(within(row('Quầy thu chính')).queryByRole('button', { name: d.makeStandby })).toBeNull();
+    expect(within(row('Điện thoại kho')).queryByRole('button', { name: d.makeStandby })).toBeNull();
+    expect(within(row('Quầy cũ')).queryByRole('button', { name: d.makeStandby })).toBeNull();
+    expect(within(row('Quầy 2')).getByRole('button', { name: d.makeStandby })).toBeTruthy();
+
+    const user = userEvent.setup();
+    await user.click(within(row('Quầy 1')).getByRole('button', { name: d.makeStandby }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'PUT')).toEqual({
+        method: 'PUT',
+        path: '/api/v1/replica/standby',
+        body: { device_id: 'q1' },
+      }),
+    );
+    expect(await within(row('Quầy 1')).findByText(d.standbyBadge)).toBeTruthy();
+    expect(within(row('Quầy 1')).getByRole('button', { name: d.unmakeStandby })).toBeTruthy();
+    expect(await within(card).findByText('12 thay đổi chưa sao, chậm 1 phút')).toBeTruthy();
+    expect(within(card).getByText(t.standby.mainStates.lagging)).toBeTruthy();
+    expect(useToasts.getState().items.map((i) => i.message)).toContain(d.standbySet('Quầy 1'));
+
+    await user.click(within(row('Quầy 1')).getByRole('button', { name: d.unmakeStandby }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true));
+    expect(await within(card).findByText(t.standby.none)).toBeTruthy();
   });
 });

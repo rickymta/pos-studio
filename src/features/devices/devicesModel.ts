@@ -60,3 +60,11 @@ export function canRevoke(d: Device): boolean {
 export function canRepair(d: Device): boolean {
   return d.kind !== 'main' && !d.is_current;
 }
+
+/**
+ * Làm máy dự phòng được (V9): quầy phụ chưa thu hồi. Máy chính chỉ nhận quầy phụ; quầy phải chạy
+ * ứng dụng desktop mới sao chép được (máy chính không biết nền tảng của quầy, nên nút có ghi chú).
+ */
+export function canBeStandby(d: Device): boolean {
+  return d.kind === 'counter' && !d.revoked_at;
+}

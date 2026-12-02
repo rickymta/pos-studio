@@ -20,6 +20,8 @@ export const CLOSE = {
   DEVICE_REVOKED: 4403,
   DEVICE_UNKNOWN: 4404,
   VERSION_MISMATCH: 4409,
+  /** Máy chính này đã bị máy chính mới thay (`MAIN_SUPERSEDED`, V12): không tự nối lại. */
+  MAIN_SUPERSEDED: 4410,
 } as const;
 
 /** Không nhận được tin nào (kể cả `heartbeat` mỗi 10 giây) trong từng này thì coi là mất (N8). */
@@ -57,6 +59,8 @@ export interface EventStreamOptions {
   onClose4404: () => void;
   /** Khác phiên bản API: không tự nối lại. */
   onIncompatible: (d: VersionMismatch) => void;
+  /** Máy chính đã bị thay (4410): không tự nối lại; nơi gọi tìm máy chính mới. */
+  onClose4410?: () => void;
   WebSocketImpl?: typeof WebSocket;
   random?: () => number;
 }
@@ -200,6 +204,11 @@ export function createEventStream(opts: EventStreamOptions): EventStream {
       case CLOSE.VERSION_MISMATCH:
         done = true;
         opts.onIncompatible(mismatch ?? { server: '?' });
+        return;
+      case CLOSE.MAIN_SUPERSEDED:
+        done = true;
+        report('offline', { reason: 'lost', attempt: failures });
+        opts.onClose4410?.();
         return;
     }
     if (code === CLOSE.SERVICE_RESTART) {

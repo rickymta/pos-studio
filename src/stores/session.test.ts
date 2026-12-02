@@ -92,6 +92,7 @@ describe('session store', () => {
         'deviceRevoked',
         'deviceToken',
         'deviceUnknown',
+        'knownEpoch',
         'permissions',
         'sessionToken',
         'user',

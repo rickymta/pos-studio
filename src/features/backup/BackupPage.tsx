@@ -3,6 +3,7 @@ import { TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { btnPrimary, btnSecondary } from '@/components/styles';
+import { StandbyStatusCard } from '@/features/standby/StandbyStatusCard';
 import { useWriteLock } from '@/hooks/useWriteLock';
 import { errorMessage } from '@/lib/api/errors';
 import { useApi, useApiControl } from '@/lib/api/hooks';
@@ -126,7 +127,7 @@ function Status({ o }: { o: BackupOverview }) {
 
 /**
  * Trang "Sao lưu & an toàn" (`system.backup`): sao lưu (trạng thái, sao lưu ngay, danh sách), cài
- * đặt, khôi phục (chỉ trên máy chính), kiểm tra toàn vẹn, cập nhật (desktop).
+ * đặt, khôi phục (chỉ trên máy chính), máy dự phòng, kiểm tra toàn vẹn, cập nhật (desktop).
  */
 export function BackupPage() {
   const api = useApi();
@@ -179,6 +180,7 @@ export function BackupPage() {
           </Card>
         </>
       )}
+      <StandbyStatusCard />
       <Card title={t.integrityTitle}>
         <IntegrityPanel />
       </Card>

@@ -1,20 +1,23 @@
 import { useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { RouterProvider } from 'react-router';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { compareApi } from '@/features/connect/connectModel';
+import { isStaleHealth, noteEpoch } from '@/features/connect/epochFence';
 import { IncompatiblePage } from '@/features/connect/IncompatiblePage';
 import { PairPage } from '@/features/connect/PairPage';
 import {
   Centered,
   NotSetUpScreen,
+  StaleServerScreen,
   StoreMismatchScreen,
   UnreachableScreen,
 } from '@/features/connect/StatusScreens';
 import { SetupPage } from '@/features/setup/SetupPage';
+import { SupersededScreen } from '@/features/standby/SupersededScreen';
 import { apiVersion } from '@/lib/api/client';
 import { EventsBridge } from '@/lib/api/EventsBridge';
-import { useApi, useBaseUrl } from '@/lib/api/hooks';
+import { useApi, useApiControl, useBaseUrl } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
 import { isClientMode } from '@/lib/native';
 import type { ConnectionInfo } from '@/lib/native';
@@ -40,13 +43,16 @@ function Authed({ mode }: { mode: ConnectionInfo['mode'] }) {
 
 /**
  * Chọn màn theo `/health` và chế độ thiết bị (theo thứ tự): đang tải → không kết nối được →
- * khác phiên bản → khác cửa hàng (thiết bị khách) → chưa thiết lập (máy chính: thiết lập; thiết
- * bị khách: báo, vì `/setup` chỉ nhận từ loopback) → thiết bị khách chưa ghép nối → đăng nhập →
- * giao diện chính. "Thiết bị khách" là quầy phụ hoặc điện thoại (`isClientMode`).
+ * khác phiên bản → khác cửa hàng (thiết bị khách) → máy chính cũ (rào kỷ nguyên V12: máy chính
+ * thấy mình bị thay → màn "bị thay"; thiết bị khách → màn "máy chính cũ") → chưa thiết lập (máy
+ * chính: thiết lập; thiết bị khách: báo, vì `/setup` chỉ nhận từ loopback) → thiết bị khách chưa
+ * ghép nối → đăng nhập → giao diện chính. "Thiết bị khách" là quầy phụ hoặc điện thoại
+ * (`isClientMode`). Mỗi lần đọc được `/health` thì ghi nhận kỷ nguyên máy chính.
  */
 export function Gate({ conn }: { conn: Pick<ConnectionInfo, 'mode' | 'store_id'> }) {
   const api = useApi();
   const baseUrl = useBaseUrl();
+  const control = useApiControl();
   // Thiết bị khách (quầy phụ, điện thoại): ghép nối, không bao giờ thấy màn thiết lập.
   const counter = isClientMode(conn.mode);
   const hasDevice = useSession((s) => s.deviceToken !== undefined);
@@ -56,6 +62,13 @@ export function Gate({ conn }: { conn: Pick<ConnectionInfo, 'mode' | 'store_id'>
     queryFn: () => api.get<Health>('/api/v1/health'),
   });
   const retry = () => void health.refetch();
+  const h0 = health.data;
+  useEffect(() => {
+    // Ghi nhận kỷ nguyên của máy chính đang dùng (không ghi máy chính cũ).
+    if (h0 && h0.status !== 'superseded' && !(counter && isStaleHealth(h0))) {
+      noteEpoch(h0.store_id, h0.main_epoch);
+    }
+  }, [h0, counter]);
 
   if (health.isPending) return <Centered>{vi.app.loading}</Centered>;
   const h = health.data;
@@ -93,6 +106,13 @@ export function Gate({ conn }: { conn: Pick<ConnectionInfo, 'mode' | 'store_id'>
   if (counter && conn.store_id && h.store_id && conn.store_id !== h.store_id) {
     return <StoreMismatchScreen storeName={h.store_name} />;
   }
+  // Máy chính chỉ tin cờ `superseded` của chính nó; thiết bị khách so cả kỷ nguyên đã thấy.
+  if (!counter && h.status === 'superseded') {
+    return (
+      <SupersededScreen code="MAIN_SUPERSEDED" url={null} onDone={control.refreshConnection} />
+    );
+  }
+  if (counter && isStaleHealth(h)) return <StaleServerScreen url={baseUrl} onRetry={retry} />;
   if (h.setup_required) return counter ? <NotSetUpScreen onRetry={retry} /> : <SetupPage />;
   if (counter && !hasDevice) {
     return <PairPage storeName={h.store_name} storeId={h.store_id} serverUrl={baseUrl} />;

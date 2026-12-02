@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { LogOut } from 'lucide-react';
 import { MobilePage } from '@/app/MobileLayout';
 import { logout } from '@/app/mobileNav';
+import { ChangeAddressButton } from '@/features/connect/ChangeAddressDialog';
 import { ThisDeviceSection } from '@/features/settings/ThisDeviceSection';
 import { useApi } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
@@ -12,7 +13,10 @@ type Health = components['schemas']['HealthResponse'];
 
 const t = vi.mobile.more;
 
-/** Tài khoản và thiết bị trên điện thoại: người dùng, cửa hàng, "Thiết bị này", đăng xuất. */
+/**
+ * Tài khoản và thiết bị trên điện thoại: người dùng, cửa hàng, "Thiết bị này", "Đổi địa chỉ máy
+ * chính (giữ ghép nối)" (điện thoại không tự tìm lại máy chính qua mDNS, A8 / V20), đăng xuất.
+ */
 export function MorePage() {
   const api = useApi();
   const user = useSession((s) => s.user);
@@ -38,6 +42,7 @@ export function MorePage() {
           ))}
         </dl>
         <ThisDeviceSection compact />
+        <ChangeAddressButton className="min-h-12 w-full rounded-lg border border-slate-300 bg-white text-base font-medium text-blue-700" />
         <button
           type="button"
           onClick={() => void logout(api)}

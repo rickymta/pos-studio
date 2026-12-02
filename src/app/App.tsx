@@ -3,6 +3,8 @@ import { FindServerPage } from '@/features/connect/FindServerPage';
 import { MobileConnectPage } from '@/features/connect/MobileConnectPage';
 import { ModeSelect } from '@/features/connect/ModeSelect';
 import { Centered } from '@/features/connect/StatusScreens';
+import { isMainConflict } from '@/features/standby/standbyModel';
+import { SupersededScreen } from '@/features/standby/SupersededScreen';
 import { ApiProvider } from '@/lib/api/hooks';
 import { wantsMobileUi } from '@/lib/native';
 import { vi } from '@/locales/vi';
@@ -29,6 +31,10 @@ export function App() {
     ) : (
       <ModeSelect onDone={refresh} />
     );
+  }
+  if (isMainConflict(info.error)) {
+    // Chặn hai máy chính (V12): máy chính này đã bị thay / máy chính khác đang chạy.
+    return <SupersededScreen code={info.error} url={info.error_url} onDone={refresh} />;
   }
   if (info.error) {
     return (

@@ -398,3 +398,96 @@ export async function onUpdateProgress(cb: (p: UpdateProgress) => void): Promise
   if (!canPickFiles()) return () => {};
   return listen<UpdateProgress>('update-progress', (e) => cb(e.payload));
 }
+
+// ===== Máy dự phòng (chỉ quầy phụ trên ứng dụng desktop, M7) =====
+
+/** Trạng thái `Replicator` của vỏ (`ReplicaRunState` của `pos-api`). */
+export type ReplicaRunState =
+  | { kind: 'idle' }
+  | { kind: 'not_standby' }
+  | { kind: 'connecting' }
+  | { kind: 'snapshot'; received: number; total: number }
+  | { kind: 'streaming' }
+  | { kind: 'paused'; code: string };
+
+/** Tóm tắt bản sao trên đĩa của máy này. */
+export interface ReplicaSummary {
+  store_id: string | null;
+  store_name: string | null;
+  last_seq: number;
+  /** Lần áp lô / cài ảnh chụp gần nhất (UTC ISO 8601): dữ liệu của bản sao tới lúc này. */
+  applied_at: string;
+  source_url: string | null;
+}
+
+/** Trạng thái máy dự phòng của vỏ (`standby_status`). */
+export interface StandbyInfo {
+  state: ReplicaRunState;
+  last_seq: number | null;
+  head_seq: number | null;
+  applied_at: string | null;
+  store_id: string | null;
+  /** Lỗi gần nhất (mạng, áp lô…); xoá khi nối lại được. */
+  error: string | null;
+  snapshots: number;
+  /** Bản sao trên đĩa; có cả khi `Replicator` không chạy (máy chính đã chết). `null`: chưa có. */
+  replica: ReplicaSummary | null;
+}
+
+/** Lý do từ chối khi gọi lệnh máy dự phòng ngoài ứng dụng desktop. */
+export const STANDBY_UNAVAILABLE = 'STANDBY_UNAVAILABLE';
+
+/** Có máy dự phòng trong vỏ không: chỉ ứng dụng desktop (trình duyệt, Android: không). */
+export function canStandby(): boolean {
+  return currentPlatform() === 'desktop';
+}
+
+const IDLE_STANDBY: StandbyInfo = {
+  state: { kind: 'idle' },
+  last_seq: null,
+  head_seq: null,
+  applied_at: null,
+  store_id: null,
+  error: null,
+  snapshots: 0,
+  replica: null,
+};
+
+/** Trạng thái máy dự phòng (ngoài desktop: không chạy, không có bản sao). */
+export function standbyStatus(): Promise<StandbyInfo> {
+  if (!canStandby()) return Promise.resolve(IDLE_STANDBY);
+  return invoke<StandbyInfo>('standby_status');
+}
+
+/** Vừa được chỉ định / bỏ chỉ định (`settings.changed` id `standby`): vỏ nối lại ngay. */
+export function standbyRefresh(): Promise<void> {
+  if (!canStandby()) return Promise.resolve();
+  return invoke<void>('standby_refresh');
+}
+
+/**
+ * Nâng máy dự phòng này làm máy chính (V11): tài khoản chủ kiểm trên chính bản sao, tên cửa hàng
+ * gõ lại phải khớp. Từ chối với mã `NO_REPLICA`, `CONFIRM_MISMATCH`, `MAIN_STILL_RUNNING`,
+ * `INVALID_CREDENTIALS`, `PERMISSION_DENIED`, `NOT_COUNTER`, `PROMOTE_FAILED`, …
+ */
+export function promoteStandby(
+  username: string,
+  password: string,
+  confirmStoreName: string,
+): Promise<ConnectionInfo> {
+  if (!canStandby()) return Promise.reject(STANDBY_UNAVAILABLE);
+  return invoke<ConnectionInfo>('promote_standby', {
+    username,
+    password,
+    confirmStoreName,
+  }).then(remember);
+}
+
+/**
+ * Máy chính đã bị máy chính mới thay (`MAIN_SUPERSEDED`): vỏ cất dữ liệu cũ, bỏ token, về màn
+ * chọn chế độ. Từ chối với `NOT_SUPERSEDED` / `DEMOTE_FAILED`.
+ */
+export function demoteToCounter(): Promise<ConnectionInfo> {
+  if (!canStandby()) return Promise.reject(STANDBY_UNAVAILABLE);
+  return invoke<ConnectionInfo>('demote_to_counter').then(remember);
+}

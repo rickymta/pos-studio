@@ -1,6 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { canDiscover, rediscoverServer } from '@/lib/native';
+import {
+  canDiscover,
+  canStandby,
+  isClientMode,
+  rediscoverServer,
+  standbyRefresh,
+} from '@/lib/native';
 import { useConnection } from '@/stores/connection';
 import { useSession } from '@/stores/session';
 import { APP_VERSION } from './client';
@@ -47,6 +53,26 @@ export function EventsBridge({ WebSocketImpl }: { WebSocketImpl?: typeof WebSock
 
     const rediscover = control.mode === 'counter' && canDiscover();
     let rediscovered = false;
+    // Quầy phụ của ứng dụng desktop chạy `Replicator` (máy dự phòng, V9).
+    const standbyShell = control.mode === 'counter' && canStandby();
+
+    /**
+     * Máy chính này đã bị thay (WS 4410): thiết bị khách coi như mất máy chính và tìm máy chính
+     * mới; máy chính (chính nó bị thay) đọc lại kết nối để hiện màn "bị thay".
+     */
+    const superseded = () => {
+      if (!isClientMode(control.mode)) {
+        control.refreshConnection();
+        void qc.invalidateQueries({ queryKey: ['health'] });
+        return;
+      }
+      void rediscoverServer()
+        .then((c) => {
+          if (c.base_url && c.base_url !== baseUrl) control.refreshConnection();
+          else void qc.invalidateQueries({ queryKey: ['health'] });
+        })
+        .catch(() => void qc.invalidateQueries({ queryKey: ['health'] }));
+    };
 
     const stream = createEventStream({
       url: wsUrl(baseUrl),
@@ -71,6 +97,10 @@ export function EventsBridge({ WebSocketImpl }: { WebSocketImpl?: typeof WebSock
           case 'server.shutdown':
             // Trạng thái "máy chính tắt" đến từ mã đóng 1001 ngay sau đó.
             return;
+          case 'settings.changed':
+            // Vừa được chỉ định / bỏ chỉ định máy dự phòng: vỏ nối lại ngay thay vì chờ.
+            if (standbyShell && e.ids?.includes('standby')) void standbyRefresh().catch(() => {});
+            break;
         }
         queue(keysForEvent(e));
       },
@@ -95,6 +125,7 @@ export function EventsBridge({ WebSocketImpl }: { WebSocketImpl?: typeof WebSock
       onClose4403: () => control.deviceRevoked(),
       onClose4404: () => control.deviceUnknown(),
       onIncompatible: (d) => control.reportIncompatible(d),
+      onClose4410: superseded,
     });
     useConnection.getState().setRetry(stream.retryNow);
 
