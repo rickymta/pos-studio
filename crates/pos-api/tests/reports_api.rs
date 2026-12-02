@@ -426,6 +426,7 @@ async fn xlsx_routes_headers_and_permissions() {
             ("x-pos-api-version", "1".to_string()),
             ("x-device-token", t.device_token.clone()),
             ("authorization", format!("Bearer {}", t.session_token)),
+            ("origin", "http://tauri.localhost".to_string()),
         ]
     };
     let range = "from=2026-11-03&to=2026-11-05";
@@ -460,6 +461,12 @@ async fn xlsx_routes_headers_and_permissions() {
             "{path}"
         );
         assert_eq!(h["cache-control"], "no-store", "{path}");
+        // Giao diện (origin khác) đọc được tên file.
+        let exposed = h["access-control-expose-headers"].to_str().unwrap();
+        assert!(
+            exposed.to_ascii_lowercase().contains("content-disposition"),
+            "{exposed}"
+        );
     }
 
     // Cùng quyền với bản JSON.

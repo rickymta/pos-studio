@@ -23,7 +23,8 @@ export function HBarChart({
   ariaLabel,
 }: {
   data: readonly HBarDatum[];
-  format: (n: number) => string;
+  /** `i` là chỉ số dòng (vd. số lượng mỗi hàng một đơn vị). */
+  format: (n: number, i: number) => string;
   ariaLabel: string;
 }) {
   const H = Math.max(1, data.length) * ROW + 4;
@@ -67,7 +68,7 @@ export function HBarChart({
               height={r(ROW * 0.7)}
               className={d.value < 0 ? 'fill-red-500' : 'fill-blue-500'}
             >
-              <title>{`${d.label}: ${format(d.value)}`}</title>
+              <title>{`${d.label}: ${format(d.value, i)}`}</title>
             </rect>
             <text
               x={r(Math.max(a, b) + 6)}
@@ -76,7 +77,7 @@ export function HBarChart({
               fontSize={12}
               className="fill-slate-600"
             >
-              {format(d.value)}
+              {format(d.value, i)}
             </text>
           </g>
         );

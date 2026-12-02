@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { HandCoins, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { RequirePermission } from '@/app/RequirePermission';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Drawer } from '@/components/Drawer';
@@ -402,7 +402,9 @@ function SuppliersContent() {
   const canEdit = useSession((st) => st.can('partner.edit'));
   const canViewCost = useSession((st) => st.can('product.view_cost'));
   const canDebt = useSession((st) => st.can('partner.debt'));
-  const [search, setSearch] = useState('');
+  // `?q=` (link từ báo cáo công nợ) điền sẵn ô tìm.
+  const [params] = useSearchParams();
+  const [search, setSearch] = useState(() => params.get('q') ?? '');
   const q = useDebouncedValue(search.trim(), 250);
   const [dialog, setDialog] = useState<{ supplier: Supplier | null } | null>(null);
   const [toDelete, setToDelete] = useState<Supplier | null>(null);

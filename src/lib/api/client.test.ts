@@ -1,4 +1,4 @@
-import { createApiClient, saveBlob } from './client';
+import { createApiClient, filenameFromDisposition, saveBlob } from './client';
 import { ApiError } from './errors';
 
 function jsonResponse(status: number, body: unknown) {
@@ -263,5 +263,31 @@ describe('api client download', () => {
     click.mockRestore();
     URL.createObjectURL = orig.create;
     URL.revokeObjectURL = orig.revoke;
+  });
+  it('downloadFile đọc tên file trong Content-Disposition; upload theo method', async () => {
+    expect(filenameFromDisposition('attachment; filename="doanh-thu_2026-11-01.xlsx"')).toBe(
+      'doanh-thu_2026-11-01.xlsx',
+    );
+    expect(filenameFromDisposition("attachment; filename*=UTF-8''b%C3%A1o-c%C3%A1o.xlsx")).toBe(
+      'báo-cáo.xlsx',
+    );
+    expect(filenameFromDisposition('attachment; filename=a.xlsx')).toBe('a.xlsx');
+    expect(filenameFromDisposition(null)).toBeNull();
+    expect(filenameFromDisposition('attachment')).toBeNull();
+
+    const f = vi.fn().mockResolvedValue(
+      new Response(new Blob(['x']), {
+        status: 200,
+        headers: { 'Content-Disposition': 'attachment; filename="ca_1.xlsx"' },
+      }),
+    );
+    const { client } = setup(f);
+    const file = await client.downloadFile('/api/v1/reports/shifts.xlsx', { from: '2026-11-01' });
+    expect(file.filename).toBe('ca_1.xlsx');
+    expect(String(f.mock.calls[0]![0])).toBe('http://x/api/v1/reports/shifts.xlsx?from=2026-11-01');
+
+    f.mockResolvedValue(jsonResponse(200, { ok: true }));
+    await client.upload('/api/v1/store/logo', new File(['x'], 'logo.png'), 'PUT');
+    expect((f.mock.calls[1]![1] as RequestInit).method).toBe('PUT');
   });
 });

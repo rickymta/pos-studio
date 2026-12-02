@@ -612,7 +612,8 @@ fn cors(extra: &[String]) -> CorsLayer {
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
         ])
-        .expose_headers([header::RETRY_AFTER])
+        // `Content-Disposition`: giao diện lấy tên file Excel báo cáo do máy chính đặt.
+        .expose_headers([header::RETRY_AFTER, header::CONTENT_DISPOSITION])
 }
 
 async fn not_found() -> ApiError {

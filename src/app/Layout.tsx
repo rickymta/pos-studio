@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Barcode,
   BookOpen,
+  ChartColumn,
   ClipboardCheck,
   Clock,
   Contact,
@@ -26,6 +27,7 @@ import { useEffect } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { ConnectionBanner } from '@/components/ConnectionBanner';
 import { Toaster } from '@/components/Toaster';
+import { REPORT_NAV_PERMS } from '@/features/reports/reportModel';
 import { useApi } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
 import { vi } from '@/locales/vi';
@@ -40,6 +42,7 @@ type Me = components['schemas']['MeResponse'];
  */
 const items: { to: string; label: string; icon: typeof Package; perm: string | string[] }[] = [
   { to: '/overview', label: vi.nav.overview, icon: LayoutDashboard, perm: [] },
+  { to: '/reports', label: vi.nav.reports, icon: ChartColumn, perm: REPORT_NAV_PERMS },
   { to: '/pos', label: vi.nav.pos, icon: ShoppingCart, perm: 'sale.sell' },
   {
     to: '/invoices',

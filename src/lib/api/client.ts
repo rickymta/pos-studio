@@ -58,9 +58,33 @@ export interface ApiClient {
   put<T>(path: string, body?: unknown): Promise<T>;
   patch<T>(path: string, body?: unknown): Promise<T>;
   del<T>(path: string): Promise<T>;
-  upload<T>(path: string, file: File): Promise<T>;
+  /** multipart `file`; mặc định `POST` (logo cửa hàng dùng `PUT`). */
+  upload<T>(path: string, file: File, method?: 'POST' | 'PUT'): Promise<T>;
   /** `GET` lấy file (vd. xlsx) dạng Blob; header và lỗi như mọi request khác. */
   download(path: string, query?: Query): Promise<Blob>;
+  /** Như `download`, kèm tên file từ `Content-Disposition` (`null` khi không đọc được). */
+  downloadFile(path: string, query?: Query): Promise<DownloadedFile>;
+}
+
+export interface DownloadedFile {
+  blob: Blob;
+  filename: string | null;
+}
+
+/** Tên file trong `Content-Disposition` (`filename*=UTF-8''…` hoặc `filename="…"`). */
+export function filenameFromDisposition(header: string | null): string | null {
+  if (!header) return null;
+  const star = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header);
+  if (star) {
+    try {
+      return decodeURIComponent(star[1]!.trim());
+    } catch {
+      // Mã hoá hỏng: thử dạng `filename=`.
+    }
+  }
+  const plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(header);
+  const name = (plain?.[1] ?? plain?.[2] ?? '').trim();
+  return name || null;
 }
 
 /** Lưu Blob thành file qua thẻ `<a download>` tạm thời. */
@@ -103,7 +127,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
   async function request<T>(
     method: string,
     path: string,
-    init: { query?: Query; body?: unknown; file?: File; blob?: boolean } = {},
+    init: { query?: Query; body?: unknown; file?: File; blob?: 'blob' | 'named' } = {},
   ): Promise<T> {
     // Chắc chắn chưa gửi gì, nên lỗi này là "chưa ghi" (xem `definitelyNotSaved`).
     if (WRITE_METHODS.has(method) && !WRITE_LOCK_EXEMPT.has(path) && opts.isWriteLocked?.()) {
@@ -157,7 +181,14 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
       throw err;
     }
 
-    if (init.blob) return (await res.blob()) as T;
+    if (init.blob === 'blob') return (await res.blob()) as T;
+    if (init.blob === 'named') {
+      const file: DownloadedFile = {
+        blob: await res.blob(),
+        filename: filenameFromDisposition(res.headers.get('Content-Disposition')),
+      };
+      return file as T;
+    }
     if (res.status === 204) return undefined as T;
     const text = await res.text();
     return (text ? JSON.parse(text) : undefined) as T;
@@ -169,7 +200,8 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     put: (path, body) => request('PUT', path, { body }),
     patch: (path, body) => request('PATCH', path, { body }),
     del: (path) => request('DELETE', path),
-    upload: (path, file) => request('POST', path, { file }),
-    download: (path, query) => request<Blob>('GET', path, { query, blob: true }),
+    upload: (path, file, method = 'POST') => request(method, path, { file }),
+    download: (path, query) => request<Blob>('GET', path, { query, blob: 'blob' }),
+    downloadFile: (path, query) => request<DownloadedFile>('GET', path, { query, blob: 'named' }),
   };
 }

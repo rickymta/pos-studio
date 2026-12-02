@@ -16,6 +16,7 @@ import { PurchaseReturnDetailPage } from '@/features/purchasing/PurchaseReturnDe
 import { PurchaseReturnListPage } from '@/features/purchasing/PurchaseReturnListPage';
 import { PurchaseReturnPage } from '@/features/purchasing/PurchaseReturnPage';
 import { OverviewPage } from '@/features/reports/OverviewPage';
+import { ReportsPage } from '@/features/reports/ReportsPage';
 import { InvoiceDetailPage } from '@/features/sales/InvoiceDetailPage';
 import { InvoiceListPage } from '@/features/sales/InvoiceListPage';
 import { SaleReturnDetailPage } from '@/features/sales/SaleReturnDetailPage';
@@ -48,6 +49,7 @@ export const appRoutes: RouteObject[] = [
       // Trang mặc định cho mọi người đăng nhập desktop (T22); mỗi thẻ theo quyền.
       { index: true, element: <Navigate to="/overview" replace /> },
       { path: 'overview', element: <OverviewPage /> },
+      { path: 'reports', element: <ReportsPage /> },
       { path: 'products', element: <ProductListPage /> },
       { path: 'categories', element: <GroupsPage /> },
       { path: 'invoices', element: <InvoiceListPage /> },
