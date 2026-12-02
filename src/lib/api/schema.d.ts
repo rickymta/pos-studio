@@ -2287,6 +2287,11 @@ export interface components {
       on_shift_close: boolean;
     };
     BackupStatusDto: {
+      /**
+       * @description Giờ máy chính đang lùi so với bản sao lưu mới nhất (`created_at` muộn hơn bây giờ quá
+       *     5 phút): bản mới bị xếp sau bản cũ khi giữ N bản — nên chỉnh lại giờ máy.
+       */
+      clock_behind: boolean;
       /** @description Thư mục sao lưu đang dùng thật trên máy chính. */
       dir_effective: string;
       dir_warning?: null | components['schemas']['DirWarningDto'];

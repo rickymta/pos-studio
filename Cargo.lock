@@ -3312,6 +3312,7 @@ dependencies = [
  "tower",
  "tower-http",
  "utoipa",
+ "zip",
 ]
 
 [[package]]

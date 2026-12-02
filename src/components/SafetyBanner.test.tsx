@@ -36,7 +36,12 @@ describe('SafetyBanner', () => {
           ],
           settings: { enabled: true, keep: 30, daily_at: '22:00', on_shift_close: true },
           // Cùng ổ chỉ là thông tin: không lên banner.
-          status: { dir_effective: 'x', running: false, dir_warning: 'same_disk_as_data' },
+          status: {
+            dir_effective: 'x',
+            running: false,
+            clock_behind: false,
+            dir_warning: 'same_disk_as_data',
+          },
         });
       }
       if (c.path === '/api/v1/replica/status') {

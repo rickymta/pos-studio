@@ -10,7 +10,7 @@ use pos_core::auth::setup::{SetupInput, setup_store};
 use pos_core::backup::settings::{self as backup_settings, check_dir_writable};
 use pos_core::backup::{
     BackupKind, BackupSettings, BackupSource, Manifest, backup_before_migrate, create_backup,
-    extract_db, list_backups, prune, read_manifest, restore_images,
+    extract_db, list_backups, prune, prune_except, read_manifest, restore_images,
 };
 use pos_core::catalog::images;
 use pos_core::catalog::products::{self, ProductInput, ProductUnitInput};
@@ -574,6 +574,81 @@ fn prune_keeps_n_auto_and_10_special_and_gcs_pool() {
     assert_eq!(r.images_removed, 0);
     assert!(dir.join("posbak-zz-broken.posbak").exists());
     assert!(dir.join("images/unknown.jpg").exists());
+}
+
+/// Giờ máy lùi: bản vừa tạo có `created_at` cũ nhất nhưng không bị xoá; gói đang khôi phục (bản
+/// đặc biệt cũ nhất) cũng không bị xoá, ảnh nó nhắc tới trong kho ảnh chung còn nguyên.
+#[test]
+fn prune_except_keeps_protected_archives_and_their_images() {
+    let e = env();
+    let dir = &e.backups;
+    std::fs::create_dir_all(dir.join("images")).unwrap();
+    std::fs::write(dir.join("images").join("only-oldest.jpg"), b"jpg").unwrap();
+    let write = |name: &str, kind: BackupKind, created: &str, images: &[&str]| {
+        let m = fake_manifest(kind, created, images);
+        write_fake(&dir.join(name), &serde_json::to_vec(&m).unwrap(), b"abc");
+    };
+    for d in 10..13u32 {
+        write(
+            &format!("posbak-daily-{d}.posbak"),
+            BackupKind::Daily,
+            &format!("2026-11-{d:02}T22:00:00.000Z"),
+            &[],
+        );
+    }
+    // "Vừa tạo" khi giờ máy lùi về tháng 10.
+    write(
+        "posbak-just-made.posbak",
+        BackupKind::Daily,
+        "2026-10-01T22:00:00.000Z",
+        &[],
+    );
+    write(
+        "posbak-restoring.posbak",
+        BackupKind::Manual,
+        "2026-09-01T10:00:00.000Z",
+        &["only-oldest.jpg"],
+    );
+    write(
+        "posbak-manual-new.posbak",
+        BackupKind::Manual,
+        "2026-11-20T10:00:00.000Z",
+        &[],
+    );
+
+    // Không bảo vệ: bản "vừa tạo" và gói cũ nhất bị xoá (lỗi cũ).
+    let probe = e.root.join("probe");
+    std::fs::create_dir_all(&probe).unwrap();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), probe.join(entry.file_name())).unwrap();
+        }
+    }
+    let r = prune(&probe, 2, 1).unwrap();
+    assert!(r.removed.contains(&"posbak-just-made.posbak".to_string()));
+    assert!(r.removed.contains(&"posbak-restoring.posbak".to_string()));
+
+    let r = prune_except(
+        dir,
+        2,
+        1,
+        &["posbak-just-made.posbak", "posbak-restoring.posbak"],
+    )
+    .unwrap();
+    let mut removed = r.removed.clone();
+    removed.sort();
+    assert_eq!(removed, vec!["posbak-daily-10.posbak".to_string()]);
+    for kept in [
+        "posbak-just-made.posbak",
+        "posbak-restoring.posbak",
+        "posbak-daily-11.posbak",
+        "posbak-daily-12.posbak",
+        "posbak-manual-new.posbak",
+    ] {
+        assert!(dir.join(kept).is_file(), "{kept}");
+    }
+    assert!(dir.join("images/only-oldest.jpg").is_file());
 }
 
 #[test]

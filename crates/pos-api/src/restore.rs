@@ -221,7 +221,15 @@ async fn restore_under_maintenance(
 ) -> Result<RestoreReport, ApiError> {
     // 2. Luôn có bản của dữ liệu hiện tại (trừ máy chưa thiết lập: không có gì để giữ).
     let pre_restore = if current.store_id.is_some() {
-        Some(state.backups.run_now(BackupKind::PreRestore, false).await?)
+        // Gói đang khôi phục không bị dọn (nó có thể là bản đặc biệt cũ nhất): ảnh của nó trong
+        // kho ảnh chung còn cần cho bước 7.
+        let protect = Some(file_name_of(archive));
+        Some(
+            state
+                .backups
+                .run_now_protecting(BackupKind::PreRestore, false, protect)
+                .await?,
+        )
     } else {
         None
     };
@@ -441,6 +449,7 @@ fn restore_offline_in(
 ) -> Result<RestoreReport, BoxError> {
     let prepared = prepare_restore(archive, work, current)?;
     let images_dir = data_dir.join("images");
+    let file_name = file_name_of(archive);
     let pre_restore = if current.store_id.is_some() {
         let settings = backup_settings::get_from_file(db_path).unwrap_or_default();
         let (dir, _) = resolve_dir(&settings, data_dir, true);
@@ -452,14 +461,14 @@ fn restore_offline_in(
             false,
             APP_VERSION,
         )?;
-        if let Err(e) = backup::prune(&dir, settings.keep as usize, KEEP_SPECIAL) {
+        let keep = [info.file_name.as_str(), file_name.as_str()];
+        if let Err(e) = backup::prune_except(&dir, settings.keep as usize, KEEP_SPECIAL, &keep) {
             eprintln!("[pos-api] không dọn được bản sao lưu cũ: {e}");
         }
         Some(info)
     } else {
         None
     };
-    let file_name = file_name_of(archive);
     let main_epoch = finalize_copy(
         &prepared.db_path,
         current,

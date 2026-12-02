@@ -44,6 +44,7 @@ const OVERVIEW: BackupOverview = {
   status: {
     dir_effective: 'C:\\data\\backups',
     running: false,
+    clock_behind: false,
     last_ok: {
       file_name: 'pos-20261202-1000-daily.posbak',
       finished_at: recent,

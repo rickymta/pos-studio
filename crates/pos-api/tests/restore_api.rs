@@ -380,6 +380,64 @@ async fn restore_keeps_pre_restore_backup() {
     s.stop().await;
 }
 
+/// Khôi phục bản đặc biệt cũ nhất khi đã có 10 bản đặc biệt: bản `pre_restore` (thứ 11) không
+/// được dọn mất gói đang khôi phục, cũng không dọn ảnh chỉ gói đó nhắc tới trong kho ảnh chung.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restoring_oldest_of_ten_specials_keeps_archive_and_images() {
+    let s = start(SafetyConfig::for_test()).await;
+    let chu = s.login("chu").await;
+    let item = s.ready_to_sell(&chu).await;
+    let images = s.dir.path().join("images");
+    let image_id = pos_core::ids::new_id();
+    {
+        let db = s.handle.db_for_test();
+        let db = db.lock().unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO product_images(id, store_id, created_at, updated_at, row_version, \
+                 updated_by_device, product_id, file_name, sort) \
+                 SELECT ?1, store_id, created_at, updated_at, row_version, updated_by_device, \
+                 id, 'a.jpg', 0 FROM products WHERE id = ?2",
+                [&image_id, &item.0],
+            )
+            .unwrap();
+    }
+    let names = [format!("{image_id}.jpg"), format!("{image_id}_thumb.jpg")];
+    for n in &names {
+        std::fs::write(images.join(n), b"jpg").unwrap();
+    }
+    let oldest = s.backup(&chu).await;
+    // Ảnh bị xoá sau bản cũ nhất: 9 bản sau không nhắc tới nó.
+    {
+        let db = s.handle.db_for_test();
+        let db = db.lock().unwrap();
+        db.conn()
+            .execute(
+                "UPDATE product_images SET deleted_at = updated_at WHERE id = ?1",
+                [&image_id],
+            )
+            .unwrap();
+    }
+    for n in &names {
+        std::fs::remove_file(images.join(n)).unwrap();
+    }
+    for _ in 0..9 {
+        s.backup(&chu).await;
+    }
+    assert_eq!(kinds_in(&s.backups_dir()).len(), 10);
+
+    let (status, body) = s.restore(&chu, json!({"file_name": oldest})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        s.backups_dir().join(&oldest).is_file(),
+        "gói đang khôi phục bị dọn mất"
+    );
+    for n in &names {
+        assert!(images.join(n).is_file(), "ảnh {n} không được lấy lại");
+    }
+    s.stop().await;
+}
+
 /// RF4: trong lúc khôi phục (đang giữ khoá CSDL), request khác nhận 503 `SERVER_MAINTENANCE`
 /// ngay, không treo.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -39,9 +39,10 @@ pub async fn overview(
 ) -> Result<Json<BackupOverviewDto>, ApiError> {
     actor.require(Permission::SystemBackup)?;
     let settings = state.read(|conn| Ok(backup_settings::get(conn))).await?;
-    let status = state.backups.status(&settings);
+    let mut status = state.backups.status(&settings);
     let dir = status.dir_effective.clone();
     let items = blocking(move || backup::list_backups(&dir)).await??;
+    status.clock_behind = crate::backup_worker::clock_behind(&items, chrono::Utc::now());
     Ok(Json(BackupOverviewDto {
         settings: settings.into(),
         status: status.into(),

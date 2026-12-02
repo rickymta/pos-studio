@@ -13766,9 +13766,14 @@
         "type": "object",
         "required": [
           "running",
-          "dir_effective"
+          "dir_effective",
+          "clock_behind"
         ],
         "properties": {
+          "clock_behind": {
+            "type": "boolean",
+            "description": "Giờ máy chính đang lùi so với bản sao lưu mới nhất (`created_at` muộn hơn bây giờ quá\n5 phút): bản mới bị xếp sau bản cũ khi giữ N bản — nên chỉnh lại giờ máy."
+          },
           "dir_effective": {
             "type": "string",
             "description": "Thư mục sao lưu đang dùng thật trên máy chính."

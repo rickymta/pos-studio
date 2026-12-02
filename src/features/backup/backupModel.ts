@@ -58,7 +58,8 @@ export function nextDailyRun(now: Date, dailyAt: string, lastDaily: string | nul
   return now < today ? today : now;
 }
 
-export type WarningKind = 'stale' | 'disabled' | 'error' | 'dirUnavailable' | 'sameDisk';
+export type WarningKind =
+  'stale' | 'disabled' | 'error' | 'clockBehind' | 'dirUnavailable' | 'sameDisk';
 
 export interface BackupWarning {
   kind: WarningKind;
@@ -78,7 +79,8 @@ function time(iso: string | null | undefined): number | null {
 /**
  * Cảnh báo sao lưu: tắt tự sao lưu; không có bản tự động thành công trong 36 giờ (chưa có bản tự
  * động nào thì chỉ khi máy đã có bản khác cũ hơn 36 giờ — cửa hàng mới chưa tới giờ hằng ngày
- * không bị cảnh báo); lỗi gần nhất; thư mục không dùng được; thư mục cùng ổ với dữ liệu.
+ * không bị cảnh báo); lỗi gần nhất; giờ máy lùi so với bản mới nhất; thư mục không dùng được;
+ * thư mục cùng ổ với dữ liệu.
  */
 export function backupWarnings(o: BackupOverview, now: Date): BackupWarning[] {
   const out: BackupWarning[] = [];
@@ -105,6 +107,9 @@ export function backupWarnings(o: BackupOverview, now: Date): BackupWarning[] {
       severity: 'warn',
       message: w.error(o.status.last_error.message),
     });
+  }
+  if (o.status.clock_behind) {
+    out.push({ kind: 'clockBehind', severity: 'warn', message: w.clockBehind });
   }
   if (o.status.dir_warning === 'unavailable') {
     out.push({ kind: 'dirUnavailable', severity: 'warn', message: w.dirUnavailable });

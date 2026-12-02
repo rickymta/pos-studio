@@ -12,7 +12,7 @@ function overview(over: Partial<BackupOverview> = {}): BackupOverview {
   return {
     items: [],
     settings: { enabled: true, keep: 30, daily_at: '22:00', on_shift_close: true, dir: null },
-    status: { dir_effective: 'D:\\Sao luu', running: false },
+    status: { dir_effective: 'D:\\Sao luu', running: false, clock_behind: false },
     ...over,
   };
 }
@@ -82,6 +82,7 @@ describe('backupModel', () => {
         status: {
           dir_effective: 'C:\\data\\backups',
           running: false,
+          clock_behind: false,
           dir_warning: 'same_disk_as_data',
           last_error: { at: fresh, message: 'Ổ đầy' },
         },
@@ -97,10 +98,25 @@ describe('backupModel', () => {
       backupWarnings(
         overview({
           items: [item('daily', fresh)],
-          status: { dir_effective: 'x', running: false, dir_warning: 'unavailable' },
+          status: {
+            dir_effective: 'x',
+            running: false,
+            clock_behind: false,
+            dir_warning: 'unavailable',
+          },
         }),
         NOW,
       ).map((w) => w.kind),
     ).toEqual(['dirUnavailable']);
+    // Giờ máy lùi so với bản mới nhất → cảnh báo (cả ở banner).
+    const behind = backupWarnings(
+      overview({
+        items: [item('daily', fresh)],
+        status: { dir_effective: 'x', running: false, clock_behind: true },
+      }),
+      NOW,
+    );
+    expect(behind.map((w) => [w.kind, w.severity])).toEqual([['clockBehind', 'warn']]);
+    expect(behind[0]!.message).toBe(t.backup.warnings.clockBehind);
   });
 });

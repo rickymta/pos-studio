@@ -2100,6 +2100,8 @@ export const vi = {
         'Thư mục sao lưu nằm cùng ổ với dữ liệu: ổ hỏng là mất cả hai. Nên chọn ổ khác hoặc USB.',
       dirUnavailable:
         'Thư mục sao lưu đã cài không dùng được trên máy chính này; đang lưu vào thư mục mặc định.',
+      clockBehind:
+        'Giờ máy chính đang lùi so với bản sao lưu mới nhất: hãy chỉnh lại ngày giờ của máy, nếu không bản mới có thể bị xếp sau bản cũ.',
     },
     settingsTitle: 'Cài đặt sao lưu',
     enabled: 'Tự sao lưu (hằng ngày và khi chốt ca)',

@@ -4353,6 +4353,9 @@ pub struct BackupStatusDto {
     /// Thư mục sao lưu đang dùng thật trên máy chính.
     pub dir_effective: String,
     pub dir_warning: Option<DirWarningDto>,
+    /// Giờ máy chính đang lùi so với bản sao lưu mới nhất (`created_at` muộn hơn bây giờ quá
+    /// 5 phút): bản mới bị xếp sau bản cũ khi giữ N bản — nên chỉnh lại giờ máy.
+    pub clock_behind: bool,
 }
 
 impl From<crate::backup_worker::BackupStatus> for BackupStatusDto {
@@ -4371,6 +4374,7 @@ impl From<crate::backup_worker::BackupStatus> for BackupStatusDto {
             last_daily_date: s.last_daily_date.map(|d| d.format("%Y-%m-%d").to_string()),
             dir_effective: s.dir_effective.display().to_string(),
             dir_warning: s.dir_warning.map(Into::into),
+            clock_behind: s.clock_behind,
         }
     }
 }

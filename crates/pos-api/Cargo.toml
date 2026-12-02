@@ -44,3 +44,4 @@ image.workspace = true
 rust_xlsxwriter.workspace = true
 tempfile.workspace = true
 tokio-tungstenite.workspace = true
+zip.workspace = true

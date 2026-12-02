@@ -110,34 +110,62 @@ pub struct BackupStatus {
     pub last_daily_date: Option<NaiveDate>,
     pub dir_effective: PathBuf,
     pub dir_warning: Option<DirWarning>,
+    /// Giờ máy lùi so với bản sao lưu mới nhất ([`clock_behind`]; route danh sách tính).
+    pub clock_behind: bool,
 }
 
 /// Hôm nay chưa có bản hằng ngày và đã qua giờ `daily_at` → đến giờ. Chưa tới giờ hôm nay mà bản
-/// của **hôm qua** cũng chưa có (máy tắt lúc tới giờ) → chạy bù ngay, bản này tính là của hôm nay.
+/// của **hôm qua** cũng chưa có (máy tắt lúc tới giờ) → chạy bù ngay; bản chạy bù tính là của
+/// hôm qua ([`daily_covers`]), nên tới giờ hôm nay vẫn có bản của hôm nay (cửa hàng đóng cửa
+/// trước `daily_at` vẫn có bản mỗi ngày). `last_daily` ở **tương lai** (giờ máy từng chạy nhanh
+/// rồi được chỉnh lại) bị bỏ qua, không chặn bản hằng ngày mãi.
 pub fn daily_due(
     now_local: NaiveDateTime,
     daily_at: NaiveTime,
     last_daily: Option<NaiveDate>,
 ) -> bool {
     let today = now_local.date();
-    if last_daily.is_some_and(|d| d >= today) {
+    let last = last_daily.filter(|d| *d <= today);
+    if last == Some(today) {
         return false;
     }
     if now_local.time() >= daily_at {
         return true;
     }
     let yesterday = today.pred_opt().unwrap_or(today);
-    last_daily.is_none_or(|d| d < yesterday)
+    last.is_none_or(|d| d < yesterday)
+}
+
+/// Ngày mà một bản hằng ngày bắt đầu lúc `started_local` (giờ máy) thay cho: chạy trước giờ
+/// `daily_at` là bản chạy bù của hôm qua, còn lại là của hôm đó.
+pub fn daily_covers(started_local: NaiveDateTime, daily_at: Option<NaiveTime>) -> NaiveDate {
+    let day = started_local.date();
+    match daily_at {
+        Some(at) if started_local.time() < at => day.pred_opt().unwrap_or(day),
+        _ => day,
+    }
+}
+
+/// Giờ máy lùi so với bản sao lưu mới nhất (`created_at` muộn hơn `now` quá 5 phút): bản mới sẽ
+/// bị xếp sau bản cũ, giao diện nhắc chỉnh giờ máy.
+pub fn clock_behind(items: &[BackupInfo], now: DateTime<Utc>) -> bool {
+    let tolerance = chrono::Duration::minutes(5);
+    items.iter().any(|i| {
+        i.manifest.as_ref().is_ok_and(|m| {
+            DateTime::parse_from_rfc3339(&m.created_at)
+                .is_ok_and(|at| at.with_timezone(&Utc) > now + tolerance)
+        })
+    })
 }
 
 fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn local_date_of(iso: &str) -> Option<NaiveDate> {
+fn local_time_of(iso: &str) -> Option<NaiveDateTime> {
     DateTime::parse_from_rfc3339(iso)
         .ok()
-        .map(|d| d.with_timezone(&Local).date_naive())
+        .map(|d| d.with_timezone(&Local).naive_local())
 }
 
 /// Lý do lỗi cho chủ cửa hàng (không ẩn chi tiết I/O như phản hồi HTTP).
@@ -281,14 +309,16 @@ impl BackupService {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .ok();
+        // Dòng "ở tương lai" (giờ máy từng chạy nhanh) không được che bản hằng ngày thật.
         let last_daily: Option<String> = conn
             .query_row(
                 "SELECT started_at FROM backup_runs WHERE kind = 'daily' AND ok = 1 \
-                 ORDER BY started_at DESC LIMIT 1",
-                [],
+                 AND started_at <= ?1 ORDER BY started_at DESC LIMIT 1",
+                [now_iso()],
                 |r| r.get(0),
             )
             .ok();
+        let daily_at = parse_daily_at(&backup_settings::get(conn).daily_at);
         drop(guard);
         let mut inner = self.inner();
         inner.last_ok = last_ok.and_then(|(kind, file_name, size, finished_at)| {
@@ -305,7 +335,10 @@ impl BackupService {
                 .as_ref()
                 .is_none_or(|ok| at.as_str() > ok.finished_at.as_str())
         });
-        inner.last_daily_date = last_daily.as_deref().and_then(local_date_of);
+        inner.last_daily_date = last_daily
+            .as_deref()
+            .and_then(local_time_of)
+            .map(|t| daily_covers(t, daily_at));
     }
 
     /// Trạng thái hiện tại; thư mục tính lại theo `settings` (không thử ghi).
@@ -319,6 +352,7 @@ impl BackupService {
             last_daily_date: inner.last_daily_date,
             dir_effective,
             dir_warning,
+            clock_behind: false,
         }
     }
 
@@ -371,7 +405,7 @@ impl BackupService {
         }
         let this = Arc::clone(self);
         tokio::spawn(async move {
-            if let Err(e) = this.run(kind, false).await {
+            if let Err(e) = this.run(kind, false, None).await {
                 eprintln!("[pos-api] sao lưu {} lỗi: {e}", kind.as_str());
             }
         });
@@ -383,7 +417,18 @@ impl BackupService {
         kind: BackupKind,
         include_images: bool,
     ) -> Result<BackupInfo, ApiError> {
-        match self.run(kind, include_images).await? {
+        self.run_now_protecting(kind, include_images, None).await
+    }
+
+    /// Như [`run_now`](Self::run_now); bước dọn bản cũ không xoá gói tên `protect` (gói đang
+    /// được khôi phục: bản `pre_restore` có thể đẩy nó ra khỏi 10 bản đặc biệt, V3).
+    pub async fn run_now_protecting(
+        self: &Arc<Self>,
+        kind: BackupKind,
+        include_images: bool,
+        protect: Option<String>,
+    ) -> Result<BackupInfo, ApiError> {
+        match self.run(kind, include_images, protect).await? {
             Outcome::Done(info) => Ok(*info),
             Outcome::Skipped => Err(ApiError::shutting_down()),
         }
@@ -393,13 +438,14 @@ impl BackupService {
         self: &Arc<Self>,
         kind: BackupKind,
         include_images: bool,
+        protect: Option<String>,
     ) -> Result<Outcome, ApiError> {
         let _turn = self.turn.lock().await;
         let result = if self.closed.load(Ordering::SeqCst) {
             Ok(Outcome::Skipped)
         } else {
             let this = Arc::clone(self);
-            tokio::task::spawn_blocking(move || this.run_blocking(kind, include_images))
+            tokio::task::spawn_blocking(move || this.run_blocking(kind, include_images, protect))
                 .await
                 .map_err(|e| ApiError::internal(&e.to_string()))
                 .and_then(|r| r.map_err(ApiError::from))
@@ -414,7 +460,12 @@ impl BackupService {
         result
     }
 
-    fn run_blocking(&self, kind: BackupKind, include_images: bool) -> Result<Outcome, CoreError> {
+    fn run_blocking(
+        &self,
+        kind: BackupKind,
+        include_images: bool,
+        protect: Option<String>,
+    ) -> Result<Outcome, CoreError> {
         let run_id = pos_core::ids::new_id();
         let started_at = now_iso();
         // 1. Cài đặt + nhật ký "bắt đầu" (khoá ngắn).
@@ -464,10 +515,8 @@ impl BackupService {
                 )
             }
         };
-        if created.is_ok()
-            && let Err(e) = backup::prune(&dir, settings.keep as usize, KEEP_SPECIAL)
-        {
-            eprintln!("[pos-api] không dọn được bản sao lưu cũ: {e}");
+        if let Ok(info) = &created {
+            prune_after(&dir, settings.keep as usize, info, protect.as_deref());
         }
 
         // 3. Nhật ký "xong" + trạng thái.
@@ -510,7 +559,8 @@ impl BackupService {
                 });
                 inner.last_error = None;
                 if kind == BackupKind::Daily {
-                    inner.last_daily_date = local_date_of(&started_at);
+                    inner.last_daily_date = local_time_of(&started_at)
+                        .map(|t| daily_covers(t, parse_daily_at(&settings.daily_at)));
                 }
                 Ok(Outcome::Done(Box::new(info)))
             }
@@ -602,6 +652,22 @@ impl BackupService {
     }
 }
 
+/// Dọn bản cũ sau khi tạo `created`: không bao giờ xoá chính nó (giờ máy lùi thì nó "cũ nhất")
+/// hay gói `protect`; giờ máy lùi so với bản mới nhất thì ghi cảnh báo.
+fn prune_after(dir: &Path, keep: usize, created: &BackupInfo, protect: Option<&str>) {
+    let mut keep_names = vec![created.file_name.as_str()];
+    keep_names.extend(protect);
+    if let Err(e) = backup::prune_except(dir, keep, KEEP_SPECIAL, &keep_names) {
+        eprintln!("[pos-api] không dọn được bản sao lưu cũ: {e}");
+    }
+    if backup::list_backups(dir).is_ok_and(|items| clock_behind(&items, Utc::now())) {
+        eprintln!(
+            "[pos-api] giờ máy đang lùi so với bản sao lưu mới nhất trong {}: hãy chỉnh lại giờ máy",
+            dir.display()
+        );
+    }
+}
+
 fn record_finish(
     conn: &Connection,
     run_id: &str,
@@ -677,9 +743,7 @@ pub fn backup_before_migrate(
         }
     };
     Ok(made.map(|(info, dir)| {
-        if let Err(e) = backup::prune(&dir, settings.keep as usize, KEEP_SPECIAL) {
-            eprintln!("[pos-api] không dọn được bản sao lưu cũ: {e}");
-        }
+        prune_after(&dir, settings.keep as usize, &info, None);
         info
     }))
 }

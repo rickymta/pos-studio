@@ -640,6 +640,19 @@ pub fn restore_images(archive: &Path, images_dir: &Path) -> Result<ImagesReport,
 /// không được, vì không biết gói đó cần ảnh nào). Người gọi bảo đảm không có bản nào đang ghi
 /// vào `dir` cùng lúc.
 pub fn prune(dir: &Path, keep_auto: usize, keep_special: usize) -> Result<PruneReport, CoreError> {
+    prune_except(dir, keep_auto, keep_special, &[])
+}
+
+/// Như [`prune`], nhưng **không bao giờ** xoá các gói tên `protect` (và ảnh chúng nhắc tới):
+/// gói vừa tạo (giờ máy lùi thì `created_at` của nó cũ nhất và sẽ bị xếp xoá trước) và gói đang
+/// được khôi phục. Gói được bảo vệ vẫn chiếm chỗ của nó trong `keep_auto` / `keep_special`
+/// (thường là bản mới nhất); chỉ khi nó rơi ra ngoài thì số bản giữ tạm nhiều hơn một.
+pub fn prune_except(
+    dir: &Path,
+    keep_auto: usize,
+    keep_special: usize,
+    protect: &[&str],
+) -> Result<PruneReport, CoreError> {
     let all = list_backups(dir)?;
     let mut report = PruneReport::default();
     let (mut auto_seen, mut special_seen) = (0usize, 0usize);
@@ -651,13 +664,14 @@ pub fn prune(dir: &Path, keep_auto: usize, keep_special: usize) -> Result<PruneR
             unreadable = true;
             continue;
         };
-        let keep = if m.kind.is_auto() {
+        let within = if m.kind.is_auto() {
             auto_seen += 1;
             auto_seen <= keep_auto
         } else {
             special_seen += 1;
             special_seen <= keep_special
         };
+        let keep = within || protect.contains(&info.file_name.as_str());
         if keep {
             kept.push(info);
         } else {

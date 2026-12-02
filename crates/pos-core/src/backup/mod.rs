@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 pub use archive::{
     BackupInfo, BackupSource, ImagesReport, Manifest, PruneReport, backup_before_migrate,
-    create_backup, extract_db, list_backups, prune, read_manifest, restore_images,
+    create_backup, extract_db, list_backups, prune, prune_except, read_manifest, restore_images,
 };
 pub use settings::BackupSettings;
 

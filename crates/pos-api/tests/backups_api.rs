@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::http::{Method, StatusCode};
 use chrono::{NaiveDate, NaiveTime};
-use pos_api::backup_worker::daily_due;
+use pos_api::backup_worker::{daily_covers, daily_due};
 use pos_api::{SafetyConfig, ServerConfig, ServerHandle, serve};
 use pos_core::backup::{BackupKind, list_backups};
 use pos_core::db::Db;
@@ -382,6 +382,99 @@ fn daily_due_cases() {
         at,
         Some(day(30))
     ));
+    // Ngày ở tương lai (giờ máy từng chạy nhanh rồi chỉnh lại) không chặn mãi.
+    assert!(daily_due(t(2, 22, 0), at, Some(day(20))));
+    assert!(daily_due(t(2, 8, 0), at, Some(day(20))));
+}
+
+/// Cửa hàng mở 08:00–20:00, giờ sao lưu 22:00: mỗi sáng chạy bù bản của hôm qua, và bản chạy
+/// bù không chặn bản của hôm nay (trước đây chỉ có bản cách ngày).
+#[test]
+fn catch_up_daily_covers_yesterday() {
+    let at = NaiveTime::from_hms_opt(22, 0, 0).unwrap();
+    let day = |d: u32| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+    let t = |d: u32, h: u32| day(d).and_hms_opt(h, 0, 0).unwrap();
+    assert_eq!(daily_covers(t(3, 8), Some(at)), day(2));
+    assert_eq!(daily_covers(t(3, 22), Some(at)), day(3));
+    assert_eq!(daily_covers(t(3, 8), None), day(3));
+
+    let mut last = Some(day(1));
+    let mut runs = Vec::new();
+    for d in 2..=6u32 {
+        for h in 8..20u32 {
+            if daily_due(t(d, h), at, last) {
+                runs.push(d);
+                last = Some(daily_covers(t(d, h), Some(at)));
+            }
+        }
+    }
+    // Ngày 2 đã có bản của ngày 1; từ ngày 3 mỗi sáng một bản (của hôm trước), không cách ngày.
+    assert_eq!(runs, vec![3, 4, 5, 6], "mỗi ngày một bản");
+}
+
+/// Ghi một gói giả (chỉ `manifest.json` + `pos.db` vài byte): đủ cho danh sách / dọn bản cũ.
+fn write_fake_archive(path: &Path, kind: &str, created_at: &str) {
+    use std::io::Write;
+    let manifest = json!({
+        "format": 1,
+        "app_version": "test",
+        "schema_version": 8,
+        "store_id": null,
+        "store_name": null,
+        "generation": "g",
+        "main_epoch": 1,
+        "kind": kind,
+        "created_at": created_at,
+        "db_size": 3,
+        "db_sha256": "x",
+        "images": [],
+        "images_included": false,
+    });
+    let f = std::fs::File::create(path).unwrap();
+    let mut z = zip::ZipWriter::new(f);
+    let o = zip::write::SimpleFileOptions::default();
+    z.start_file("manifest.json", o).unwrap();
+    z.write_all(manifest.to_string().as_bytes()).unwrap();
+    z.start_file("pos.db", o).unwrap();
+    z.write_all(b"abc").unwrap();
+    z.finish().unwrap();
+}
+
+/// Giờ máy lùi so với các bản đã có: bản vừa tạo xếp cuối nhưng không bị dọn mất, và trạng thái
+/// báo `clock_behind` để giao diện nhắc chỉnh giờ.
+#[tokio::test]
+async fn backup_survives_clock_jump_backwards() {
+    let s = start(SafetyConfig::for_test()).await;
+    let chu = s.login("chu").await;
+    let dir = s.backups_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    for i in 0..10 {
+        write_fake_archive(
+            &dir.join(format!("posbak-future-{i:02}.posbak")),
+            "manual",
+            &format!("2099-01-{:02}T10:00:00.000Z", i + 1),
+        );
+    }
+    let (status, all) = s.call(Method::GET, "/api/v1/backups", None, &chu).await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert_eq!(all["status"]["clock_behind"], true, "{all}");
+
+    let (status, body) = s
+        .call(Method::POST, "/api/v1/backups", Some(json!({})), &chu)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let made = body["file_name"].as_str().unwrap().to_string();
+    assert!(dir.join(&made).is_file(), "bản vừa tạo bị dọn mất: {made}");
+    let (_, all) = s.call(Method::GET, "/api/v1/backups", None, &chu).await;
+    assert_eq!(all["status"]["last_ok"]["file_name"], made.as_str());
+    assert!(
+        all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["file_name"] == made.as_str())
+    );
+    s.stop().await;
 }
 
 /// RF6: sao lưu chạy trên kết nối đọc riêng; quầy vẫn thanh toán được trong lúc đó.
@@ -570,6 +663,7 @@ async fn unusable_dir_falls_back_with_warning() {
     let (status, all) = s.call(Method::GET, "/api/v1/backups", None, &chu).await;
     assert_eq!(status, StatusCode::OK, "{all}");
     assert_eq!(all["status"]["dir_warning"], "unavailable");
+    assert_eq!(all["status"]["clock_behind"], false);
     assert_eq!(
         PathBuf::from(all["status"]["dir_effective"].as_str().unwrap()),
         s.backups_dir()
