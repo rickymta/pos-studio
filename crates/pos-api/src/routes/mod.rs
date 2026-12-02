@@ -17,6 +17,7 @@ pub mod labels;
 pub mod products;
 pub mod purchase_returns;
 pub mod purchases;
+pub mod replica;
 pub mod reports;
 pub mod roles;
 pub mod sale_returns;

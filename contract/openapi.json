@@ -6844,6 +6844,266 @@
         ]
       }
     },
+    "/api/v1/replica/standby": {
+      "put": {
+        "tags": [
+          "replica"
+        ],
+        "summary": "Chỉ định máy dự phòng (một máy): quầy phụ desktop đã ghép nối, chưa thu hồi; khác thì 400\nfield `device_id`. Đổi sang máy khác thì luồng của máy cũ đóng (4403). Mọi client nhận\n`settings.changed` id `standby`. Cần quyền `system.backup`.",
+        "operationId": "designate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesignateStandbyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplicaStatusDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED (field device_id)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "replica"
+        ],
+        "summary": "Bỏ chỉ định máy dự phòng; luồng đang mở đóng (4403). Cần quyền `system.backup`.",
+        "operationId": "undesignate",
+        "responses": {
+          "204": {
+            "description": "Đã bỏ chỉ định (hoặc chưa có máy dự phòng)"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/replica/status": {
+      "get": {
+        "tags": [
+          "replica"
+        ],
+        "summary": "Trạng thái máy dự phòng: đang nối / chụp / chậm / mất kết nối, độ trễ (dòng, giây). Cần\nquyền `system.backup`.",
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplicaStatusDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/replica/stream": {
+      "get": {
+        "tags": [
+          "replica"
+        ],
+        "summary": "Luồng bản sao tới máy dự phòng (WebSocket, chỉ máy dự phòng được chỉ định). Client gửi\n`hello {device_token, app_version, schema_version, position}` trong 5 giây đầu; server trả\n`ready`, rồi ảnh chụp toàn bộ (`snapshot_begin` + khung nhị phân 1 MiB + `snapshot_end`) hoặc\ncác lô `batch` (lô kế chỉ gửi sau `ack {seq}` của lô trước), `idle` mỗi 10 giây; ảnh hàng theo\n`images_req {ids}` (`image` + một khung nhị phân / `image_missing`). Mã đóng: 4400 (hello hỏng\n/ quá hạn), 4403 (`error NOT_STANDBY`: không phải máy dự phòng được chỉ định hoặc đã thu hồi),\n4404 (token thiết bị lạ), 4409 (`api_version` khác), 1012 (máy chính đang khôi phục: nối lại\nsau), 1001 (máy chính tắt); khác phiên bản CSDL: `error SCHEMA_MISMATCH {server, client}` rồi\nđóng 1000.",
+        "operationId": "stream",
+        "parameters": [
+          {
+            "name": "api_version",
+            "in": "query",
+            "description": "Phiên bản API của client, hiện là \"1\" (khác thì đóng 4409).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Nâng cấp WebSocket"
+          },
+          "400": {
+            "description": "Không phải request nâng cấp WebSocket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/reports/debts": {
       "get": {
         "tags": [
@@ -14658,6 +14918,18 @@
           }
         }
       },
+      "DesignateStandbyRequest": {
+        "type": "object",
+        "description": "Chỉ định máy dự phòng: một quầy phụ desktop đã ghép nối, chưa thu hồi.",
+        "required": [
+          "device_id"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string"
+          }
+        }
+      },
       "DeviceDto": {
         "type": "object",
         "required": [
@@ -14667,7 +14939,8 @@
           "created_at",
           "paired_at",
           "online",
-          "is_current"
+          "is_current",
+          "is_standby"
         ],
         "properties": {
           "app_version": {
@@ -14686,6 +14959,10 @@
           "is_current": {
             "type": "boolean",
             "description": "Là thiết bị đang gửi request."
+          },
+          "is_standby": {
+            "type": "boolean",
+            "description": "Là máy dự phòng được chỉ định (`settings.standby`, chưa thu hồi)."
           },
           "kind": {
             "$ref": "#/components/schemas/DeviceKindDto"
@@ -17758,6 +18035,22 @@
           }
         }
       },
+      "ReplicaStatusDto": {
+        "type": "object",
+        "description": "Trạng thái máy dự phòng (`standby` = `null` khi chưa chỉ định).",
+        "properties": {
+          "standby": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StandbyStatusDto"
+              }
+            ]
+          }
+        }
+      },
       "ReportGroupDto": {
         "type": "string",
         "enum": [
@@ -19157,6 +19450,98 @@
           },
           "unit_id": {
             "type": "string"
+          }
+        }
+      },
+      "StandbyStateDto": {
+        "type": "string",
+        "description": "Trạng thái máy dự phòng nhìn từ máy chính: `streaming` (đang theo kịp), `snapshotting`\n(đang nhận ảnh chụp toàn bộ), `lagging` (dòng chưa xác nhận đầu tiên cũ hơn 60 giây),\n`disconnected` (mất kết nối quá 10 phút), `never` (chưa từng nối).",
+        "enum": [
+          "streaming",
+          "snapshotting",
+          "lagging",
+          "disconnected",
+          "never"
+        ]
+      },
+      "StandbyStatusDto": {
+        "type": "object",
+        "description": "Máy dự phòng được chỉ định và vị trí bản sao của nó.",
+        "required": [
+          "device_id",
+          "name",
+          "since",
+          "connected",
+          "state",
+          "acked_seq",
+          "head_seq",
+          "lag_rows"
+        ],
+        "properties": {
+          "acked_seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`seq` `change_log` bản sao đã xác nhận."
+          },
+          "connected": {
+            "type": "boolean",
+            "description": "Đang có luồng bản sao mở."
+          },
+          "connected_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "disconnected_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head_seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`seq` `change_log` mới nhất của máy chính."
+          },
+          "lag_rows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số dòng `change_log` bản sao chưa có."
+          },
+          "lag_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Tuổi (giây) của dòng chưa xác nhận đầu tiên; `null` khi đã kịp."
+          },
+          "last_ack_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string",
+            "description": "Lúc chỉ định."
+          },
+          "snapshot_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lần gửi ảnh chụp toàn bộ gần nhất."
+          },
+          "state": {
+            "$ref": "#/components/schemas/StandbyStateDto"
           }
         }
       },

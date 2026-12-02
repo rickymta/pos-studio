@@ -240,12 +240,15 @@ async fn restore_under_maintenance(
     };
 
     // 4. Đóng mọi WebSocket (client tự nối lại khi hết bảo trì).
+    // Luồng bản sao cũng đóng (1012): máy dự phòng nối lại, thấy thế hệ mới và chụp lại.
     state.hub.restart_all();
+    state.replica.restart_all();
 
-    // 5–6. Thay file dưới khoá; bản sao lưu tự động không được chạy cùng lúc (nó giữ một kết
-    // nối đọc tới `pos.db`).
+    // 5–6. Thay file dưới khoá; bản sao lưu tự động và luồng bản sao không được đọc cùng lúc
+    // (chúng giữ kết nối đọc riêng tới `pos.db`).
     let swapped = {
         let _turn = state.backups.hold().await;
+        let _replica_files = state.replica.hold_files().await;
         let (st, db_path, prepared) =
             (state.clone(), db_path.to_path_buf(), prepared.to_path_buf());
         blocking(move || swap_under_locks(&st, &db_path, &prepared)).await?

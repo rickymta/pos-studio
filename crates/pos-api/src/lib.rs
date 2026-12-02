@@ -5,9 +5,11 @@ pub mod discovery;
 pub mod dto;
 pub mod error;
 pub mod extract;
+pub mod http_lite;
 pub mod hub;
 pub mod pairing_qr;
 pub mod proof;
+pub mod replica;
 pub mod restore;
 pub mod routes;
 
@@ -146,6 +148,8 @@ pub struct AppState {
     pub backups: Arc<BackupService>,
     /// Cổng bảo trì / bị thay ([`ServerGate`]).
     pub gate: Arc<ServerGate>,
+    /// Các luồng bản sao tới máy dự phòng đang mở.
+    pub replica: Arc<replica::ReplicaHub>,
     /// Lỗi giả / điểm dừng của khôi phục (chỉ test đặt).
     #[doc(hidden)]
     pub restore_faults: restore::RestoreFaults,
@@ -177,6 +181,7 @@ impl AppState {
             db_path: None,
             backups,
             gate: Arc::new(ServerGate::default()),
+            replica: Arc::new(replica::ReplicaHub::default()),
             restore_faults: restore::RestoreFaults::default(),
         }
     }
@@ -485,6 +490,10 @@ impl Modify for CommonResponses {
         routes::setup::restore,
         routes::integrity::check,
         routes::integrity::repair,
+        routes::replica::status,
+        routes::replica::designate,
+        routes::replica::undesignate,
+        routes::replica::stream,
         routes::devices::create_pairing_code,
         routes::devices::cancel_pairing,
         routes::devices::pair,
@@ -817,6 +826,10 @@ impl Modify for CommonResponses {
         dto::RestoreReportDto,
         dto::SetupRestoreRequest,
         dto::SetupRestoreResponse,
+        dto::DesignateStandbyRequest,
+        dto::StandbyStateDto,
+        dto::StandbyStatusDto,
+        dto::ReplicaStatusDto,
     )),
     modifiers(&SecuritySchemes, &CommonResponses)
 )]
@@ -906,7 +919,7 @@ pub fn build_router(state: AppState) -> Router {
     use routes::{
         auth, backups, cash_entries, categories, customers, devices, events, health, images,
         imports, industries, integrity, invoices, labels, products, purchase_returns, purchases,
-        reports, roles, sale_returns, sales, setup, shifts, stock, stocktakes, store,
+        replica, reports, roles, sale_returns, sales, setup, shifts, stock, stocktakes, store,
         supplier_debt, suppliers, users,
     };
     Router::new()
@@ -1100,6 +1113,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/backups/restore", post(backups::restore))
         .route("/api/v1/integrity", get(integrity::check))
         .route("/api/v1/integrity/repair", post(integrity::repair))
+        .route("/api/v1/replica/status", get(replica::status))
+        .route(
+            "/api/v1/replica/standby",
+            put(replica::designate).delete(replica::undesignate),
+        )
+        .route("/api/v1/replica/stream", get(replica::stream))
         .route("/api/v1/shifts", get(shifts::list).post(shifts::open))
         .route("/api/v1/shifts/current", get(shifts::current))
         .route("/api/v1/shifts/{id}", get(shifts::get))
@@ -1218,6 +1237,9 @@ impl ServerHandle {
         }
         // Bản sao lưu đang chạy giữ một kết nối đọc tới `pos.db`: chờ xong trước khi đóng DB.
         state.backups.close(timeout).await;
+        // Luồng bản sao đọc `pos.db` trên kết nối riêng: chờ lần đọc đang dở xong, giữ khoá tới
+        // hết hàm để không lần đọc nào mở file sau khi DB đóng.
+        let _replica_files = state.replica.hold_files().await;
         let _ = shutdown.send(());
         if tokio::time::timeout(timeout, &mut task).await.is_err() {
             task.abort();
@@ -1317,6 +1339,12 @@ impl ServerHandle {
     pub fn backups_for_test(&self) -> Arc<BackupService> {
         Arc::clone(&self.state.backups)
     }
+
+    /// Các luồng bản sao của server đang chạy (chỉ để test).
+    #[doc(hidden)]
+    pub fn replica_for_test(&self) -> Arc<replica::ReplicaHub> {
+        Arc::clone(&self.state.replica)
+    }
 }
 
 /// Mở `<data_dir>/pos.db`, tạo `<data_dir>/images/`, lắng nghe và phục vụ trong nền.
@@ -1356,6 +1384,7 @@ pub async fn serve_with_hub(
     state.dev_cors_origins = config.dev_cors_origins;
     state.db_path = Some(db_path.clone());
     state.restore_faults = config.safety.restore_faults.clone();
+    state.replica = Arc::new(replica::ReplicaHub::new(config.safety.replica.clone()));
     state.backups = Arc::new(BackupService::new(
         Arc::clone(&state.db),
         state.data_dir.clone(),

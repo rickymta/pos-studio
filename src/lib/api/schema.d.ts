@@ -1137,6 +1137,75 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/replica/standby': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Chỉ định máy dự phòng (một máy): quầy phụ desktop đã ghép nối, chưa thu hồi; khác thì 400
+     *     field `device_id`. Đổi sang máy khác thì luồng của máy cũ đóng (4403). Mọi client nhận
+     *     `settings.changed` id `standby`. Cần quyền `system.backup`.
+     */
+    put: operations['designate'];
+    post?: never;
+    /** Bỏ chỉ định máy dự phòng; luồng đang mở đóng (4403). Cần quyền `system.backup`. */
+    delete: operations['undesignate'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/replica/status': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Trạng thái máy dự phòng: đang nối / chụp / chậm / mất kết nối, độ trễ (dòng, giây). Cần
+     *     quyền `system.backup`.
+     */
+    get: operations['status'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/replica/stream': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Luồng bản sao tới máy dự phòng (WebSocket, chỉ máy dự phòng được chỉ định). Client gửi
+     *     `hello {device_token, app_version, schema_version, position}` trong 5 giây đầu; server trả
+     *     `ready`, rồi ảnh chụp toàn bộ (`snapshot_begin` + khung nhị phân 1 MiB + `snapshot_end`) hoặc
+     *     các lô `batch` (lô kế chỉ gửi sau `ack {seq}` của lô trước), `idle` mỗi 10 giây; ảnh hàng theo
+     *     `images_req {ids}` (`image` + một khung nhị phân / `image_missing`). Mã đóng: 4400 (hello hỏng
+     *     / quá hạn), 4403 (`error NOT_STANDBY`: không phải máy dự phòng được chỉ định hoặc đã thu hồi),
+     *     4404 (token thiết bị lạ), 4409 (`api_version` khác), 1012 (máy chính đang khôi phục: nối lại
+     *     sau), 1001 (máy chính tắt); khác phiên bản CSDL: `error SCHEMA_MISMATCH {server, client}` rồi
+     *     đóng 1000.
+     */
+    get: operations['stream'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/reports/debts': {
     parameters: {
       query?: never;
@@ -2574,6 +2643,10 @@ export interface components {
       /** Format: int64 */
       opening: number;
     };
+    /** @description Chỉ định máy dự phòng: một quầy phụ desktop đã ghép nối, chưa thu hồi. */
+    DesignateStandbyRequest: {
+      device_id: string;
+    };
     DeviceDto: {
       /** @description Bản ứng dụng thiết bị báo lần cuối. */
       app_version?: string | null;
@@ -2581,6 +2654,8 @@ export interface components {
       id: string;
       /** @description Là thiết bị đang gửi request. */
       is_current: boolean;
+      /** @description Là máy dự phòng được chỉ định (`settings.standby`, chưa thu hồi). */
+      is_standby: boolean;
       kind: components['schemas']['DeviceKindDto'];
       last_ip?: string | null;
       last_seen_at?: string | null;
@@ -3669,6 +3744,10 @@ export interface components {
       stock_rows: number;
       suppliers: number;
     };
+    /** @description Trạng thái máy dự phòng (`standby` = `null` khi chưa chỉ định). */
+    ReplicaStatusDto: {
+      standby?: null | components['schemas']['StandbyStatusDto'];
+    };
     /** @enum {string} */
     ReportGroupDto: 'day' | 'week' | 'month';
     /** @description Kết quả khôi phục. */
@@ -4180,6 +4259,48 @@ export interface components {
       /** @description Lý do (hiện nguyên văn): đã có mã vạch, hàng cân, đã xoá, không tìm thấy. */
       reason: string;
       unit_id: string;
+    };
+    /**
+     * @description Trạng thái máy dự phòng nhìn từ máy chính: `streaming` (đang theo kịp), `snapshotting`
+     *     (đang nhận ảnh chụp toàn bộ), `lagging` (dòng chưa xác nhận đầu tiên cũ hơn 60 giây),
+     *     `disconnected` (mất kết nối quá 10 phút), `never` (chưa từng nối).
+     * @enum {string}
+     */
+    StandbyStateDto: 'streaming' | 'snapshotting' | 'lagging' | 'disconnected' | 'never';
+    /** @description Máy dự phòng được chỉ định và vị trí bản sao của nó. */
+    StandbyStatusDto: {
+      /**
+       * Format: int64
+       * @description `seq` `change_log` bản sao đã xác nhận.
+       */
+      acked_seq: number;
+      /** @description Đang có luồng bản sao mở. */
+      connected: boolean;
+      connected_at?: string | null;
+      device_id: string;
+      disconnected_at?: string | null;
+      /**
+       * Format: int64
+       * @description `seq` `change_log` mới nhất của máy chính.
+       */
+      head_seq: number;
+      /**
+       * Format: int64
+       * @description Số dòng `change_log` bản sao chưa có.
+       */
+      lag_rows: number;
+      /**
+       * Format: int64
+       * @description Tuổi (giây) của dòng chưa xác nhận đầu tiên; `null` khi đã kịp.
+       */
+      lag_seconds?: number | null;
+      last_ack_at?: string | null;
+      name: string;
+      /** @description Lúc chỉ định. */
+      since: string;
+      /** @description Lần gửi ảnh chụp toàn bộ gần nhất. */
+      snapshot_at?: string | null;
+      state: components['schemas']['StandbyStateDto'];
     };
     /** @description Số dư kho lệch sổ kho. Giá trị (`*_value`) vắng khi thiếu `product.view_cost`. */
     StockIssueDto: {
@@ -9440,6 +9561,219 @@ export interface operations {
       };
       /** @description API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  designate: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['DesignateStandbyRequest'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReplicaStatusDto'];
+        };
+      };
+      /** @description VALIDATION_FAILED (field device_id) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  undesignate: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Đã bỏ chỉ định (hoặc chưa có máy dự phòng) */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  status: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReplicaStatusDto'];
+        };
+      };
+      /** @description UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  stream: {
+    parameters: {
+      query?: {
+        /** @description Phiên bản API của client, hiện là "1" (khác thì đóng 4409). */
+        api_version?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Nâng cấp WebSocket */
+      101: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Không phải request nâng cấp WebSocket */
+      400: {
         headers: {
           [name: string]: unknown;
         };

@@ -43,6 +43,8 @@ pub struct SafetyConfig {
     /// Lỗi giả / điểm dừng của khôi phục (chỉ test; vỏ và `pos-server` để mặc định).
     #[doc(hidden)]
     pub restore_faults: crate::restore::RestoreFaults,
+    /// Luồng bản sao tới máy dự phòng (nhịp idle / poll, ngưỡng chậm / mất kết nối).
+    pub replica: crate::replica::ReplicaConfig,
 }
 
 impl Default for SafetyConfig {
@@ -52,6 +54,7 @@ impl Default for SafetyConfig {
             shift_backup_debounce: Duration::from_secs(15 * 60),
             scheduler_tick: Duration::from_secs(60),
             restore_faults: crate::restore::RestoreFaults::default(),
+            replica: crate::replica::ReplicaConfig::default(),
         }
     }
 }

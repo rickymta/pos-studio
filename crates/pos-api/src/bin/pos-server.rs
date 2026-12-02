@@ -2,7 +2,11 @@
 //! `pos-server --data-dir <dir> [--port 47615] [--mdns] [--print-openapi]
 //! [--print-pairing-code] [--dev-cors-origin <origin>]… [--seed-demo [--force]
 //! [--perf-products <n> [--perf-sales-days <n>]] [--demo-sales <n>]]`;
-//! `pos-server --data-dir <dir> --restore <file.posbak>` (khôi phục khi server tắt rồi thoát).
+//! `pos-server --data-dir <dir> --restore <file.posbak>` (khôi phục khi server tắt rồi thoát);
+//! `pos-server --data-dir <dir> --pair <url> --pairing-code <mã> [--device-name <tên>]` (ghép máy
+//! này làm quầy phụ của máy chính `url`, ghi `<dir>/device.json`, rồi thoát);
+//! `pos-server --data-dir <dir> --standby-of <url>` (máy dự phòng: kéo bản sao của máy chính
+//! vào `<dir>/standby` bằng token trong `<dir>/device.json`, in trạng thái mỗi lần đổi).
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -27,7 +31,16 @@ const USAGE: &str = "Cách dùng: pos-server --data-dir <dir> [--port 47615] [--
                      [--dev-cors-origin http://<ip>:1420]... \
                      [--seed-demo [--force] [--perf-products <n> \
                      [--perf-sales-days <n>]] [--demo-sales <n>]] \
-                     | --data-dir <dir> --restore <file.posbak>";
+                     | --data-dir <dir> --restore <file.posbak> \
+                     | --data-dir <dir> --pair http://<ip>:<cổng> --pairing-code <mã> \
+                     [--device-name <tên>] \
+                     | --data-dir <dir> --standby-of http://<ip>:<cổng>";
+
+/// Tên thiết bị mặc định của `--pair`.
+const DEFAULT_PAIR_NAME: &str = "Máy dự phòng";
+/// Thư mục bản sao trong `--data-dir` của `--standby-of`.
+#[cfg(feature = "replica")]
+const STANDBY_DIR: &str = "standby";
 
 /// Mật khẩu dev của các tài khoản demo do `--seed-demo` tạo.
 const DEMO_PASSWORD: &str = "matkhau123";
@@ -53,6 +66,12 @@ struct Args {
     demo_sales: Option<u32>,
     /// Khôi phục gói `.posbak` vào thư mục dữ liệu (server phải đang tắt) rồi thoát (V22).
     restore: Option<PathBuf>,
+    /// Ghép máy này làm quầy phụ của máy chính ở URL này (`--pair`).
+    pair: Option<String>,
+    pairing_code: Option<String>,
+    device_name: Option<String>,
+    /// Chạy `Replicator` theo máy chính ở URL này (`--standby-of`).
+    standby_of: Option<String>,
 }
 
 /// Đọc giá trị số nguyên của `flag` trong `range`.
@@ -89,6 +108,10 @@ fn parse_args() -> Result<Args, String> {
         perf_sales_days: None,
         demo_sales: None,
         restore: None,
+        pair: None,
+        pairing_code: None,
+        device_name: None,
+        standby_of: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -114,6 +137,16 @@ fn parse_args() -> Result<Args, String> {
             "--restore" => {
                 args.restore = Some(it.next().ok_or("--restore cần một giá trị")?.into());
             }
+            "--pair" => args.pair = Some(it.next().ok_or("--pair cần một giá trị")?),
+            "--pairing-code" => {
+                args.pairing_code = Some(it.next().ok_or("--pairing-code cần một giá trị")?);
+            }
+            "--device-name" => {
+                args.device_name = Some(it.next().ok_or("--device-name cần một giá trị")?);
+            }
+            "--standby-of" => {
+                args.standby_of = Some(it.next().ok_or("--standby-of cần một giá trị")?);
+            }
             "--force" => args.force = true,
             "--perf-products" => {
                 args.perf_products = Some(parse_count(&mut it, "--perf-products", 1..=20_000)?);
@@ -131,6 +164,31 @@ fn parse_args() -> Result<Args, String> {
         && (args.seed_demo || args.print_pairing_code || args.mdns || args.print_openapi)
     {
         return Err("--restore không dùng cùng --seed-demo, --print-*, --mdns".into());
+    }
+    let others = args.seed_demo
+        || args.print_pairing_code
+        || args.mdns
+        || args.print_openapi
+        || args.restore.is_some()
+        || !args.dev_cors_origins.is_empty();
+    for (flag, url) in [("--pair", &args.pair), ("--standby-of", &args.standby_of)] {
+        if let Some(url) = url {
+            if others {
+                return Err(format!("{flag} không dùng cùng tham số khác của máy chính"));
+            }
+            if pos_api::http_lite::split_url(url).is_none() {
+                return Err(format!("{flag} cần địa chỉ dạng http://<ip>:<cổng>"));
+            }
+        }
+    }
+    if args.pair.is_some() && args.standby_of.is_some() {
+        return Err("--pair và --standby-of chạy riêng từng lần".into());
+    }
+    if args.pair.is_some() != args.pairing_code.is_some() {
+        return Err("--pair cần --pairing-code (và ngược lại)".into());
+    }
+    if args.device_name.is_some() && args.pair.is_none() {
+        return Err("--device-name chỉ dùng cùng --pair".into());
     }
     if args.force && !args.seed_demo {
         return Err("--force chỉ dùng cùng --seed-demo".into());
@@ -453,6 +511,90 @@ fn restore_cli(data_dir: &Path, archive: &Path) -> ExitCode {
     }
 }
 
+/// `--pair`: ghép nối rồi thoát.
+async fn pair_cli(data_dir: &Path, url: &str, code: &str, name: &str) -> ExitCode {
+    match pos_api::replica::pair_device(url, code, name, data_dir).await {
+        Ok(c) => {
+            println!(
+                "[pos-server] đã ghép nối \"{name}\" (thiết bị {}, cửa hàng {}); token ở {}",
+                c.device_id,
+                c.store_id,
+                data_dir.join(pos_api::replica::DEVICE_FILE).display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("[pos-server] {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `--standby-of` khi bản dựng không có feature `replica`.
+#[cfg(not(feature = "replica"))]
+async fn standby_cli(_data_dir: &Path, _url: &str) -> ExitCode {
+    eprintln!("[pos-server] bản dựng này không có feature `replica` (--standby-of)");
+    ExitCode::FAILURE
+}
+
+/// `--standby-of`: chạy `Replicator` tới Ctrl+C, in trạng thái mỗi lần đổi.
+#[cfg(feature = "replica")]
+async fn standby_cli(data_dir: &Path, url: &str) -> ExitCode {
+    use pos_api::replica::client::{ReplicatorConfig, spawn};
+    let creds = match pos_api::replica::load_credentials(data_dir) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!(
+                "[pos-server] không đọc được {}: {e} (chạy --pair trước)",
+                data_dir.join(pos_api::replica::DEVICE_FILE).display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    let dir = data_dir.join(STANDBY_DIR);
+    let handle = spawn(ReplicatorConfig {
+        server_url: url.to_string(),
+        device_id: creds.device_id,
+        device_token: creds.device_token,
+        dir: dir.clone(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        backoff_max: std::time::Duration::from_secs(30),
+    });
+    eprintln!(
+        "[pos-server] máy dự phòng của {url}, bản sao ở {}",
+        dir.display()
+    );
+    let mut status = handle.status.clone();
+    let printer = tokio::spawn(async move {
+        let mut last_state = None;
+        while status.changed().await.is_ok() {
+            let s = status.borrow_and_update().clone();
+            // Đang nhận ảnh chụp: chỉ in khi đổi trạng thái hoặc mỗi ~10%.
+            let key = match &s.state {
+                pos_api::replica::client::ReplicaRunState::Snapshot { received, total } => {
+                    format!("snapshot {}", received * 10 / (*total).max(1))
+                }
+                other => format!("{other:?} {:?} {:?} {:?}", s.last_seq, s.head_seq, s.error),
+            };
+            if last_state.as_ref() == Some(&key) {
+                continue;
+            }
+            last_state = Some(key);
+            match serde_json::to_string(&s) {
+                Ok(json) => println!("[standby] {json}"),
+                Err(e) => eprintln!("[standby] {e}"),
+            }
+        }
+    });
+    if let Err(e) = tokio::signal::ctrl_c().await {
+        eprintln!("không lắng nghe được Ctrl+C: {e}");
+        std::future::pending::<()>().await;
+    }
+    handle.stop().await;
+    let _ = printer.await;
+    ExitCode::SUCCESS
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let args = match parse_args() {
@@ -480,6 +622,13 @@ async fn main() -> ExitCode {
     };
     if let Some(archive) = &args.restore {
         return restore_cli(&data_dir, archive);
+    }
+    if let (Some(url), Some(code)) = (&args.pair, &args.pairing_code) {
+        let name = args.device_name.as_deref().unwrap_or(DEFAULT_PAIR_NAME);
+        return pair_cli(&data_dir, url, code, name).await;
+    }
+    if let Some(url) = &args.standby_of {
+        return standby_cli(&data_dir, url).await;
     }
     if args.seed_demo {
         let extras = DemoExtras {

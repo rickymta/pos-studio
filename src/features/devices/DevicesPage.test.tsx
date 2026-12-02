@@ -23,6 +23,7 @@ function device(over: Partial<Device>): Device {
     name: 'x',
     kind: 'counter',
     is_current: false,
+    is_standby: false,
     online: false,
     created_at: '2026-11-27T01:00:00.000Z',
     paired_at: '2026-11-27T01:00:00.000Z',

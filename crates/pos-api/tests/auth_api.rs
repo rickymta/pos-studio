@@ -484,6 +484,7 @@ async fn login_verifies_without_holding_db_mutex() {
             &pos_api::SafetyConfig::for_test(),
         )),
         gate: Default::default(),
+        replica: Default::default(),
         restore_faults: Default::default(),
     };
     let cred = Credential::Password(SEED_PASSWORD.into());

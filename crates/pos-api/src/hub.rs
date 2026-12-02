@@ -158,6 +158,11 @@ impl EventHub {
         self.last_seq.load(Ordering::SeqCst)
     }
 
+    /// Nhận broadcast sự kiện (luồng bản sao dùng để biết `change_log` vừa có dòng mới).
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Arc<Wire>> {
+        self.tx.subscribe()
+    }
+
     pub(crate) fn observe_seq(&self, seq: i64) {
         self.last_seq.fetch_max(seq, Ordering::SeqCst);
     }

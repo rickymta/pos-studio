@@ -15,6 +15,7 @@ use crate::dto::{
 use crate::error::{ApiError, ErrorBody};
 use crate::extract::{ApiJson, Auth, VersionOnly};
 use crate::{AppState, now_ms};
+use pos_core::replica::standby;
 
 /// Tạo mã ghép nối 6 số (huỷ mã cũ; hết hạn sau 5 phút). Có `replace_device_id` thì thiết bị
 /// ghép bằng mã này nhận lại đúng `device_id` cũ. Kèm mã QR (`qr_payload`, `qr_svg`) cho điện thoại
@@ -164,13 +165,18 @@ pub async fn list(
     Auth(actor): Auth,
 ) -> Result<Json<Vec<DeviceDto>>, ApiError> {
     let current = actor.device_id.clone();
-    let rows = state.db(move |db| list_devices(db, &actor)).await?;
+    let (rows, standby_id) = state
+        .db(move |db| {
+            let rows = list_devices(db, &actor)?;
+            Ok((rows, standby::get(db.conn()).map(|s| s.device_id)))
+        })
+        .await?;
     let online = state.hub.online_device_ids();
     Ok(Json(
         rows.into_iter()
             .map(|d| {
                 let is_online = online.contains(&d.id);
-                DeviceDto::new(d, &current, is_online)
+                DeviceDto::new(d, &current, is_online, standby_id.as_deref())
             })
             .collect(),
     ))
@@ -199,11 +205,19 @@ pub async fn rename(
     ApiJson(req): ApiJson<RenameDeviceRequest>,
 ) -> Result<Json<DeviceDto>, ApiError> {
     let current = actor.device_id.clone();
-    let d = state
-        .db(move |db| rename_device(db, &actor, &id, &req.name))
+    let (d, standby_id) = state
+        .db(move |db| {
+            let d = rename_device(db, &actor, &id, &req.name)?;
+            Ok((d, standby::get(db.conn()).map(|s| s.device_id)))
+        })
         .await?;
     let online = state.hub.online_device_ids().contains(&d.id);
-    Ok(Json(DeviceDto::new(d, &current, online)))
+    Ok(Json(DeviceDto::new(
+        d,
+        &current,
+        online,
+        standby_id.as_deref(),
+    )))
 }
 
 /// Thu hồi thiết bị: xoá mọi phiên của nó, request kế tiếp của nó nhận 401 `DEVICE_REVOKED`.
@@ -228,9 +242,19 @@ pub async fn revoke(
     Path(id): Path<String>,
 ) -> Result<Json<DeviceDto>, ApiError> {
     let current = actor.device_id.clone();
-    let d = state
-        .db(move |db| revoke_device(db, &actor, &id, now_ms()))
+    let (d, standby_id) = state
+        .db(move |db| {
+            let d = revoke_device(db, &actor, &id, now_ms())?;
+            Ok((d, standby::get(db.conn()).map(|s| s.device_id)))
+        })
         .await?;
-    // Kết nối WS của thiết bị bị thu hồi đóng ngay khi nhận `device.revoked`.
-    Ok(Json(DeviceDto::new(d, &current, false)))
+    // Kết nối WS của thiết bị bị thu hồi đóng ngay khi nhận `device.revoked`; luồng bản sao của
+    // nó (nếu là máy dự phòng) đóng 4403.
+    state.replica.close_device(&d.id);
+    Ok(Json(DeviceDto::new(
+        d,
+        &current,
+        false,
+        standby_id.as_deref(),
+    )))
 }

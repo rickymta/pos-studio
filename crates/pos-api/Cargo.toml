@@ -14,19 +14,23 @@ name = "pos-server"
 path = "src/bin/pos-server.rs"
 
 [features]
-default = ["discovery"]
+default = ["discovery", "replica"]
 # Quảng bá / tìm máy chính qua mDNS và liệt kê địa chỉ LAN (N11).
 discovery = ["dep:mdns-sd", "dep:if-addrs"]
+# `Replicator` của máy dự phòng (client WebSocket kéo bản sao từ máy chính, M7).
+replica = ["dep:tokio-tungstenite", "dep:futures-util"]
 
 [dependencies]
 axum.workspace = true
 chrono.workspace = true
+futures-util = { workspace = true, optional = true }
 if-addrs = { workspace = true, optional = true }
 mdns-sd = { workspace = true, optional = true }
 pos-core = { path = "../pos-core" }
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+tokio-tungstenite = { workspace = true, optional = true }
 tower-http.workspace = true
 utoipa.workspace = true
 

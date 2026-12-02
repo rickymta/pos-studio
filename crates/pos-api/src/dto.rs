@@ -231,12 +231,21 @@ pub struct DeviceDto {
     pub online: bool,
     /// Là thiết bị đang gửi request.
     pub is_current: bool,
+    /// Là máy dự phòng được chỉ định (`settings.standby`, chưa thu hồi).
+    pub is_standby: bool,
 }
 
 impl DeviceDto {
-    pub fn new(d: DeviceInfo, current_device_id: &str, online: bool) -> DeviceDto {
+    /// `standby_id`: máy dự phòng đang được chỉ định (`settings.standby.device_id`).
+    pub fn new(
+        d: DeviceInfo,
+        current_device_id: &str,
+        online: bool,
+        standby_id: Option<&str>,
+    ) -> DeviceDto {
         DeviceDto {
             is_current: d.id == current_device_id,
+            is_standby: standby_id == Some(d.id.as_str()) && d.revoked_at.is_none(),
             online,
             id: d.id,
             name: d.name,
@@ -347,6 +356,69 @@ impl From<Paired> for PairResponse {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RenameDeviceRequest {
     pub name: String,
+}
+
+/// Chỉ định máy dự phòng: một quầy phụ desktop đã ghép nối, chưa thu hồi.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct DesignateStandbyRequest {
+    pub device_id: String,
+}
+
+/// Trạng thái máy dự phòng nhìn từ máy chính: `streaming` (đang theo kịp), `snapshotting`
+/// (đang nhận ảnh chụp toàn bộ), `lagging` (dòng chưa xác nhận đầu tiên cũ hơn 60 giây),
+/// `disconnected` (mất kết nối quá 10 phút), `never` (chưa từng nối).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StandbyStateDto {
+    Streaming,
+    Snapshotting,
+    Lagging,
+    Disconnected,
+    Never,
+}
+
+impl From<crate::replica::StandbyState> for StandbyStateDto {
+    fn from(s: crate::replica::StandbyState) -> Self {
+        use crate::replica::StandbyState as S;
+        match s {
+            S::Streaming => StandbyStateDto::Streaming,
+            S::Snapshotting => StandbyStateDto::Snapshotting,
+            S::Lagging => StandbyStateDto::Lagging,
+            S::Disconnected => StandbyStateDto::Disconnected,
+            S::Never => StandbyStateDto::Never,
+        }
+    }
+}
+
+/// Máy dự phòng được chỉ định và vị trí bản sao của nó.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct StandbyStatusDto {
+    pub device_id: String,
+    pub name: String,
+    /// Lúc chỉ định.
+    pub since: String,
+    /// Đang có luồng bản sao mở.
+    pub connected: bool,
+    pub state: StandbyStateDto,
+    /// `seq` `change_log` bản sao đã xác nhận.
+    pub acked_seq: i64,
+    /// `seq` `change_log` mới nhất của máy chính.
+    pub head_seq: i64,
+    /// Số dòng `change_log` bản sao chưa có.
+    pub lag_rows: i64,
+    /// Tuổi (giây) của dòng chưa xác nhận đầu tiên; `null` khi đã kịp.
+    pub lag_seconds: Option<i64>,
+    pub last_ack_at: Option<String>,
+    pub connected_at: Option<String>,
+    pub disconnected_at: Option<String>,
+    /// Lần gửi ảnh chụp toàn bộ gần nhất.
+    pub snapshot_at: Option<String>,
+}
+
+/// Trạng thái máy dự phòng (`standby` = `null` khi chưa chỉ định).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ReplicaStatusDto {
+    pub standby: Option<StandbyStatusDto>,
 }
 
 /// Loại tin trên WebSocket `/api/v1/events`: sự kiện miền (sinh từ `change_log`) và các tin

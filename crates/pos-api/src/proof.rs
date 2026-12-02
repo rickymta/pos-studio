@@ -12,17 +12,13 @@ use std::time::Duration;
 
 use pos_core::auth::token::{constant_time_eq, device_proof, new_token, sha256_hex};
 use pos_core::error::CoreError;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 
-use crate::API_VERSION;
 use crate::error::ApiError;
+use crate::http_lite;
 
 pub const NONCE_MIN: usize = 16;
 pub const NONCE_MAX: usize = 128;
 const DEVICE_ID_MAX: usize = 64;
-/// Phản hồi lớn hơn từng này thì bỏ (bằng chứng chỉ vài chục byte).
-const MAX_RESPONSE: usize = 16 * 1024;
 
 /// Kiểm đầu vào của `POST /devices/prove` (rẻ, trước khi đụng DB).
 pub fn validate_request(device_id: &str, nonce: &str) -> Result<(), ApiError> {
@@ -108,66 +104,37 @@ pub async fn verify_server(
     if authority.is_empty() || authority.contains(['/', '?', '#', '@', ' ']) {
         return Ok(false);
     }
-    let Some((_, port)) = split_host(authority) else {
+    if split_host(authority).is_none() {
         return Ok(false);
-    };
+    }
     let nonce = new_token();
-    let body = serde_json::json!({"device_id": device_id, "nonce": nonce}).to_string();
-    let request = format!(
-        "POST /api/v1/devices/prove HTTP/1.1\r\nHost: {authority}\r\n\
-         X-Pos-Api-Version: {API_VERSION}\r\nContent-Type: application/json\r\n\
-         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let connect_to = if port.is_some() {
-        authority.to_string()
-    } else {
-        format!("{authority}:80")
+    let body = serde_json::json!({"device_id": device_id, "nonce": nonce});
+    let url = format!("http://{authority}/api/v1/devices/prove");
+    let resp = match http_lite::post_json(&url, &body, timeout).await {
+        Ok(r) => r,
+        // Phản hồi hỏng / quá lớn: không phải máy chính của mình.
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return Ok(false),
+        Err(e) => return Err(e),
     };
-    let exchange = async {
-        let mut stream = TcpStream::connect(connect_to).await?;
-        stream.write_all(request.as_bytes()).await?;
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 2048];
-        loop {
-            let n = stream.read(&mut chunk).await?;
-            if n == 0 {
-                break;
-            }
-            buf.extend_from_slice(&chunk[..n]);
-            if buf.len() > MAX_RESPONSE {
-                break;
-            }
-        }
-        Ok::<_, std::io::Error>(buf)
-    };
-    let raw = tokio::time::timeout(timeout, exchange)
-        .await
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "prove timeout"))??;
-    let Some(proof) = parse_proof_response(&raw) else {
+    let Some(proof) = proof_of(&resp) else {
         return Ok(false);
     };
     let expected = device_proof(&sha256_hex(device_token), device_id, &nonce, authority);
     Ok(constant_time_eq(proof.as_bytes(), expected.as_bytes()))
 }
 
+/// `proof` của một phản hồi 200.
+fn proof_of(resp: &http_lite::Response) -> Option<String> {
+    if resp.status != 200 {
+        return None;
+    }
+    resp.body.get("proof")?.as_str().map(str::to_string)
+}
+
 /// Đọc `proof` từ phản hồi HTTP/1.1 200 (thân JSON, độ dài cố định).
+#[cfg(test)]
 fn parse_proof_response(raw: &[u8]) -> Option<String> {
-    let split = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let head = std::str::from_utf8(&raw[..split]).ok()?;
-    let status = head.lines().next()?;
-    let mut parts = status.split_whitespace();
-    if !parts.next()?.starts_with("HTTP/1.") || parts.next()? != "200" {
-        return None;
-    }
-    if head
-        .lines()
-        .any(|l| l.to_ascii_lowercase().starts_with("transfer-encoding:"))
-    {
-        return None;
-    }
-    let body: serde_json::Value = serde_json::from_slice(&raw[split + 4..]).ok()?;
-    body.get("proof")?.as_str().map(str::to_string)
+    proof_of(&http_lite::parse_response(raw)?)
 }
 
 #[cfg(test)]

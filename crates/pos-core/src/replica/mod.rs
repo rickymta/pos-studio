@@ -11,12 +11,14 @@
 
 pub mod apply;
 pub mod batch;
+pub mod peers;
 pub mod promote;
+pub mod standby;
 
-pub use apply::{ReplicaDb, ReplicaState};
+pub use apply::{ReplicaDb, ReplicaState, is_safe_image_id};
 pub use batch::{
-    Batch, ChangeRow, ClientPos, MAX_BATCH_ROWS, Plan, SnapshotInfo, SqlValue, TableRows, plan,
-    plan_with_limit, write_snapshot,
+    Batch, ChangeRow, ClientPos, MAX_BATCH_ROWS, Plan, SnapshotInfo, SqlValue, TableRows, head_seq,
+    open_source, plan, plan_with_limit, write_snapshot,
 };
 pub use promote::{PromoteInput, PromoteReport, promote, verify_owner};
 

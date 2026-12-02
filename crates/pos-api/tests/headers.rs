@@ -22,8 +22,8 @@ const NO_SESSION: &[&str] = &[
 ];
 
 /// Route WebSocket: luôn nhận nâng cấp, lỗi báo bằng tin nhắn + mã đóng (test riêng trong
-/// `events_ws.rs`), không theo luật header của HTTP.
-const WEBSOCKET: &[&str] = &["/api/v1/events"];
+/// `events_ws.rs`, `replica_api.rs`), không theo luật header của HTTP.
+const WEBSOCKET: &[&str] = &["/api/v1/events", "/api/v1/replica/stream"];
 
 const DUMMY_ID: &str = "0190a5e0-7b3c-7000-8000-000000000000";
 

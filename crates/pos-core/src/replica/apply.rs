@@ -398,6 +398,17 @@ impl ReplicaDb {
         Ok(())
     }
 
+    /// Id mọi ảnh hàng chưa xoá của bản sao (sau khi cài ảnh chụp: xin file còn thiếu).
+    pub fn live_image_ids(&self) -> Result<Vec<String>, CoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM product_images WHERE deleted_at IS NULL ORDER BY id")?;
+        let ids = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
     /// Id ảnh (trong `ids`) còn thiếu file `<id>.jpg` hoặc `<id>_thumb.jpg` trong `images_dir`.
     /// Id không phải tên file an toàn (chữ, số, `-`) bị bỏ qua.
     pub fn missing_images(&self, images_dir: &Path, ids: &[String]) -> Vec<String> {

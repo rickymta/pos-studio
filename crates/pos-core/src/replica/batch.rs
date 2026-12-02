@@ -148,7 +148,14 @@ pub struct SnapshotInfo {
     pub sha256: String,
 }
 
-pub(crate) fn head_seq(conn: &Connection) -> Result<i64, CoreError> {
+/// Mở kết nối **chỉ đọc** riêng tới CSDL máy chính (mỗi lần đọc lô / ảnh chụp của luồng bản
+/// sao), không đụng kết nối ghi hay `reader` của server.
+pub fn open_source(path: &std::path::Path) -> Result<Connection, CoreError> {
+    crate::backup::archive::open_read(path)
+}
+
+/// `MAX(seq)` của `change_log` (0 khi rỗng).
+pub fn head_seq(conn: &Connection) -> Result<i64, CoreError> {
     Ok(
         conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM change_log", [], |r| {
             r.get(0)
