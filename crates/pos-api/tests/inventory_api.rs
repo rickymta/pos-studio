@@ -848,3 +848,61 @@ async fn stocktake_patch_requires_explicit_count_and_field_names() {
         assert_eq!(body["details"]["field"], field, "{body}");
     }
 }
+
+/// V17: trả nợ NCC gửi lại cùng `id` → 200 `replayed`, số dư nợ chỉ đổi một lần.
+#[tokio::test]
+async fn supplier_payment_replay_returns_200() {
+    let app = TestApp::new();
+    let chu = app.login("chu").await;
+    let (status, sup) = app
+        .call(
+            Method::POST,
+            "/api/v1/suppliers",
+            Some(json!({"name": "Công ty Nước Mát"})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{sup}");
+    let sup_id = sup["id"].as_str().unwrap().to_string();
+    let debt = || {
+        app.db
+            .lock()
+            .unwrap()
+            .conn()
+            .query_row(
+                "SELECT debt_balance FROM suppliers WHERE id = ?1",
+                [&sup_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let pay_path = format!("/api/v1/suppliers/{sup_id}/payments");
+    let id = pos_core::ids::new_id();
+    let pay = json!({"id": id, "amount": 10_000, "method": "cash"});
+    let (status, first) = app
+        .call(Method::POST, &pay_path, Some(pay.clone()), Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    assert_eq!(first["id"], id);
+    assert_eq!(first["replayed"], false);
+    assert_eq!(debt(), -10_000);
+
+    let (status, again) = app
+        .call(Method::POST, &pay_path, Some(pay), Some(&chu))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["code"], first["code"]);
+    assert_eq!(debt(), -10_000);
+
+    let (status, body) = app
+        .call(
+            Method::POST,
+            &pay_path,
+            Some(json!({"id": "abc", "amount": 1, "method": "cash"})),
+            Some(&chu),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["details"]["field"], "id");
+}

@@ -2542,6 +2542,7 @@ fn debt_report_suppliers_and_only_nonzero() {
         &owner,
         &s1,
         SupplierPayment {
+            id: None,
             amount: 50_000,
             method: PayMethod::Cash,
             note: String::new(),

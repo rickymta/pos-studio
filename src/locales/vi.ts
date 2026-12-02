@@ -1547,6 +1547,9 @@ export const vi = {
       amount: 'Số tiền trả',
       method: 'Phương thức',
       paid: (code: string) => `Đã trả nợ (phiếu chi ${code})`,
+      payReplayed: (code: string) => `Phiếu chi ${code} đã được ghi trước đó (không ghi trùng)`,
+      payUnknown:
+        'Chưa rõ phiếu chi đã được ghi chưa (mất kết nối máy chính). Bấm "Thử lại" để gửi lại đúng phiếu này — máy chính không ghi trùng. Nếu đóng hộp này, hãy xem lịch sử công nợ trước khi trả lại.',
       amountError: 'Số tiền phải lớn hơn 0',
       codeHint: 'Tự sinh nếu để trống',
       newTitle: 'Thêm nhà cung cấp',

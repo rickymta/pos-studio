@@ -22,6 +22,9 @@ pub struct DebtQuery {
 
 /// Trả nợ NCC: ghi phiếu chi và bút toán công nợ. Cần quyền `partner.debt`. Được phép trả vượt
 /// nợ (số dư âm: NCC nợ lại cửa hàng).
+///
+/// Idempotent theo `id` client: gặp `id` đã có thì trả 200 với phiếu cũ (`replayed: true`) mà
+/// không kiểm tra hay ghi gì.
 #[utoipa::path(
     post,
     path = "/api/v1/suppliers/{id}/payments",
@@ -31,6 +34,7 @@ pub struct DebtQuery {
     request_body = SupplierPaymentRequest,
     responses(
         (status = 201, body = CashEntryDto),
+        (status = 200, description = "Gửi lại `id` đã có: phiếu cũ, `replayed: true`", body = CashEntryDto),
         (status = 400, body = ErrorBody),
         (status = 401, body = ErrorBody),
         (status = 403, body = ErrorBody),
@@ -50,6 +54,7 @@ pub async fn pay(
                 &actor,
                 &id,
                 SupplierPayment {
+                    id: req.id,
                     amount: req.amount,
                     method: req.method.into(),
                     note: req.note.unwrap_or_default(),
@@ -57,7 +62,12 @@ pub async fn pay(
             )
         })
         .await?;
-    Ok((StatusCode::CREATED, Json(entry.into())))
+    let status = if entry.replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(entry.into())))
 }
 
 /// Lịch sử công nợ NCC, mới nhất trước, kèm số dư sau mỗi bút toán. Cần quyền `partner.view` và

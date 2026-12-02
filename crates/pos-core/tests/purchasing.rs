@@ -1687,6 +1687,7 @@ fn supplier_payment_and_history_running_balance() {
         &owner,
         &sup,
         SupplierPayment {
+            id: None,
             amount: 200_000,
             method: PayMethod::Transfer,
             note: "Trả đợt 1".into(),
@@ -1725,6 +1726,7 @@ fn supplier_payment_and_history_running_balance() {
         &owner,
         &sup,
         SupplierPayment {
+            id: None,
             amount: 400_000,
             method: PayMethod::Cash,
             note: String::new(),
@@ -1738,6 +1740,7 @@ fn supplier_payment_and_history_running_balance() {
             &owner,
             &sup,
             SupplierPayment {
+                id: None,
                 amount: bad_amount,
                 method: PayMethod::Cash,
                 note: String::new(),
@@ -1755,6 +1758,7 @@ fn supplier_payment_and_history_running_balance() {
         &cashier,
         &sup,
         SupplierPayment {
+            id: None,
             amount: 1,
             method: PayMethod::Cash,
             note: String::new(),
@@ -1764,6 +1768,59 @@ fn supplier_payment_and_history_running_balance() {
     assert_eq!(denied(&err), Some("partner.debt"));
     let err = supplier_debt::history(&e.db, &owner, "khong-co", None, 50).unwrap_err();
     assert!(matches!(err, CoreError::NotFound));
+}
+
+/// V17: trả nợ NCC idempotent theo `id` client như thu nợ khách.
+#[test]
+fn supplier_payment_idempotent_by_id() {
+    let mut e = env();
+    let owner = e.owner.clone();
+    let sup = supplier(&mut e);
+    let other = supplier(&mut e);
+    let pay = |id: &str, amount: i64| SupplierPayment {
+        id: Some(id.to_string()),
+        amount,
+        method: PayMethod::Cash,
+        note: String::new(),
+    };
+    let counts = |e: &Env| {
+        (
+            count(
+                e,
+                "SELECT COUNT(*) FROM cash_entries WHERE category = 'supplier_payment'",
+            ),
+            count(
+                e,
+                "SELECT COUNT(*) FROM supplier_debt_ledger WHERE kind = 'payment'",
+            ),
+        )
+    };
+    let id = pos_core::ids::new_id();
+    let first = supplier_debt::pay(&mut e.db, &owner, &sup, pay(&id, 100_000)).unwrap();
+    assert_eq!(first.id, id);
+    assert!(!first.replayed);
+    assert_eq!(counts(&e), (1, 1));
+    assert_eq!(debt_of(&e, &sup), -100_000);
+
+    // Gửi lại cùng id (kể cả số tiền khác): phiếu cũ, không ghi thêm.
+    let again = supplier_debt::pay(&mut e.db, &owner, &sup, pay(&id, 999)).unwrap();
+    assert!(again.replayed);
+    assert_eq!(
+        (again.id.as_str(), again.code.as_str()),
+        (id.as_str(), first.code.as_str())
+    );
+    assert_eq!(again.amount, 100_000);
+    assert_eq!(counts(&e), (1, 1));
+    assert_eq!(debt_of(&e, &sup), -100_000);
+
+    // Cùng id với NCC khác → field id.
+    let err = supplier_debt::pay(&mut e.db, &owner, &other, pay(&id, 1)).unwrap_err();
+    assert_eq!(field_of(&err), Some("id"));
+    // id sai dạng → field id.
+    let err = supplier_debt::pay(&mut e.db, &owner, &sup, pay("khong-phai-uuid", 1)).unwrap_err();
+    assert_eq!(field_of(&err), Some("id"));
+    assert_eq!(counts(&e), (1, 1));
+    assert_eq!(debt_of(&e, &other), 0);
 }
 
 #[test]

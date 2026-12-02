@@ -2,11 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { ApiProvider } from '@/lib/api/hooks';
+import { useToasts } from '@/lib/toast';
 import { vi as t } from '@/locales/vi';
 import { useSession } from '@/stores/session';
 import { SuppliersPage } from './SuppliersPage';
 
 const s = t.catalog.suppliers;
+const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -32,9 +34,11 @@ interface Call {
   body?: unknown;
 }
 
-function fakeApi(opts: { cost: boolean }) {
+function fakeApi(opts: { cost: boolean; payment?: 'network' | 'ok' }) {
   const calls: Call[] = [];
+  const state = { payment: opts.payment ?? 'ok' };
   let debt = 500000;
+  const paidIds = new Set<string>();
   const fn = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const method = init?.method ?? 'GET';
@@ -45,9 +49,18 @@ function fakeApi(opts: { cost: boolean }) {
         json(200, { items: [supplier(opts.cost ? debt : undefined)], next_cursor: null }),
       );
     if (method === 'POST' && url.pathname === '/api/v1/suppliers/s1/payments') {
-      debt -= (body as { amount: number }).amount;
+      const { id, amount } = body as { id: string; amount: number };
+      if (state.payment === 'network') {
+        // Máy chính đã ghi nhưng câu trả lời bị mất trên đường về.
+        paidIds.add(id);
+        debt -= amount;
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      const replayed = paidIds.has(id);
+      if (!replayed) debt -= amount;
       return Promise.resolve(
-        json(201, {
+        json(replayed ? 200 : 201, {
+          replayed,
           id: 'c1',
           code: 'PC000001',
           kind: 'payment',
@@ -95,7 +108,7 @@ function fakeApi(opts: { cost: boolean }) {
     return Promise.resolve(json(404, { code: 'NOT_FOUND', message: 'Không tìm thấy' }));
   });
   vi.stubGlobal('fetch', fn);
-  return calls;
+  return Object.assign(calls, { state });
 }
 
 function renderPage(permissions: string[]) {
@@ -131,13 +144,39 @@ describe('SuppliersPage', () => {
 
     await waitFor(() =>
       expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([
-        { amount: 200000, method: 'transfer', note: null },
+        { id: expect.stringMatching(V7), amount: 200000, method: 'transfer', note: null },
       ]),
     );
     await waitFor(() =>
       expect(within(screen.getByText('NCC Một').closest('tr')!).getByText('300.000đ')).toBeTruthy(),
     );
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('Trả nợ: lỗi mạng → nút Thử lại gửi lại cùng id; 200 replayed đóng hộp và làm mới công nợ', async () => {
+    useToasts.setState({ items: [] });
+    const calls = fakeApi({ cost: true, payment: 'network' });
+    renderPage(['partner.view', 'partner.debt', 'product.view_cost']);
+    const row = (await screen.findByText('NCC Một')).closest('tr')!;
+    const user = userEvent.setup();
+    await user.click(within(row).getByRole('button', { name: `${s.pay}: NCC Một` }));
+    const dialog = await screen.findByRole('dialog', { name: s.payTitle('NCC Một') });
+    await user.type(within(dialog).getByLabelText(s.amount), '200000');
+    await user.click(within(dialog).getByRole('button', { name: s.pay }));
+    expect(await within(dialog).findByText(s.payUnknown)).toBeTruthy();
+    expect((within(dialog).getByLabelText(s.amount) as HTMLInputElement).disabled).toBe(true);
+
+    calls.state.payment = 'ok';
+    await user.click(within(dialog).getByRole('button', { name: t.common.retry }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const [a, b] = calls.filter((c) => c.method === 'POST').map((c) => c.body);
+    expect((a as { id: string }).id).toMatch(V7);
+    expect(b).toEqual(a);
+    expect(useToasts.getState().items.map((i) => i.message)).toContain(s.payReplayed('PC000001'));
+    // Nợ chỉ trừ một lần.
+    await waitFor(() =>
+      expect(within(screen.getByText('NCC Một').closest('tr')!).getByText('300.000đ')).toBeTruthy(),
+    );
   });
 
   it('ngăn chi tiết có lịch sử nợ, mã chứng từ, số dư sau mỗi bút toán', async () => {

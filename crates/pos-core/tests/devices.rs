@@ -506,3 +506,60 @@ fn migration_5_adds_pairing_and_presence_columns() {
         .unwrap();
     assert!(sql.contains("paired_at"));
 }
+
+/// V18 (A4): actor trên điện thoại bị gỡ bán / ca / báo cáo / hệ thống / công nợ, kể cả chủ.
+#[test]
+fn mobile_actor_loses_sales_cash_reports_system() {
+    use pos_core::auth::Permission as P;
+    let (mut db, _ids) = seeded_db();
+    let (mobile_id, mobile_token) =
+        pos_core::testing::add_paired_device_kind(&mut db, "Điện thoại", DeviceKind::Mobile);
+    let out = session::login(&mut db, &mobile_token, "chu", pw(), T0).unwrap();
+    let actor = session::authenticate(&mut db, &mobile_token, &out.session_token, T0).unwrap();
+    assert_eq!(actor.device_id, mobile_id);
+    assert_eq!(actor.device_kind, Some(DeviceKind::Mobile));
+    for p in [
+        P::SaleSell,
+        P::SaleReturn,
+        P::CashShift,
+        P::CashEntry,
+        P::ReportSales,
+        P::ReportProfit,
+        P::SystemBackup,
+        P::SystemSettings,
+        P::PartnerDebt,
+    ] {
+        assert!(!actor.permissions.contains(&p), "{p:?} phải bị gỡ");
+        assert!(!out.permissions.contains(&p), "đăng nhập trả {p:?}");
+    }
+    for p in [
+        P::ProductView,
+        P::ProductEdit,
+        P::ProductViewCost,
+        P::PurchaseCreate,
+        P::PurchaseComplete,
+        P::StocktakeCount,
+        P::PartnerView,
+    ] {
+        assert!(actor.permissions.contains(&p), "{p:?} phải còn");
+    }
+    assert!(matches!(
+        actor.require(P::SaleSell).unwrap_err(),
+        CoreError::PermissionDenied { .. }
+    ));
+
+    // Cùng chủ trên quầy phụ vẫn đủ quyền.
+    let (_, counter_token) = pos_core::testing::add_paired_device(&mut db, "Quầy 1");
+    let out = session::login(&mut db, &counter_token, "chu", pw(), T0).unwrap();
+    let actor = session::authenticate(&mut db, &counter_token, &out.session_token, T0).unwrap();
+    assert_eq!(actor.device_kind, Some(DeviceKind::Counter));
+    for p in [
+        P::SaleSell,
+        P::CashShift,
+        P::ReportSales,
+        P::SystemBackup,
+        P::PartnerDebt,
+    ] {
+        assert!(actor.permissions.contains(&p), "{p:?} trên quầy");
+    }
+}

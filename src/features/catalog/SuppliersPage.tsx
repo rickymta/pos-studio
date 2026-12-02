@@ -12,11 +12,13 @@ import { btnPrimary, btnSecondary, inputCls, inputErrCls } from '@/components/st
 import type { PayMethod } from '@/features/purchasing/purchaseModel';
 import { docLink } from '@/features/stock/stockModel';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
-import { ApiError, errorMessage } from '@/lib/api/errors';
+import { useWriteLock } from '@/hooks/useWriteLock';
+import { ApiError, definitelyNotSaved, errorMessage, reasonMessage } from '@/lib/api/errors';
 import { useApi } from '@/lib/api/hooks';
 import type { components } from '@/lib/api/schema';
 import { formatDateTime, formatVnd } from '@/lib/format';
 import { toast } from '@/lib/toast';
+import { uuid7 } from '@/lib/uuid7';
 import { vi } from '@/locales/vi';
 import { useSession } from '@/stores/session';
 import type { Supplier, SupplierPage } from './productModel';
@@ -175,6 +177,10 @@ function SupplierDialog({ supplier, onClose }: { supplier: Supplier | null; onCl
   );
 }
 
+/**
+ * Trả nợ NCC (`partner.debt`). Idempotent như thu nợ khách: `id` sinh lúc mở hộp; lỗi mạng / 5xx
+ * thì khoá các ô, "Thử lại" gửi lại đúng phiếu đã gửi (máy chính không trừ nợ hai lần).
+ */
 function PayDialog({ supplier, onClose }: { supplier: Supplier; onClose: () => void }) {
   const api = useApi();
   const qc = useQueryClient();
@@ -183,25 +189,42 @@ function PayDialog({ supplier, onClose }: { supplier: Supplier; onClose: () => v
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [clientId] = useState(uuid7);
+  /** Phiếu đã gửi mà chưa rõ kết quả: khoá ô, "Thử lại" gửi lại đúng phiếu này. */
+  const [pending, setPending] = useState<SupplierPayment | null>(null);
+  const locked = pending !== null;
+  const writeLocked = useWriteLock();
 
-  async function pay() {
+  async function send(body: SupplierPayment) {
+    setSaving(true);
+    setError(null);
+    try {
+      const entry = await api.post<CashEntry>(`/api/v1/suppliers/${supplier.id}/payments`, body);
+      void qc.invalidateQueries({ queryKey: ['suppliers'] });
+      void qc.invalidateQueries({ queryKey: ['supplier-debt', supplier.id] });
+      toast.success(entry.replayed ? t.payReplayed(entry.code) : t.paid(entry.code));
+      onClose();
+    } catch (e) {
+      if (definitelyNotSaved(e, pending !== null)) {
+        setPending(null);
+        setError(reasonMessage(e));
+      } else {
+        setPending(body);
+        // 401/403 lúc "Thử lại": báo lý do (đăng nhập lại / đổi người) nhưng vẫn giữ khoá.
+        const why = e instanceof ApiError && e.status >= 400 ? `${reasonMessage(e)} ` : '';
+        setError(why + t.payUnknown);
+      }
+      setSaving(false);
+    }
+  }
+
+  function pay() {
+    if (pending) return void send(pending);
     if (amount <= 0) {
       setError(t.amountError);
       return;
     }
-    setSaving(true);
-    setError(null);
-    try {
-      const body: SupplierPayment = { amount, method, note: note.trim() || null };
-      const entry = await api.post<CashEntry>(`/api/v1/suppliers/${supplier.id}/payments`, body);
-      void qc.invalidateQueries({ queryKey: ['suppliers'] });
-      void qc.invalidateQueries({ queryKey: ['supplier-debt', supplier.id] });
-      toast.success(t.paid(entry.code));
-      onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-      setSaving(false);
-    }
+    void send({ id: clientId, amount, method, note: note.trim() || null });
   }
 
   return (
@@ -214,8 +237,13 @@ function PayDialog({ supplier, onClose }: { supplier: Supplier; onClose: () => v
           <button type="button" onClick={onClose} className={btnSecondary}>
             {vi.common.cancel}
           </button>
-          <button type="button" onClick={() => void pay()} disabled={saving} className={btnPrimary}>
-            {t.pay}
+          <button
+            type="button"
+            onClick={pay}
+            disabled={saving || writeLocked}
+            className={btnPrimary}
+          >
+            {locked ? vi.common.retry : t.pay}
           </button>
         </>
       }
@@ -224,7 +252,7 @@ function PayDialog({ supplier, onClose }: { supplier: Supplier; onClose: () => v
         className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
-          void pay();
+          pay();
         }}
       >
         {supplier.debt_balance != null && (
@@ -235,12 +263,18 @@ function PayDialog({ supplier, onClose }: { supplier: Supplier; onClose: () => v
         )}
         <div className="grid grid-cols-2 gap-3">
           <Field label={t.amount}>
-            <MoneyInput value={amount} invalid={error === t.amountError} onChange={setAmount} />
+            <MoneyInput
+              value={amount}
+              invalid={error === t.amountError}
+              onChange={setAmount}
+              disabled={locked}
+            />
           </Field>
           <Field label={t.method}>
             <select
               value={method}
               onChange={(e) => setMethod(e.target.value as PayMethod)}
+              disabled={locked}
               className={inputCls}
             >
               {(['cash', 'transfer'] as const).map((m) => (
@@ -256,6 +290,7 @@ function PayDialog({ supplier, onClose }: { supplier: Supplier; onClose: () => v
             value={note}
             maxLength={500}
             onChange={(e) => setNote(e.target.value)}
+            disabled={locked}
             className={inputCls}
           />
         </Field>

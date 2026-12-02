@@ -60,3 +60,66 @@ fn query_params_are_declared_as_query() {
         );
     }
 }
+
+/// RF8: mọi operation khai báo phản hồi lỗi chung (V19).
+#[test]
+fn every_operation_documents_common_errors() {
+    let doc = serde_json::to_value(pos_api::openapi()).unwrap();
+    let mut checked = 0;
+    for (path, item) in doc["paths"].as_object().unwrap() {
+        for (method, op) in item.as_object().unwrap() {
+            let responses = op["responses"].as_object().unwrap();
+            let schemes: Vec<&str> = op["security"]
+                .as_array()
+                .map(|reqs| {
+                    reqs.iter()
+                        .filter_map(|r| r.as_object())
+                        .flat_map(|o| o.keys().map(String::as_str))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let at = format!("{method} {path}");
+            if schemes.iter().any(|s| *s == "device" || *s == "session") {
+                assert!(responses.contains_key("401"), "{at} thiếu 401");
+            }
+            if schemes.contains(&"api_version") {
+                assert!(responses.contains_key("409"), "{at} thiếu 409");
+            }
+            if path != "/api/v1/health" {
+                assert!(responses.contains_key("503"), "{at} thiếu 503");
+                assert!(
+                    responses["503"]["description"]
+                        .as_str()
+                        .unwrap()
+                        .contains("SERVER_MAINTENANCE"),
+                    "{at}"
+                );
+            }
+            for code in ["401", "409", "503"] {
+                if let Some(r) = responses.get(code) {
+                    assert!(
+                        !r["description"].as_str().unwrap_or("").is_empty(),
+                        "{at} {code} không có mô tả"
+                    );
+                }
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked > 100, "chỉ có {checked} operation");
+    let login = &doc["paths"]["/api/v1/auth/login"]["post"]["responses"];
+    assert!(
+        login["429"]["headers"]["Retry-After"].is_object(),
+        "{login}"
+    );
+    // Mô tả đã có của route không bị ghi đè.
+    assert!(
+        login["401"]["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("INVALID_CREDENTIALS")
+    );
+    // Route công khai không bị thêm 401 / 503.
+    let health = &doc["paths"]["/api/v1/health"]["get"]["responses"];
+    assert!(health.get("401").is_none() && health.get("503").is_none());
+}

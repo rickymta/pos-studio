@@ -214,6 +214,118 @@ impl Modify for SecuritySchemes {
     }
 }
 
+/// Phản hồi lỗi chung thêm vào mọi operation (V19), để hợp đồng đủ mà không phải khai báo tay
+/// ở hơn 100 route: có bảo mật thiết bị / phiên → 401; có header phiên bản → 409; mọi
+/// operation trừ `GET /health` → 503; đăng nhập → 429 kèm header `Retry-After`. Phản hồi đã
+/// khai báo ở route giữ nguyên mô tả (chỉ điền khi mô tả rỗng).
+struct CommonResponses;
+
+const HEALTH_PATH: &str = "/api/v1/health";
+const LOGIN_PATH: &str = "/api/v1/auth/login";
+
+impl CommonResponses {
+    /// Tên các lược đồ bảo mật của operation (`device`, `session`, `api_version`).
+    fn schemes(op: &utoipa::openapi::path::Operation) -> Vec<String> {
+        let Some(reqs) = &op.security else {
+            return Vec::new();
+        };
+        reqs.iter()
+            .filter_map(|r| serde_json::to_value(r).ok())
+            .filter_map(|v| v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()))
+            .flatten()
+            .collect()
+    }
+
+    fn error_response(description: &str) -> utoipa::openapi::Response {
+        use utoipa::openapi::{ContentBuilder, Ref, ResponseBuilder};
+        ResponseBuilder::new()
+            .description(description)
+            .content(
+                "application/json",
+                ContentBuilder::new()
+                    .schema(Some(Ref::from_schema_name("ErrorBody")))
+                    .build(),
+            )
+            .build()
+    }
+
+    /// Thêm phản hồi `code` nếu chưa có; đã có mà mô tả rỗng thì điền mô tả.
+    fn ensure(op: &mut utoipa::openapi::path::Operation, code: &str, description: &str) {
+        use utoipa::openapi::RefOr;
+        match op.responses.responses.get_mut(code) {
+            None => {
+                op.responses.responses.insert(
+                    code.to_string(),
+                    RefOr::T(Self::error_response(description)),
+                );
+            }
+            Some(RefOr::T(r)) if r.description.trim().is_empty() => {
+                r.description = description.to_string();
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+impl Modify for CommonResponses {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        use utoipa::openapi::RefOr;
+        use utoipa::openapi::{Object, Type};
+        for (path, item) in openapi.paths.paths.iter_mut() {
+            let ops = [
+                &mut item.get,
+                &mut item.put,
+                &mut item.post,
+                &mut item.delete,
+                &mut item.options,
+                &mut item.head,
+                &mut item.patch,
+                &mut item.trace,
+            ];
+            for op in ops.into_iter().flatten() {
+                let schemes = Self::schemes(op);
+                if schemes.iter().any(|s| s == "device" || s == "session") {
+                    Self::ensure(
+                        op,
+                        "401",
+                        "UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED",
+                    );
+                }
+                if schemes.iter().any(|s| s == "api_version") {
+                    Self::ensure(
+                        op,
+                        "409",
+                        "API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route",
+                    );
+                }
+                if path != HEALTH_PATH {
+                    Self::ensure(
+                        op,
+                        "503",
+                        "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+                    );
+                }
+                if path == LOGIN_PATH {
+                    Self::ensure(op, "429", "LOGIN_LOCKED; có header Retry-After");
+                    if let Some(RefOr::T(r)) = op.responses.responses.get_mut("429") {
+                        r.headers
+                            .entry("Retry-After".to_string())
+                            .or_insert_with(|| {
+                                let mut h = utoipa::openapi::header::Header::new(
+                                    Object::with_type(Type::Integer),
+                                );
+                                h.description = Some(
+                                    "Số giây phải chờ trước khi thử đăng nhập lại".to_string(),
+                                );
+                                h
+                            });
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[derive(OpenApi)]
 #[openapi(
     info(
@@ -538,7 +650,7 @@ impl Modify for SecuritySchemes {
         dto::CashLineDto,
         dto::ShiftSummaryDto,
     )),
-    modifiers(&SecuritySchemes)
+    modifiers(&SecuritySchemes, &CommonResponses)
 )]
 struct ApiDoc;
 

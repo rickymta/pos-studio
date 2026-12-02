@@ -1929,6 +1929,9 @@ pub struct CreatePurchaseReturnRequest {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SupplierPaymentRequest {
+    /// UUID v7 (chữ thường) do client sinh, nên gửi: gửi lại cùng `id` thì nhận lại phiếu cũ
+    /// (200, `replayed: true`) mà không ghi thêm.
+    pub id: Option<String>,
     /// VND, lớn hơn 0; được phép trả vượt nợ.
     pub amount: i64,
     pub method: PayMethodDto,

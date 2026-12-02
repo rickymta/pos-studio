@@ -16,6 +16,8 @@ const MAX_MONEY: i64 = 1_000_000_000_000;
 
 #[derive(Debug, Clone)]
 pub struct SupplierPayment {
+    /// UUID v7 do client sinh (tuỳ chọn); gửi lại cùng `id` thì trả phiếu cũ, không ghi gì (V17).
+    pub id: Option<String>,
     /// VND, lớn hơn 0. Được phép trả vượt nợ (số dư âm: NCC nợ lại cửa hàng).
     pub amount: i64,
     pub method: PayMethod,
@@ -52,6 +54,9 @@ fn ensure_supplier(ctx: &WriteCtx, id: &str) -> Result<(), CoreError> {
 }
 
 /// Trả nợ NCC: ghi phiếu chi `supplier_payment` và dòng công nợ `payment` (`-amount`).
+/// Idempotent theo `id` client (như thu nợ khách): gặp `id` đã có thì trả phiếu cũ với
+/// `replayed = true` mà không kiểm tra hay ghi gì thêm; `id` của phiếu khác (loại khác / NCC
+/// khác) → `VALIDATION_FAILED` field `id`.
 pub fn pay(
     db: &mut Db,
     actor: &Actor,
@@ -69,11 +74,22 @@ pub fn pay(
     if note.chars().count() > 500 {
         return Err(CoreError::validation("note", "ghi chú tối đa 500 ký tự"));
     }
-    let mut entry = None;
+    let client_id = cash::client_id(input.id.as_deref())?;
     db.write(actor, |ctx| {
+        // Trước mọi kiểm tra khác: gửi lại cùng id thì không ghi gì.
+        if let Some(id) = &client_id
+            && let Some((e, partner)) = cash::existing_entry(ctx.tx, id)?
+        {
+            return if e.category == "supplier_payment" && partner.as_deref() == Some(supplier_id) {
+                Ok(e)
+            } else {
+                Err(cash::id_taken())
+            };
+        }
         ensure_supplier(ctx, supplier_id)?;
-        let e = cash::record(
+        let e = cash::record_with_id(
             ctx,
+            client_id.clone().unwrap_or_else(crate::ids::new_id),
             NewCashEntry {
                 kind: CashKind::Payment,
                 method: input.method,
@@ -104,10 +120,8 @@ pub fn pay(
             None,
             Some(json!({ "amount": e.amount, "method": e.method.as_str(), "code": e.code })),
         )?;
-        entry = Some(e);
-        Ok(())
-    })?;
-    entry.ok_or(CoreError::NotFound)
+        Ok(e)
+    })
 }
 
 /// Lịch sử công nợ, mới nhất trước, kèm số dư sau mỗi bút toán.

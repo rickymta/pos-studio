@@ -118,7 +118,14 @@ pub fn actor_for(db: &Db, user_id: &str) -> Actor {
             r.get(0)
         })
         .expect("user");
-    build_actor(db.conn(), user_id, &role_id, &device_id).expect("dựng actor")
+    build_actor(
+        db.conn(),
+        user_id,
+        &role_id,
+        &device_id,
+        Some(crate::auth::DeviceKind::Main),
+    )
+    .expect("dựng actor")
 }
 
 /// Ghi một phát sinh kho qua `inventory::ledger::post` (cho test kho trước khi có chứng từ).
@@ -166,7 +173,16 @@ pub fn add_device(db: &mut Db, name: &str) -> String {
 /// Ghép nối một quầy (`counter`) qua đúng luồng thật (chủ tạo mã → `pair`) và trả
 /// `(id, token)`; token dùng được để đăng nhập.
 pub fn add_paired_device(db: &mut Db, name: &str) -> (String, String) {
-    use crate::auth::devices::{DeviceKind, PairInput, issue_pairing_code, pair};
+    add_paired_device_kind(db, name, crate::auth::DeviceKind::Counter)
+}
+
+/// Như [`add_paired_device`] với loại thiết bị cho trước (`counter` hoặc `mobile`).
+pub fn add_paired_device_kind(
+    db: &mut Db,
+    name: &str,
+    kind: crate::auth::DeviceKind,
+) -> (String, String) {
+    use crate::auth::devices::{PairInput, issue_pairing_code, pair};
     let owner: String = db
         .conn()
         .query_row(
@@ -184,7 +200,7 @@ pub fn add_paired_device(db: &mut Db, name: &str) -> (String, String) {
         PairInput {
             code: code.code,
             name: name.into(),
-            kind: DeviceKind::Counter,
+            kind,
         },
         now,
     )
@@ -200,7 +216,14 @@ pub fn actor_on(db: &Db, user_id: &str, device_id: &str) -> Actor {
             r.get(0)
         })
         .expect("user");
-    build_actor(db.conn(), user_id, &role_id, device_id).expect("dựng actor")
+    let kind: Option<String> = db
+        .conn()
+        .query_row("SELECT kind FROM devices WHERE id = ?1", [device_id], |r| {
+            r.get(0)
+        })
+        .ok();
+    let kind = kind.as_deref().and_then(crate::auth::DeviceKind::parse);
+    build_actor(db.conn(), user_id, &role_id, device_id, kind).expect("dựng actor")
 }
 
 /// Mở ca trên thiết bị của `actor` với tiền đầu ca `opening` và trả `id` ca. Panic nếu lỗi.

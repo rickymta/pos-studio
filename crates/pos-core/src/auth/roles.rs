@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
 use super::session::revoke_role_sessions;
-use super::{Actor, Permission};
+use super::{Actor, DeviceKind, Permission, mobile_denied};
 use crate::audit;
 use crate::db::{Db, WriteCtx};
 use crate::error::CoreError;
@@ -153,12 +153,14 @@ pub(crate) fn require_role_scope(
 /// Dựng `Actor` từ vai trò của user (dùng chung cho `authenticate` và `testing::actor_for`).
 /// Chủ cửa hàng có mức giảm giá tối đa 100%; vai trò khác lấy từ `value` của quyền
 /// `sale.discount`, và là 0% khi không có quyền đó hoặc `value` NULL (dữ liệu cũ). Vì vậy
-/// actor của user luôn có `discount_max_pct = Some(_)`.
+/// actor của user luôn có `discount_max_pct = Some(_)`. Thiết bị `mobile` bị gỡ các quyền
+/// [`mobile_denied`] (V18).
 pub(crate) fn build_actor(
     conn: &Connection,
     user_id: &str,
     role_id: &str,
     device_id: &str,
+    device_kind: Option<DeviceKind>,
 ) -> Result<Actor, CoreError> {
     let grants = load_grants(conn, role_id)?;
     let discount_max_pct = if is_owner_role(conn, role_id)? {
@@ -173,7 +175,13 @@ pub(crate) fn build_actor(
     Ok(Actor {
         user_id: Some(user_id.to_string()),
         device_id: device_id.to_string(),
-        permissions: grants.iter().map(|g| g.permission).collect(),
+        // Điện thoại (V18): gỡ bán / ca / báo cáo / hệ thống / công nợ dù vai trò có.
+        permissions: grants
+            .iter()
+            .map(|g| g.permission)
+            .filter(|p| device_kind != Some(DeviceKind::Mobile) || !mobile_denied(*p))
+            .collect(),
+        device_kind,
         discount_max_pct: Some(discount_max_pct),
     })
 }

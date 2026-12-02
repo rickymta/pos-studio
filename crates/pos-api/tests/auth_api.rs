@@ -566,3 +566,93 @@ async fn login_password_and_pin_still_work_over_http() {
     .await;
     assert_eq!(status, StatusCode::OK);
 }
+
+/// V18 (A4): điện thoại không bán, không mở ca; `/auth/me` không có các quyền đó; quầy phụ vẫn
+/// được.
+#[tokio::test]
+async fn mobile_device_cannot_checkout_or_open_shift() {
+    use pos_core::auth::DeviceKind;
+    let app = common::TestApp::new();
+    let (_, mobile_token) = {
+        let mut db = app.db.lock().unwrap();
+        pos_core::testing::add_paired_device_kind(&mut db, "Điện thoại", DeviceKind::Mobile)
+    };
+    let (_, counter_token) = {
+        let mut db = app.db.lock().unwrap();
+        pos_core::testing::add_paired_device(&mut db, "Quầy 1")
+    };
+    let login_on = |device_token: String| {
+        let router = app.router.clone();
+        async move {
+            let (status, body) = send(
+                &router,
+                Method::POST,
+                "/api/v1/auth/login",
+                Some(json!({"username": "chu", "password": pos_core::testing::SEED_PASSWORD})),
+                &[v1(), ("x-device-token", device_token.clone())],
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            common::Tokens {
+                device_token,
+                session_token: body["session_token"].as_str().unwrap().to_string(),
+            }
+        }
+    };
+    let mobile = login_on(mobile_token).await;
+    let counter = login_on(counter_token).await;
+
+    let (status, me) = app
+        .call(Method::GET, "/api/v1/auth/me", None, Some(&mobile))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    let perms: Vec<&str> = me["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    for p in [
+        "sale.sell",
+        "cash.shift",
+        "report.sales",
+        "system.backup",
+        "partner.debt",
+    ] {
+        assert!(!perms.contains(&p), "{p} trên điện thoại");
+    }
+    assert!(perms.contains(&"product.view") && perms.contains(&"purchase.create"));
+
+    let open = json!({"opening_cash": 0});
+    let (status, body) = app
+        .call(
+            Method::POST,
+            "/api/v1/shifts",
+            Some(open.clone()),
+            Some(&mobile),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let checkout = json!({
+        "id": pos_core::ids::new_id(),
+        "lines": [],
+        "paid_cash": 0,
+        "paid_transfer": 0,
+    });
+    let (status, body) = app
+        .call(
+            Method::POST,
+            "/api/v1/invoices",
+            Some(checkout),
+            Some(&mobile),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "PERMISSION_DENIED");
+
+    // Quầy phụ: mở ca được.
+    let (status, body) = app
+        .call(Method::POST, "/api/v1/shifts", Some(open), Some(&counter))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}

@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::token::{new_token, sha256_hex};
 use super::users::{UserInfo, get_user_info};
-use super::{Actor, Permission, password, roles};
+use super::{Actor, DeviceKind, Permission, password, roles};
 use crate::db::Db;
 use crate::error::CoreError;
 use crate::ids::new_id;
@@ -52,17 +52,26 @@ pub(crate) fn iso(ms: i64) -> String {
 
 /// Tìm thiết bị theo token: không có → `UNAUTHENTICATED`, đã thu hồi → `DEVICE_REVOKED`.
 pub(crate) fn find_device(conn: &Connection, device_token: &str) -> Result<String, CoreError> {
-    let row: Option<(String, Option<String>)> = conn
+    find_device_kind(conn, device_token).map(|(id, _)| id)
+}
+
+/// Như [`find_device`], kèm loại thiết bị (cùng một truy vấn).
+fn find_device_kind(
+    conn: &Connection,
+    device_token: &str,
+) -> Result<(String, DeviceKind), CoreError> {
+    let row: Option<(String, Option<String>, String)> = conn
         .query_row(
-            "SELECT id, revoked_at FROM devices WHERE token_hash = ?1 AND deleted_at IS NULL",
+            "SELECT id, revoked_at, kind FROM devices WHERE token_hash = ?1 AND deleted_at IS NULL",
             [sha256_hex(device_token)],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
     match row {
         None => Err(CoreError::Unauthenticated),
-        Some((_, Some(_))) => Err(CoreError::DeviceRevoked),
-        Some((id, None)) => Ok(id),
+        Some((_, Some(_), _)) => Err(CoreError::DeviceRevoked),
+        // CHECK của bảng chỉ cho 3 giá trị.
+        Some((id, None, kind)) => Ok((id, DeviceKind::parse(&kind).unwrap_or(DeviceKind::Counter))),
     }
 }
 
@@ -260,18 +269,18 @@ pub fn login_finish(
             return Err(CoreError::InvalidCredentials);
         }
     };
-    let revoked: Option<Option<String>> = conn
+    let device: Option<(Option<String>, String)> = conn
         .query_row(
-            "SELECT revoked_at FROM devices WHERE id = ?1 AND deleted_at IS NULL",
+            "SELECT revoked_at, kind FROM devices WHERE id = ?1 AND deleted_at IS NULL",
             [&ch.device_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    match revoked {
+    let kind = match device {
         None => return Err(CoreError::Unauthenticated),
-        Some(Some(_)) => return Err(CoreError::DeviceRevoked),
-        Some(None) => {}
-    }
+        Some((Some(_), _)) => return Err(CoreError::DeviceRevoked),
+        Some((None, kind)) => DeviceKind::parse(&kind).unwrap_or(DeviceKind::Counter),
+    };
     let current: Option<(String, Option<String>, bool)> = conn
         .query_row(
             "SELECT password_hash, pin_hash, active FROM users \
@@ -313,7 +322,7 @@ pub fn login_finish(
     touch_device(conn, &ch.device_id, now_ms)?;
 
     let user = get_user_info(conn, &user_id)?;
-    let actor = roles::build_actor(conn, &user_id, &user.role_id, &ch.device_id)?;
+    let actor = roles::build_actor(conn, &user_id, &user.role_id, &ch.device_id, Some(kind))?;
     let mut permissions: Vec<Permission> = actor.permissions.into_iter().collect();
     permissions.sort();
     Ok(LoginOutput {
@@ -346,7 +355,7 @@ pub fn authenticate(
     now_ms: i64,
 ) -> Result<Actor, CoreError> {
     let conn = db.conn();
-    let device_id = find_device(conn, device_token)?;
+    let (device_id, device_kind) = find_device_kind(conn, device_token)?;
     let row: Option<(String, String, String, String, bool)> = conn
         .query_row(
             "SELECT s.id, s.user_id, s.expires_at, u.role_id, u.active \
@@ -391,7 +400,7 @@ pub fn authenticate(
         }
         tx.commit()?;
     }
-    roles::build_actor(conn, &user_id, &role_id, &device_id)
+    roles::build_actor(conn, &user_id, &role_id, &device_id, Some(device_kind))
 }
 
 /// Kiểm lại (chỉ đọc) một phiên đã xác thực trước đó trên thiết bị `device_id`: thiết bị bị
