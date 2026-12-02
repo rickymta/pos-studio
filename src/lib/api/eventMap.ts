@@ -12,18 +12,18 @@ const SETTINGS = ['sales-settings', 'inventory-settings', 'store-settings', 'vie
  * hoặc bỏ qua (`ready`, `heartbeat`, `error`).
  */
 const KIND_KEYS: Record<EventKind, readonly string[] | 'all'> = {
-  'product.changed': [...PRODUCT, 'stock'],
+  'product.changed': [...PRODUCT, 'stock', 'overview'],
   'price.changed': PRODUCT,
-  'stock.changed': ['stock', 'stock-lots', 'stock-ledger', ...PRODUCT],
+  'stock.changed': ['stock', 'stock-lots', 'stock-ledger', ...PRODUCT, 'overview', 'report'],
   'catalog.changed': ['industries', 'categories', 'products'],
-  'supplier.changed': ['suppliers', 'supplier-debt'],
-  'purchase.changed': ['purchases', 'purchase', 'purchase-returns', 'purchase-return'],
-  'stocktake.changed': ['stocktakes', 'stocktake'],
-  'invoice.changed': ['invoices', 'invoice', 'shift-current', 'shift'],
-  'sale_return.changed': ['sale-returns', 'sale-return', 'invoice'],
-  'customer.changed': ['customers', 'customer', 'customer-debt'],
-  'shift.changed': ['shifts', 'shift', 'shift-current'],
-  'cash.changed': ['cash-book', 'shift-current', 'shift'],
+  'supplier.changed': ['suppliers', 'supplier-debt', 'report'],
+  'purchase.changed': ['purchases', 'purchase', 'purchase-returns', 'purchase-return', 'report'],
+  'stocktake.changed': ['stocktakes', 'stocktake', 'report'],
+  'invoice.changed': ['invoices', 'invoice', 'shift-current', 'shift', 'overview', 'report'],
+  'sale_return.changed': ['sale-returns', 'sale-return', 'invoice', 'overview', 'report'],
+  'customer.changed': ['customers', 'customer', 'customer-debt', 'report'],
+  'shift.changed': ['shifts', 'shift', 'shift-current', 'overview', 'report'],
+  'cash.changed': ['cash-book', 'shift-current', 'shift', 'overview', 'report'],
   'settings.changed': SETTINGS,
   'user.changed': ['users', 'roles', 'me'],
   // Tên thiết bị nằm cả trong `/auth/me`.
@@ -36,6 +36,13 @@ const KIND_KEYS: Record<EventKind, readonly string[] | 'all'> = {
   ready: [],
   error: [],
 };
+
+/**
+ * Key chỉ đánh dấu cũ (`refetchType: 'none'`), không tải lại ngay (T13): báo cáo là truy vấn
+ * nặng, 500 hoá đơn / ngày từ nhiều quầy sẽ làm một báo cáo năm đang mở chạy lại liên tục; trang
+ * báo cáo hiện "Có số liệu mới — Làm mới". Tổng quan (`overview`, rẻ) thì làm mới ngay.
+ */
+export const PASSIVE_KEYS: readonly string[] = ['report'];
 
 /** Mọi loại tin trên WS (để test so với hợp đồng). */
 export const EVENT_KINDS = Object.keys(KIND_KEYS) as EventKind[];

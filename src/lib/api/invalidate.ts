@@ -1,4 +1,17 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { PASSIVE_KEYS } from './eventMap';
+
+/**
+ * Làm mới một query key; key trong `PASSIVE_KEYS` (báo cáo) chỉ bị đánh dấu cũ, không tải lại
+ * ngay (T13).
+ */
+export function invalidateKey(qc: QueryClient, key: string): void {
+  if (PASSIVE_KEYS.includes(key)) {
+    void qc.invalidateQueries({ queryKey: [key], refetchType: 'none' });
+  } else {
+    void qc.invalidateQueries({ queryKey: [key] });
+  }
+}
 
 /**
  * Query phụ thuộc tồn kho, giá nhập và công nợ NCC. Làm mới sau mọi chứng từ ghi kho / công nợ
@@ -19,10 +32,12 @@ export const INVENTORY_KEYS = [
   'purchase',
   'purchase-returns',
   'purchase-return',
+  'overview',
+  'report',
 ];
 
 export function invalidateInventory(qc: QueryClient): void {
-  for (const k of INVENTORY_KEYS) void qc.invalidateQueries({ queryKey: [k] });
+  for (const k of INVENTORY_KEYS) invalidateKey(qc, k);
 }
 
 /** Query phụ thuộc bán hàng: hoá đơn, trả hàng, khách và công nợ khách, ca, sổ quỹ. */
@@ -38,11 +53,13 @@ export const SALES_KEYS = [
   'shifts',
   'shift',
   'cash-book',
+  'overview',
+  'report',
 ];
 
 /** Làm mới sau thanh toán, trả hàng, huỷ hoá đơn / phiếu trả, thu nợ khách (kèm tồn kho). */
 export function invalidateSales(qc: QueryClient): void {
-  for (const k of SALES_KEYS) void qc.invalidateQueries({ queryKey: [k] });
+  for (const k of SALES_KEYS) invalidateKey(qc, k);
   invalidateInventory(qc);
 }
 

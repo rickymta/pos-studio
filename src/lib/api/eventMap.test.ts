@@ -1,5 +1,11 @@
 import openapi from '../../../contract/openapi.json';
-import { EVENT_KINDS, LOCAL_QUERY_KEYS, keysForEvent, refreshedKeys } from './eventMap';
+import {
+  EVENT_KINDS,
+  LOCAL_QUERY_KEYS,
+  PASSIVE_KEYS,
+  keysForEvent,
+  refreshedKeys,
+} from './eventMap';
 import type { EventKind } from './events';
 import { INVENTORY_KEYS, SALES_KEYS } from './invalidate';
 
@@ -63,5 +69,32 @@ describe('eventMap', () => {
     expect(keys.size).toBeGreaterThan(20);
     const missing = [...keys].filter((k) => !refreshed.has(k) && !LOCAL_QUERY_KEYS.includes(k));
     expect(missing).toEqual([]);
+  });
+
+  it('refreshedKeys có overview và report; invoice.changed → overview làm mới, report chỉ stale (RF8)', () => {
+    const refreshed = refreshedKeys();
+    expect(refreshed).toContain('overview');
+    expect(refreshed).toContain('report');
+    expect(keysForEvent(ev('invoice.changed'))).toEqual(
+      expect.arrayContaining(['overview', 'report']),
+    );
+    for (const k of [
+      'sale_return.changed',
+      'stock.changed',
+      'shift.changed',
+      'cash.changed',
+    ] as const)
+      expect(keysForEvent(ev(k)), k).toEqual(expect.arrayContaining(['overview', 'report']));
+    expect(keysForEvent(ev('product.changed'))).toContain('overview');
+    for (const k of [
+      'purchase.changed',
+      'stocktake.changed',
+      'customer.changed',
+      'supplier.changed',
+    ] as const)
+      expect(keysForEvent(ev(k)), k).toContain('report');
+    expect(PASSIVE_KEYS).toEqual(['report']);
+    expect(SALES_KEYS).toEqual(expect.arrayContaining(['overview', 'report']));
+    expect(INVENTORY_KEYS).toEqual(expect.arrayContaining(['overview', 'report']));
   });
 });

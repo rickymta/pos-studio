@@ -8,6 +8,26 @@ export function formatVnd(n: number): string {
   return `${sign}${group(String(Math.abs(Math.round(n))))}đ`;
 }
 
+/** Số tới 2 chữ số thập phân, dấu phẩy thập phân, bỏ số 0 thừa: `1.25` → `1,25`. */
+function shortNumber(n: number): string {
+  const [whole, frac = ''] = (Math.round(n * 100) / 100).toFixed(2).split('.');
+  const f = frac.replace(/0+$/, '');
+  return group(whole!) + (f ? `,${f}` : '');
+}
+
+/**
+ * Tiền rút gọn cho trục biểu đồ: `1.250.000` → `1,25 tr`, `3.400.000.000` → `3,4 tỷ`,
+ * `850.000` → `850 N`; dưới 1.000 giữ nguyên số.
+ */
+export function formatVndShort(n: number): string {
+  const sign = n < 0 ? '-' : '';
+  const a = Math.abs(n);
+  if (a >= 1e9) return `${sign}${shortNumber(a / 1e9)} tỷ`;
+  if (a >= 1e6) return `${sign}${shortNumber(a / 1e6)} tr`;
+  if (a >= 1e3) return `${sign}${shortNumber(a / 1e3)} N`;
+  return `${sign}${shortNumber(a)}`;
+}
+
 /** Số lượng theo phần nghìn: `1234, "kg"` → `1,234 kg`; `5000, "chai"` → `5 chai`. */
 export function formatQty(milli: number, unit: string): string {
   const sign = milli < 0 ? '-' : '';

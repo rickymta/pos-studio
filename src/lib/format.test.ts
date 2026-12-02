@@ -1,4 +1,5 @@
 import {
+  formatVndShort,
   formatDate,
   formatDateTime,
   formatQty,
@@ -14,6 +15,17 @@ describe('format', () => {
     expect(milliToText(2000)).toBe('2');
     expect(milliToText(-1500)).toBe('-1,5');
     expect(milliToText(-250)).toBe('-0,25');
+  });
+
+  it('formatVndShort: tr / tỷ / N, dấu phẩy thập phân', () => {
+    expect(formatVndShort(1_250_000)).toBe('1,25 tr');
+    expect(formatVndShort(3_400_000_000)).toBe('3,4 tỷ');
+    expect(formatVndShort(850_000)).toBe('850 N');
+    expect(formatVndShort(250_000)).toBe('250 N');
+    expect(formatVndShort(-50_000)).toBe('-50 N');
+    expect(formatVndShort(1_234_567_890_000)).toBe('1.234,57 tỷ');
+    expect(formatVndShort(0)).toBe('0');
+    expect(formatVndShort(500)).toBe('500');
   });
 
   it('formatVnd', () => {

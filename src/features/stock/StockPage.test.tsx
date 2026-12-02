@@ -112,10 +112,10 @@ function fakeApi(cost = true) {
   return calls;
 }
 
-function renderPage(permissions: string[]) {
+function renderPage(permissions: string[], entry = '/stock') {
   useSession.setState({ permissions });
   const router = createMemoryRouter([{ path: '/stock', element: <StockPage /> }], {
-    initialEntries: ['/stock'],
+    initialEntries: [entry],
   });
   return render(
     <ApiProvider baseUrl="http://x">
@@ -137,6 +137,23 @@ afterEach(() => {
 });
 
 describe('StockPage', () => {
+  it('?below_min=1 mở sẵn lọc dưới tối thiểu; ?tab=expiry mở thẻ Hạn dùng (liên kết từ Tổng quan)', async () => {
+    const calls = fakeApi();
+    const view = renderPage(['product.view'], '/stock?below_min=1');
+    expect(await screen.findByText('Gạo ST25')).toBeTruthy();
+    expect(stockCalls(calls)[0]!.query.below_min_only).toBe('true');
+    expect(
+      (screen.getByRole('checkbox', { name: s.belowMinOnly }) as HTMLInputElement).checked,
+    ).toBe(true);
+    view.unmount();
+
+    renderPage(['product.view'], '/stock?tab=expiry');
+    expect(await screen.findByText('Sữa chua')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: s.tabExpiry }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+  });
+
   it('lọc dưới tối thiểu truyền below_min_only=true; tab Hạn dùng tô màu theo trạng thái', async () => {
     const calls = fakeApi();
     renderPage(['product.view', 'product.view_cost']);

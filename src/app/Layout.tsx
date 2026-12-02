@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   Clock,
   Contact,
+  LayoutDashboard,
   FileSpreadsheet,
   LogOut,
   MonitorSmartphone,
@@ -33,8 +34,12 @@ import { useSession } from '@/stores/session';
 type Health = components['schemas']['HealthResponse'];
 type Me = components['schemas']['MeResponse'];
 
-/** `perm` là mảng: có một trong các quyền là hiện mục. */
+/**
+ * `perm` là mảng: có một trong các quyền là hiện mục; mảng rỗng: mọi người đăng nhập (Tổng quan
+ * tự lọc từng thẻ theo quyền).
+ */
 const items: { to: string; label: string; icon: typeof Package; perm: string | string[] }[] = [
+  { to: '/overview', label: vi.nav.overview, icon: LayoutDashboard, perm: [] },
   { to: '/pos', label: vi.nav.pos, icon: ShoppingCart, perm: 'sale.sell' },
   {
     to: '/invoices',
@@ -76,7 +81,10 @@ export function Layout() {
   const user = useSession((s) => s.user);
   const visible = useSession((s) =>
     items
-      .filter((i) => (typeof i.perm === 'string' ? [i.perm] : i.perm).some((p) => s.can(p)))
+      .filter((i) => {
+        const perms = typeof i.perm === 'string' ? [i.perm] : i.perm;
+        return perms.length === 0 || perms.some((p) => s.can(p));
+      })
       .map((i) => i.to)
       .join('|'),
   );

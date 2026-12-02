@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { act, render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
@@ -224,5 +224,37 @@ describe('EventsBridge', () => {
       </ApiProvider>,
     );
     expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
+  it('invoice.changed → overview làm mới, report chỉ stale (không gọi API) (RF8)', async () => {
+    const calls = { overview: 0, report: 0 };
+    function Watch() {
+      useQuery({
+        queryKey: ['overview'],
+        queryFn: () => ++calls.overview,
+        staleTime: Infinity,
+      });
+      useQuery({
+        queryKey: ['report', 'sales', { from: '2026-11-01' }],
+        queryFn: () => ++calls.report,
+        staleTime: Infinity,
+      });
+      return null;
+    }
+    render(
+      <ApiProvider baseUrl="http://x:47615" mode="main">
+        <Probe />
+        <EventsBridge WebSocketImpl={FakeWebSocket.impl} />
+        <Watch />
+      </ApiProvider>,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(calls).toEqual({ overview: 1, report: 1 });
+    const ws = online();
+    act(() => ws.receive(ev('invoice.changed', ['i1'])));
+    await act(() => vi.advanceTimersByTimeAsync(FLUSH_MS));
+    expect(calls).toEqual({ overview: 2, report: 1 });
+    expect(qc.getQueryState(['report', 'sales', { from: '2026-11-01' }])?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(['overview'])?.isInvalidated).toBe(false);
   });
 });

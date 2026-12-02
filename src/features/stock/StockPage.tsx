@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Download, Search } from 'lucide-react';
 import { Tabs } from 'radix-ui';
 import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { RequirePermission } from '@/app/RequirePermission';
 import { btnSecondary, inputCls } from '@/components/styles';
 import { flattenCategories } from '@/features/catalog/categoryTree';
@@ -28,13 +29,22 @@ const ROW_HEIGHT = 44;
 
 type Open = { id: string; tab: ProductTab } | null;
 
-function StockTab({ onOpen, active }: { onOpen: (id: string) => void; active: boolean }) {
+function StockTab({
+  onOpen,
+  active,
+  initialBelowMin,
+}: {
+  onOpen: (id: string) => void;
+  active: boolean;
+  initialBelowMin: boolean;
+}) {
   const api = useApi();
   const canViewCost = useSession((s) => s.can('product.view_cost'));
   const [search, setSearch] = useState('');
   const q = useDebouncedValue(search.trim(), 250);
   const [categoryId, setCategoryId] = useState('');
-  const [belowMin, setBelowMin] = useState(false);
+  // `?below_min=1` (liên kết từ Tổng quan) mở sẵn lọc dưới mức tối thiểu.
+  const [belowMin, setBelowMin] = useState(() => initialBelowMin);
   const [exporting, setExporting] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -288,7 +298,11 @@ function ExpiryTab({ onOpen }: { onOpen: (id: string) => void }) {
 }
 
 function StockContent() {
-  const [tab, setTab] = useState<'stock' | 'expiry'>('stock');
+  const [params] = useSearchParams();
+  // `?tab=expiry` mở sẵn thẻ Hạn dùng (liên kết từ Tổng quan).
+  const [tab, setTab] = useState<'stock' | 'expiry'>(() =>
+    params.get('tab') === 'expiry' ? 'expiry' : 'stock',
+  );
   const [open, setOpen] = useState<Open>(null);
   const tabCls =
     'border-b-2 px-4 py-2 data-[state=active]:border-blue-600 data-[state=active]:font-medium data-[state=active]:text-blue-700 data-[state=inactive]:border-transparent';
@@ -311,6 +325,7 @@ function StockContent() {
         <Tabs.Content value="stock" className="flex min-h-0 flex-1 flex-col">
           <StockTab
             active={tab === 'stock' && open === null}
+            initialBelowMin={params.get('below_min') === '1'}
             onOpen={(id) => setOpen({ id, tab: 'lots' })}
           />
         </Tabs.Content>

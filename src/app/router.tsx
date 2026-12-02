@@ -1,4 +1,5 @@
 import { createHashRouter, Navigate } from 'react-router';
+import type { RouteObject } from 'react-router';
 import { CashBookPage } from '@/features/cash/CashBookPage';
 import { ShiftPage } from '@/features/cash/ShiftPage';
 import { GroupsPage } from '@/features/catalog/GroupsPage';
@@ -14,6 +15,7 @@ import { PurchaseListPage } from '@/features/purchasing/PurchaseListPage';
 import { PurchaseReturnDetailPage } from '@/features/purchasing/PurchaseReturnDetailPage';
 import { PurchaseReturnListPage } from '@/features/purchasing/PurchaseReturnListPage';
 import { PurchaseReturnPage } from '@/features/purchasing/PurchaseReturnPage';
+import { OverviewPage } from '@/features/reports/OverviewPage';
 import { InvoiceDetailPage } from '@/features/sales/InvoiceDetailPage';
 import { InvoiceListPage } from '@/features/sales/InvoiceListPage';
 import { SaleReturnDetailPage } from '@/features/sales/SaleReturnDetailPage';
@@ -28,48 +30,53 @@ import { UsersPage } from '@/features/users/UsersPage';
 import { Layout } from './Layout';
 import { RequirePermission } from './RequirePermission';
 
+/** Route của ứng dụng desktop (tách ra để test dựng bằng `createMemoryRouter`). */
+export const appRoutes: RouteObject[] = [
+  // Màn bán hàng toàn màn hình, ngoài Layout.
+  {
+    path: '/pos',
+    element: (
+      <RequirePermission perm="sale.sell">
+        <PosPage />
+      </RequirePermission>
+    ),
+  },
+  {
+    path: '/',
+    element: <Layout />,
+    children: [
+      // Trang mặc định cho mọi người đăng nhập desktop (T22); mỗi thẻ theo quyền.
+      { index: true, element: <Navigate to="/overview" replace /> },
+      { path: 'overview', element: <OverviewPage /> },
+      { path: 'products', element: <ProductListPage /> },
+      { path: 'categories', element: <GroupsPage /> },
+      { path: 'invoices', element: <InvoiceListPage /> },
+      { path: 'invoices/:id', element: <InvoiceDetailPage /> },
+      { path: 'sale-returns', element: <SaleReturnListPage /> },
+      { path: 'sale-returns/new', element: <SaleReturnPage /> },
+      { path: 'sale-returns/:id', element: <SaleReturnDetailPage /> },
+      { path: 'customers', element: <CustomersPage /> },
+      { path: 'shifts', element: <ShiftPage /> },
+      { path: 'cash-book', element: <CashBookPage /> },
+      { path: 'suppliers', element: <SuppliersPage /> },
+      { path: 'purchases', element: <PurchaseListPage /> },
+      { path: 'purchases/:id', element: <PurchaseFormPage /> },
+      { path: 'purchase-returns', element: <PurchaseReturnListPage /> },
+      { path: 'purchase-returns/new', element: <PurchaseReturnPage /> },
+      { path: 'purchase-returns/:id', element: <PurchaseReturnDetailPage /> },
+      { path: 'stocktakes', element: <StocktakeListPage /> },
+      { path: 'stocktakes/:id', element: <StocktakePage /> },
+      { path: 'stock', element: <StockPage /> },
+      { path: 'labels', element: <LabelsPage /> },
+      { path: 'import', element: <ImportPage /> },
+      { path: 'users', element: <UsersPage /> },
+      { path: 'roles', element: <RolesPage /> },
+      { path: 'devices', element: <DevicesPage /> },
+      { path: 'settings', element: <StoreSettingsPage /> },
+    ],
+  },
+];
+
 export function createAppRouter() {
-  return createHashRouter([
-    // Màn bán hàng toàn màn hình, ngoài Layout.
-    {
-      path: '/pos',
-      element: (
-        <RequirePermission perm="sale.sell">
-          <PosPage />
-        </RequirePermission>
-      ),
-    },
-    {
-      path: '/',
-      element: <Layout />,
-      children: [
-        { index: true, element: <Navigate to="/products" replace /> },
-        { path: 'products', element: <ProductListPage /> },
-        { path: 'categories', element: <GroupsPage /> },
-        { path: 'invoices', element: <InvoiceListPage /> },
-        { path: 'invoices/:id', element: <InvoiceDetailPage /> },
-        { path: 'sale-returns', element: <SaleReturnListPage /> },
-        { path: 'sale-returns/new', element: <SaleReturnPage /> },
-        { path: 'sale-returns/:id', element: <SaleReturnDetailPage /> },
-        { path: 'customers', element: <CustomersPage /> },
-        { path: 'shifts', element: <ShiftPage /> },
-        { path: 'cash-book', element: <CashBookPage /> },
-        { path: 'suppliers', element: <SuppliersPage /> },
-        { path: 'purchases', element: <PurchaseListPage /> },
-        { path: 'purchases/:id', element: <PurchaseFormPage /> },
-        { path: 'purchase-returns', element: <PurchaseReturnListPage /> },
-        { path: 'purchase-returns/new', element: <PurchaseReturnPage /> },
-        { path: 'purchase-returns/:id', element: <PurchaseReturnDetailPage /> },
-        { path: 'stocktakes', element: <StocktakeListPage /> },
-        { path: 'stocktakes/:id', element: <StocktakePage /> },
-        { path: 'stock', element: <StockPage /> },
-        { path: 'labels', element: <LabelsPage /> },
-        { path: 'import', element: <ImportPage /> },
-        { path: 'users', element: <UsersPage /> },
-        { path: 'roles', element: <RolesPage /> },
-        { path: 'devices', element: <DevicesPage /> },
-        { path: 'settings', element: <StoreSettingsPage /> },
-      ],
-    },
-  ]);
+  return createHashRouter(appRoutes);
 }

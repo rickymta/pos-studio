@@ -7,7 +7,7 @@ import { APP_VERSION } from './client';
 import { keysForEvent } from './eventMap';
 import { createEventStream, wsUrl } from './events';
 import { useApiControl, useBaseUrl } from './hooks';
-import { invalidateAll } from './invalidate';
+import { invalidateAll, invalidateKey } from './invalidate';
 
 /** Gộp các key nhận trong khoảng này thành một lượt làm mới (N22). */
 export const FLUSH_MS = 150;
@@ -34,7 +34,7 @@ export function EventsBridge({ WebSocketImpl }: { WebSocketImpl?: typeof WebSock
     const flush = () => {
       flushTimer = undefined;
       if (all) invalidateAll(qc);
-      else for (const k of pending) void qc.invalidateQueries({ queryKey: [k] });
+      else for (const k of pending) invalidateKey(qc, k);
       pending.clear();
       all = false;
     };
