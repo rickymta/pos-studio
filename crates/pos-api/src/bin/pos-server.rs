@@ -452,6 +452,7 @@ async fn main() -> ExitCode {
         bind,
         advertise: args.mdns,
         dev_cors_origins: args.dev_cors_origins.clone(),
+        safety: pos_api::SafetyConfig::default(),
     };
     let handle = match serve(config).await {
         Ok(h) => h,

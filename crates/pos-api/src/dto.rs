@@ -4117,3 +4117,382 @@ impl ShiftSummaryDto {
         }
     }
 }
+
+// ===== Sao lưu & toàn vẹn (M7) =====
+
+/// Lý do tạo bản sao lưu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupKindDto {
+    Daily,
+    ShiftClose,
+    Manual,
+    PreRestore,
+    PreMigrate,
+    PreUpdate,
+    PrePromote,
+}
+
+impl From<pos_core::backup::BackupKind> for BackupKindDto {
+    fn from(k: pos_core::backup::BackupKind) -> Self {
+        use pos_core::backup::BackupKind as K;
+        match k {
+            K::Daily => BackupKindDto::Daily,
+            K::ShiftClose => BackupKindDto::ShiftClose,
+            K::Manual => BackupKindDto::Manual,
+            K::PreRestore => BackupKindDto::PreRestore,
+            K::PreMigrate => BackupKindDto::PreMigrate,
+            K::PreUpdate => BackupKindDto::PreUpdate,
+            K::PrePromote => BackupKindDto::PrePromote,
+        }
+    }
+}
+
+/// Cài đặt sao lưu (đồng bộ, lưu ở `settings` khoá `backup`).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BackupSettingsDto {
+    /// Tự sao lưu (hằng ngày, khi chốt ca).
+    pub enabled: bool,
+    /// Thư mục sao lưu, đường dẫn đầy đủ **trên máy chính**; `null` / rỗng = `<thư mục dữ
+    /// liệu>/backups`. Đổi thư mục chỉ làm được từ chính máy chính (`MAIN_DEVICE_REQUIRED`).
+    pub dir: Option<String>,
+    /// Số bản tự động giữ lại, 1–365.
+    pub keep: u32,
+    /// Giờ sao lưu hằng ngày (giờ máy chính), `HH:MM`.
+    pub daily_at: String,
+    /// Sao lưu khi chốt ca.
+    pub on_shift_close: bool,
+}
+
+impl From<pos_core::backup::BackupSettings> for BackupSettingsDto {
+    fn from(s: pos_core::backup::BackupSettings) -> Self {
+        BackupSettingsDto {
+            enabled: s.enabled,
+            dir: s.dir,
+            keep: s.keep,
+            daily_at: s.daily_at,
+            on_shift_close: s.on_shift_close,
+        }
+    }
+}
+
+impl From<BackupSettingsDto> for pos_core::backup::BackupSettings {
+    fn from(s: BackupSettingsDto) -> Self {
+        pos_core::backup::BackupSettings {
+            enabled: s.enabled,
+            dir: s.dir,
+            keep: s.keep,
+            daily_at: s.daily_at,
+            on_shift_close: s.on_shift_close,
+        }
+    }
+}
+
+/// Cảnh báo về thư mục sao lưu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DirWarningDto {
+    /// Cùng ổ đĩa với dữ liệu: ổ hỏng thì mất cả hai — nên chọn ổ khác / USB.
+    SameDiskAsData,
+    /// Thư mục trong cài đặt không dùng được trên máy này: bản sao lưu vào thư mục mặc định.
+    Unavailable,
+}
+
+impl From<crate::backup_worker::DirWarning> for DirWarningDto {
+    fn from(w: crate::backup_worker::DirWarning) -> Self {
+        match w {
+            crate::backup_worker::DirWarning::SameDiskAsData => DirWarningDto::SameDiskAsData,
+            crate::backup_worker::DirWarning::Unavailable => DirWarningDto::Unavailable,
+        }
+    }
+}
+
+/// Lần sao lưu thành công gần nhất.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BackupRunDto {
+    pub kind: BackupKindDto,
+    pub file_name: String,
+    pub size_bytes: u64,
+    /// UTC ISO 8601.
+    pub finished_at: String,
+}
+
+/// Lần sao lưu lỗi gần nhất (mới hơn lần thành công gần nhất).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BackupErrorDto {
+    /// UTC ISO 8601.
+    pub at: String,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BackupStatusDto {
+    /// Đang có bản sao lưu chạy.
+    pub running: bool,
+    pub last_ok: Option<BackupRunDto>,
+    pub last_error: Option<BackupErrorDto>,
+    /// Ngày (giờ máy chính, `YYYY-MM-DD`) của bản hằng ngày gần nhất.
+    pub last_daily_date: Option<String>,
+    /// Thư mục sao lưu đang dùng thật trên máy chính.
+    pub dir_effective: String,
+    pub dir_warning: Option<DirWarningDto>,
+}
+
+impl From<crate::backup_worker::BackupStatus> for BackupStatusDto {
+    fn from(s: crate::backup_worker::BackupStatus) -> Self {
+        BackupStatusDto {
+            running: s.running,
+            last_ok: s.last_ok.map(|b| BackupRunDto {
+                kind: b.kind.into(),
+                file_name: b.file_name,
+                size_bytes: b.size_bytes,
+                finished_at: b.finished_at,
+            }),
+            last_error: s
+                .last_error
+                .map(|(at, message)| BackupErrorDto { at, message }),
+            last_daily_date: s.last_daily_date.map(|d| d.format("%Y-%m-%d").to_string()),
+            dir_effective: s.dir_effective.display().to_string(),
+            dir_warning: s.dir_warning.map(Into::into),
+        }
+    }
+}
+
+/// Một gói `.posbak` trong thư mục sao lưu. Gói đọc không được vẫn được liệt kê, với `error`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BackupDto {
+    pub file_name: String,
+    pub size_bytes: u64,
+    /// UTC ISO 8601; `null` khi gói hỏng.
+    pub created_at: Option<String>,
+    pub kind: Option<BackupKindDto>,
+    pub schema_version: Option<i64>,
+    pub store_name: Option<String>,
+    /// Gói tự chứa ảnh ("kèm ảnh"); không thì ảnh nằm ở kho ảnh chung của thư mục sao lưu.
+    pub images_included: bool,
+    /// Lý do không đọc được gói.
+    pub error: Option<String>,
+}
+
+impl From<pos_core::backup::BackupInfo> for BackupDto {
+    fn from(b: pos_core::backup::BackupInfo) -> Self {
+        match b.manifest {
+            Ok(m) => BackupDto {
+                file_name: b.file_name,
+                size_bytes: b.size_bytes,
+                created_at: Some(m.created_at),
+                kind: Some(m.kind.into()),
+                schema_version: Some(m.schema_version),
+                store_name: m.store_name,
+                images_included: m.images_included,
+                error: None,
+            },
+            Err(e) => BackupDto {
+                file_name: b.file_name,
+                size_bytes: b.size_bytes,
+                created_at: None,
+                kind: None,
+                schema_version: None,
+                store_name: None,
+                images_included: false,
+                error: Some(e),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BackupOverviewDto {
+    pub settings: BackupSettingsDto,
+    pub status: BackupStatusDto,
+    /// Mới nhất trước.
+    pub items: Vec<BackupDto>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateBackupRequest {
+    /// Gói tự chứa ảnh (nên chọn khi mang bản sao lưu đi nơi khác); mặc định `false`.
+    #[serde(default)]
+    pub include_images: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FkIssueDto {
+    pub table: String,
+    pub rowid: Option<i64>,
+    pub parent: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FkSummaryDto {
+    pub total: i64,
+    /// Tối đa 100 mẫu.
+    pub samples: Vec<FkIssueDto>,
+}
+
+/// Số dư kho lệch sổ kho. Giá trị (`*_value`) vắng khi thiếu `product.view_cost`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StockIssueDto {
+    pub product_id: String,
+    pub sku: String,
+    pub name: String,
+    pub lot_id: Option<String>,
+    pub lot_no: Option<String>,
+    /// Theo sổ kho.
+    pub expected_qty_milli: i64,
+    /// Số dư đang lưu.
+    pub actual_qty_milli: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_value: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actual_value: Option<i64>,
+}
+
+/// Công nợ lệch sổ: `expected` = Σ sổ công nợ, `actual` = số dư đang lưu.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DebtIssueDto {
+    pub id: String,
+    pub code: String,
+    pub name: String,
+    pub expected: i64,
+    pub actual: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SearchIssueDto {
+    /// Số hàng chưa xoá.
+    pub products: i64,
+    /// Số dòng trong chỉ mục tìm.
+    pub indexed: i64,
+}
+
+/// Dãy số chứng từ tụt lại: số kế tiếp sẽ cấp không lớn hơn mã lớn nhất đã dùng.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SeqIssueDto {
+    pub prefix: String,
+    pub next_value: i64,
+    pub max_used: i64,
+}
+
+/// Báo cáo kiểm tra toàn vẹn.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IntegrityReportDto {
+    /// UTC ISO 8601.
+    pub checked_at: String,
+    pub duration_ms: i64,
+    /// `true` = `PRAGMA quick_check`, `false` = `PRAGMA integrity_check`.
+    pub quick: bool,
+    /// Kết quả kiểm tra của SQLite; `["ok"]` khi tốt.
+    pub sqlite: Vec<String>,
+    pub foreign_keys: FkSummaryDto,
+    pub stock: Vec<StockIssueDto>,
+    pub customer_debt: Vec<DebtIssueDto>,
+    pub supplier_debt: Vec<DebtIssueDto>,
+    pub search_index: Option<SearchIssueDto>,
+    pub sequences: Vec<SeqIssueDto>,
+    /// Mọi mục đều tốt.
+    pub ok: bool,
+}
+
+fn debt_issue(d: pos_core::integrity::DebtIssue) -> DebtIssueDto {
+    DebtIssueDto {
+        id: d.id,
+        code: d.code,
+        name: d.name,
+        expected: d.expected,
+        actual: d.actual,
+    }
+}
+
+impl From<pos_core::integrity::IntegrityReport> for IntegrityReportDto {
+    fn from(r: pos_core::integrity::IntegrityReport) -> Self {
+        IntegrityReportDto {
+            checked_at: r.checked_at,
+            duration_ms: r.duration_ms,
+            quick: r.quick,
+            sqlite: r.sqlite,
+            foreign_keys: FkSummaryDto {
+                total: r.foreign_keys.total,
+                samples: r
+                    .foreign_keys
+                    .samples
+                    .into_iter()
+                    .map(|f| FkIssueDto {
+                        table: f.table,
+                        rowid: f.rowid,
+                        parent: f.parent,
+                    })
+                    .collect(),
+            },
+            stock: r
+                .stock
+                .into_iter()
+                .map(|s| StockIssueDto {
+                    product_id: s.product_id,
+                    sku: s.sku,
+                    name: s.name,
+                    lot_id: s.lot_id,
+                    lot_no: s.lot_no,
+                    expected_qty_milli: s.expected_qty_milli,
+                    actual_qty_milli: s.actual_qty_milli,
+                    expected_value: s.expected_value,
+                    actual_value: s.actual_value,
+                })
+                .collect(),
+            customer_debt: r.customer_debt.into_iter().map(debt_issue).collect(),
+            supplier_debt: r.supplier_debt.into_iter().map(debt_issue).collect(),
+            search_index: r.search_index.map(|s| SearchIssueDto {
+                products: s.products,
+                indexed: s.indexed,
+            }),
+            sequences: r
+                .sequences
+                .into_iter()
+                .map(|s| SeqIssueDto {
+                    prefix: s.prefix,
+                    next_value: s.next_value,
+                    max_used: s.max_used,
+                })
+                .collect(),
+            ok: r.ok,
+        }
+    }
+}
+
+/// Dãy số chứng từ đã nâng.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SeqRaiseDto {
+    pub prefix: String,
+    pub from: i64,
+    pub to: i64,
+}
+
+/// Kết quả "Dựng lại số dư từ sổ".
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RepairReportDto {
+    /// Số dòng tồn theo lô đã sửa / thêm.
+    pub stock_rows: usize,
+    /// Số dòng tồn / giá trị theo hàng đã sửa / thêm.
+    pub cost_rows: usize,
+    pub customers: usize,
+    pub suppliers: usize,
+    pub search_rebuilt: bool,
+    pub sequences: Vec<SeqRaiseDto>,
+}
+
+impl From<pos_core::integrity::RepairReport> for RepairReportDto {
+    fn from(r: pos_core::integrity::RepairReport) -> Self {
+        RepairReportDto {
+            stock_rows: r.stock_rows,
+            cost_rows: r.cost_rows,
+            customers: r.customers,
+            suppliers: r.suppliers,
+            search_rebuilt: r.search_rebuilt,
+            sequences: r
+                .sequences
+                .into_iter()
+                .map(|(prefix, from, to)| SeqRaiseDto { prefix, from, to })
+                .collect(),
+        }
+    }
+}

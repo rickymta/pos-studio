@@ -1,5 +1,6 @@
 //! API HTTP (axum) của POS Studio: bọc `pos-core`, sinh hợp đồng OpenAPI.
 
+pub mod backup_worker;
 pub mod discovery;
 pub mod dto;
 pub mod error;
@@ -26,6 +27,8 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
+use crate::backup_worker::BackupService;
+pub use crate::backup_worker::SafetyConfig;
 use crate::error::ApiError;
 use crate::hub::{EventHub, HubConfig};
 
@@ -51,6 +54,10 @@ pub struct AppState {
     /// Kết nối chỉ đọc riêng cho báo cáo (T10), khoá riêng với [`AppState::db`]. `None` (DB
     /// trong bộ nhớ của test) thì [`AppState::read`] dùng kết nối chính.
     pub reader: Option<Arc<Mutex<ReadDb>>>,
+    /// File CSDL (`<data_dir>/pos.db`); `None` với CSDL trong bộ nhớ của test.
+    pub db_path: Option<PathBuf>,
+    /// Dịch vụ sao lưu (một lần một bản, lịch hằng ngày, khi chốt ca).
+    pub backups: Arc<BackupService>,
 }
 
 impl AppState {
@@ -60,8 +67,15 @@ impl AppState {
 
     /// Như [`AppState::new`] với thông số hub cho trước (test rút ngắn heartbeat, ...).
     pub fn with_hub(db: Db, data_dir: PathBuf, hub: HubConfig) -> AppState {
+        let db = Arc::new(Mutex::new(db));
+        let backups = Arc::new(BackupService::new(
+            Arc::clone(&db),
+            data_dir.clone(),
+            None,
+            &SafetyConfig::default(),
+        ));
         AppState {
-            db: Arc::new(Mutex::new(db)),
+            db,
             data_dir,
             closing: Arc::new(AtomicBool::new(false)),
             hub: Arc::new(EventHub::with_config(hub)),
@@ -69,6 +83,8 @@ impl AppState {
             proof_secret: pos_core::auth::token::new_token().into(),
             dev_cors_origins: Vec::new(),
             reader: None,
+            db_path: None,
+            backups,
         }
     }
 
@@ -339,6 +355,11 @@ impl Modify for CommonResponses {
         routes::auth::login,
         routes::auth::logout,
         routes::auth::me,
+        routes::backups::overview,
+        routes::backups::update_settings,
+        routes::backups::create,
+        routes::integrity::check,
+        routes::integrity::repair,
         routes::devices::create_pairing_code,
         routes::devices::cancel_pairing,
         routes::devices::pair,
@@ -649,6 +670,24 @@ impl Modify for CommonResponses {
         dto::OverviewDto,
         dto::CashLineDto,
         dto::ShiftSummaryDto,
+        dto::BackupKindDto,
+        dto::BackupSettingsDto,
+        dto::DirWarningDto,
+        dto::BackupRunDto,
+        dto::BackupErrorDto,
+        dto::BackupStatusDto,
+        dto::BackupDto,
+        dto::BackupOverviewDto,
+        dto::CreateBackupRequest,
+        dto::FkIssueDto,
+        dto::FkSummaryDto,
+        dto::StockIssueDto,
+        dto::DebtIssueDto,
+        dto::SearchIssueDto,
+        dto::SeqIssueDto,
+        dto::IntegrityReportDto,
+        dto::SeqRaiseDto,
+        dto::RepairReportDto,
     )),
     modifiers(&SecuritySchemes, &CommonResponses)
 )]
@@ -736,10 +775,10 @@ async fn not_found() -> ApiError {
 
 pub fn build_router(state: AppState) -> Router {
     use routes::{
-        auth, cash_entries, categories, customers, devices, events, health, images, imports,
-        industries, invoices, labels, products, purchase_returns, purchases, reports, roles,
-        sale_returns, sales, setup, shifts, stock, stocktakes, store, supplier_debt, suppliers,
-        users,
+        auth, backups, cash_entries, categories, customers, devices, events, health, images,
+        imports, industries, integrity, invoices, labels, products, purchase_returns, purchases,
+        reports, roles, sale_returns, sales, setup, shifts, stock, stocktakes, store,
+        supplier_debt, suppliers, users,
     };
     Router::new()
         .route("/api/v1/health", get(health::health))
@@ -923,6 +962,13 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/suppliers/{id}/payments", post(supplier_debt::pay))
         .route("/api/v1/suppliers/{id}/debt", get(supplier_debt::history))
+        .route(
+            "/api/v1/backups",
+            get(backups::overview).post(backups::create),
+        )
+        .route("/api/v1/backups/settings", put(backups::update_settings))
+        .route("/api/v1/integrity", get(integrity::check))
+        .route("/api/v1/integrity/repair", post(integrity::repair))
         .route("/api/v1/shifts", get(shifts::list).post(shifts::open))
         .route("/api/v1/shifts/current", get(shifts::current))
         .route("/api/v1/shifts/{id}", get(shifts::get))
@@ -985,6 +1031,8 @@ pub struct ServerConfig {
     /// Origin CORS thêm cho trình duyệt của điện thoại thật khi dev (`pos-server
     /// --dev-cors-origin`, A21). Vỏ Tauri luôn truyền rỗng.
     pub dev_cors_origins: Vec<String>,
+    /// Sao lưu tự động / an toàn dữ liệu (M7). Vỏ dùng `SafetyConfig::default()`.
+    pub safety: SafetyConfig,
 }
 
 pub struct ServerHandle {
@@ -997,6 +1045,8 @@ pub struct ServerHandle {
     advert: Option<tokio::task::JoinHandle<()>>,
     /// Tác vụ dọn `applied_requests` định kỳ (dừng khi hub tắt).
     pruner: tokio::task::JoinHandle<()>,
+    /// Lịch sao lưu hằng ngày (dừng khi hub tắt); `None` khi tắt lịch.
+    scheduler: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl ServerHandle {
@@ -1014,6 +1064,7 @@ impl ServerHandle {
             state,
             advert,
             mut pruner,
+            scheduler,
             ..
         } = self;
         state.closing.store(true, Ordering::SeqCst);
@@ -1029,6 +1080,13 @@ impl ServerHandle {
         if tokio::time::timeout(timeout, &mut pruner).await.is_err() {
             pruner.abort();
         }
+        if let Some(mut scheduler) = scheduler
+            && tokio::time::timeout(timeout, &mut scheduler).await.is_err()
+        {
+            scheduler.abort();
+        }
+        // Bản sao lưu đang chạy giữ một kết nối đọc tới `pos.db`: chờ xong trước khi đóng DB.
+        state.backups.close(timeout).await;
         let _ = shutdown.send(());
         if tokio::time::timeout(timeout, &mut task).await.is_err() {
             task.abort();
@@ -1116,6 +1174,18 @@ impl ServerHandle {
     pub fn hub_for_test(&self) -> Arc<EventHub> {
         Arc::clone(&self.state.hub)
     }
+
+    /// Kết nối đọc của server đang chạy (chỉ để test giữ khoá của nó).
+    #[doc(hidden)]
+    pub fn reader_for_test(&self) -> Option<Arc<Mutex<ReadDb>>> {
+        self.state.reader.as_ref().map(Arc::clone)
+    }
+
+    /// Dịch vụ sao lưu của server đang chạy (chỉ để test).
+    #[doc(hidden)]
+    pub fn backups_for_test(&self) -> Arc<BackupService> {
+        Arc::clone(&self.state.backups)
+    }
 }
 
 /// Mở `<data_dir>/pos.db`, tạo `<data_dir>/images/`, lắng nghe và phục vụ trong nền.
@@ -1130,7 +1200,10 @@ pub async fn serve_with_hub(
     hub: HubConfig,
 ) -> Result<ServerHandle, BoxError> {
     std::fs::create_dir_all(config.data_dir.join("images"))?;
-    let mut db = Db::open(&config.data_dir.join("pos.db"))?;
+    let db_path = config.data_dir.join("pos.db");
+    // Spec 6.1: CSDL cũ hơn bản ứng dụng → sao lưu **trước** khi `Db::open` chạy migration.
+    let pre_migrate = backup_worker::backup_before_migrate(&config.data_dir, &db_path)?;
+    let mut db = Db::open(&db_path)?;
     // `request_id` cũ hơn 7 ngày (A10); lỗi chỉ ghi log, bảng chỉ dài thêm.
     if let Err(e) = pos_core::requests::prune_applied_requests(&mut db, now_ms()) {
         eprintln!("[pos-api] không dọn được applied_requests: {e}");
@@ -1138,7 +1211,7 @@ pub async fn serve_with_hub(
     let prune_every = hub.prune_every;
     // Kết nối đọc riêng cho báo cáo (T10), mở sau khi `Db::open` đã migrate. Không mở được thì
     // báo cáo chạy trên kết nối chính (chậm quầy hơn nhưng vẫn đúng).
-    let reader = match ReadDb::open(&config.data_dir.join("pos.db")) {
+    let reader = match ReadDb::open(&db_path) {
         Ok(r) => Some(r),
         Err(e) => {
             eprintln!("[pos-api] không mở được kết nối đọc cho báo cáo, dùng kết nối chính: {e}");
@@ -1150,7 +1223,27 @@ pub async fn serve_with_hub(
         state = state.with_reader(reader);
     }
     state.dev_cors_origins = config.dev_cors_origins;
+    state.db_path = Some(db_path.clone());
+    state.backups = Arc::new(BackupService::new(
+        Arc::clone(&state.db),
+        state.data_dir.clone(),
+        Some(db_path),
+        &config.safety,
+    ));
+    state.backups.load_status();
+    if let Some(info) = &pre_migrate {
+        state
+            .backups
+            .record_external(pos_core::backup::BackupKind::PreMigrate, info);
+    }
     let pruner = start_pruning(&state, prune_every);
+    let scheduler = config.safety.backup_scheduler.then(|| {
+        backup_worker::start_scheduler(
+            Arc::clone(&state.backups),
+            Arc::clone(&state.hub),
+            config.safety.scheduler_tick,
+        )
+    });
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     let local_addr = listener.local_addr()?;
     state.port = Some(local_addr.port());
@@ -1181,6 +1274,7 @@ pub async fn serve_with_hub(
         state,
         advert,
         pruner,
+        scheduler,
     })
 }
 

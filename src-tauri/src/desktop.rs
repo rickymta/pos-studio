@@ -106,6 +106,8 @@ impl Shell {
             advertise: true,
             // Vỏ ứng dụng chỉ dùng danh sách CORS cố định (A21).
             dev_cors_origins: Vec::new(),
+            // Sao lưu hằng ngày / khi chốt ca theo cài đặt (M7).
+            safety: pos_api::SafetyConfig::default(),
         };
         match pos_api::serve(config).await {
             Ok(handle) => {

@@ -211,5 +211,9 @@ pub async fn close(
             )
         })
         .await?;
+    // Sao lưu khi chốt ca (V3): không chờ; dịch vụ gộp nhiều lần chốt gần nhau thành một bản.
+    state
+        .backups
+        .request(pos_core::backup::BackupKind::ShiftClose);
     Ok(Json(s.into()))
 }

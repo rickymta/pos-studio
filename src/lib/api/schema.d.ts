@@ -58,6 +58,48 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/backups': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Cài đặt, trạng thái và danh sách bản sao lưu (mới nhất trước) trong thư mục đang dùng. */
+    get: operations['overview'];
+    put?: never;
+    /**
+     * Sao lưu tay ngay (chờ xong; đang có bản khác chạy thì xếp hàng sau). Bản tay được giữ cùng
+     *     các bản đặc biệt (10 bản mới nhất).
+     */
+    post: operations['create'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/backups/settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Lưu cài đặt sao lưu. `keep` ngoài 1–365 → field `keep`; `daily_at` không phải `HH:MM` → field
+     *     `daily_at`; thư mục không tuyệt đối / không tồn tại / không ghi được → field `dir`. Đổi
+     *     thư mục từ thiết bị khác máy chính → 403 `MAIN_DEVICE_REQUIRED`.
+     */
+    put: operations['update_settings'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/barcodes/internal': {
     parameters: {
       query?: never;
@@ -609,6 +651,47 @@ export interface paths {
     head?: never;
     /** Sửa tên hoặc thứ tự ngành hàng; cần quyền `product.edit`. */
     patch: operations['update'];
+    trace?: never;
+  };
+  '/api/v1/integrity': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Kiểm tra toàn vẹn: SQLite, khoá ngoại, số dư kho với sổ kho, công nợ khách / NCC với sổ, chỉ
+     *     mục tìm hàng, số chứng từ. Giá trị kho chỉ có khi có `product.view_cost`.
+     */
+    get: operations['check'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/integrity/repair': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Dựng lại số dư từ sổ: tồn kho theo sổ kho, công nợ theo sổ công nợ, chỉ mục tìm hàng, nâng
+     *     dãy số chứng từ đang tụt. Không lệch gì thì không ghi gì. Lỗi SQLite / khoá ngoại không tự sửa
+     *     (cần khôi phục bản sao lưu).
+     */
+    post: operations['repair'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   '/api/v1/invoices': {
@@ -2014,6 +2097,85 @@ export interface components {
       product_id: string;
       unit_id: string;
     };
+    /** @description Một gói `.posbak` trong thư mục sao lưu. Gói đọc không được vẫn được liệt kê, với `error`. */
+    BackupDto: {
+      /** @description UTC ISO 8601; `null` khi gói hỏng. */
+      created_at?: string | null;
+      /** @description Lý do không đọc được gói. */
+      error?: string | null;
+      file_name: string;
+      /** @description Gói tự chứa ảnh ("kèm ảnh"); không thì ảnh nằm ở kho ảnh chung của thư mục sao lưu. */
+      images_included: boolean;
+      kind?: null | components['schemas']['BackupKindDto'];
+      /** Format: int64 */
+      schema_version?: number | null;
+      /** Format: int64 */
+      size_bytes: number;
+      store_name?: string | null;
+    };
+    /** @description Lần sao lưu lỗi gần nhất (mới hơn lần thành công gần nhất). */
+    BackupErrorDto: {
+      /** @description UTC ISO 8601. */
+      at: string;
+      message: string;
+    };
+    /**
+     * @description Lý do tạo bản sao lưu.
+     * @enum {string}
+     */
+    BackupKindDto:
+      | 'daily'
+      | 'shift_close'
+      | 'manual'
+      | 'pre_restore'
+      | 'pre_migrate'
+      | 'pre_update'
+      | 'pre_promote';
+    BackupOverviewDto: {
+      /** @description Mới nhất trước. */
+      items: components['schemas']['BackupDto'][];
+      settings: components['schemas']['BackupSettingsDto'];
+      status: components['schemas']['BackupStatusDto'];
+    };
+    /** @description Lần sao lưu thành công gần nhất. */
+    BackupRunDto: {
+      file_name: string;
+      /** @description UTC ISO 8601. */
+      finished_at: string;
+      kind: components['schemas']['BackupKindDto'];
+      /** Format: int64 */
+      size_bytes: number;
+    };
+    /** @description Cài đặt sao lưu (đồng bộ, lưu ở `settings` khoá `backup`). */
+    BackupSettingsDto: {
+      /** @description Giờ sao lưu hằng ngày (giờ máy chính), `HH:MM`. */
+      daily_at: string;
+      /**
+       * @description Thư mục sao lưu, đường dẫn đầy đủ **trên máy chính**; `null` / rỗng = `<thư mục dữ
+       *     liệu>/backups`. Đổi thư mục chỉ làm được từ chính máy chính (`MAIN_DEVICE_REQUIRED`).
+       */
+      dir?: string | null;
+      /** @description Tự sao lưu (hằng ngày, khi chốt ca). */
+      enabled: boolean;
+      /**
+       * Format: int32
+       * @description Số bản tự động giữ lại, 1–365.
+       */
+      keep: number;
+      /** @description Sao lưu khi chốt ca. */
+      on_shift_close: boolean;
+    };
+    BackupStatusDto: {
+      /** @description Thư mục sao lưu đang dùng thật trên máy chính. */
+      dir_effective: string;
+      dir_warning?: null | components['schemas']['DirWarningDto'];
+      /** @description Ngày (giờ máy chính, `YYYY-MM-DD`) của bản hằng ngày gần nhất. */
+      last_daily_date?: string | null;
+      last_error?: null | components['schemas']['BackupErrorDto'];
+      last_ok?: null | components['schemas']['BackupRunDto'];
+      /** @description Đang có bản sao lưu chạy. */
+      running: boolean;
+    };
     BalanceMismatchDto: {
       /** Format: int64 */
       actual_qty_milli: number;
@@ -2183,6 +2345,10 @@ export interface components {
       /** @description Trống thì giữ ghi chú lúc mở ca. */
       note?: string | null;
     };
+    CreateBackupRequest: {
+      /** @description Gói tự chứa ảnh (nên chọn khi mang bản sao lưu đi nơi khác); mặc định `false`. */
+      include_images?: boolean;
+    };
     CreateCategoryRequest: {
       industry_id: string;
       name: string;
@@ -2305,6 +2471,16 @@ export interface components {
       ref_id?: string | null;
       ref_type?: string | null;
     };
+    /** @description Công nợ lệch sổ: `expected` = Σ sổ công nợ, `actual` = số dư đang lưu. */
+    DebtIssueDto: {
+      /** Format: int64 */
+      actual: number;
+      code: string;
+      /** Format: int64 */
+      expected: number;
+      id: string;
+      name: string;
+    };
     DebtPage: {
       items: components['schemas']['DebtEntryDto'][];
       /** @description Chuỗi mờ để lấy trang kế tiếp; `null` khi hết dữ liệu. */
@@ -2397,6 +2573,11 @@ export interface components {
       kind: components['schemas']['DeviceKindDto'];
       name: string;
     };
+    /**
+     * @description Cảnh báo về thư mục sao lưu.
+     * @enum {string}
+     */
+    DirWarningDto: 'same_disk_as_data' | 'unavailable';
     /** @description Giảm giá: `amount` là số tiền (VND), `percent` là phần trăm nguyên `0..=100`. */
     DiscountInputDto: {
       kind: components['schemas']['DiscountKindDto'];
@@ -2502,6 +2683,18 @@ export interface components {
       /** @description Tối đa 10 lô, hạn gần nhất trước. */
       top: components['schemas']['ExpiringLotDto'][];
     };
+    FkIssueDto: {
+      parent: string;
+      /** Format: int64 */
+      rowid?: number | null;
+      table: string;
+    };
+    FkSummaryDto: {
+      /** @description Tối đa 100 mẫu. */
+      samples: components['schemas']['FkIssueDto'][];
+      /** Format: int64 */
+      total: number;
+    };
     HealthResponse: {
       api_version: string;
       app_version: string;
@@ -2583,6 +2776,25 @@ export interface components {
       name: string;
       /** Format: int64 */
       sort: number;
+    };
+    /** @description Báo cáo kiểm tra toàn vẹn. */
+    IntegrityReportDto: {
+      /** @description UTC ISO 8601. */
+      checked_at: string;
+      customer_debt: components['schemas']['DebtIssueDto'][];
+      /** Format: int64 */
+      duration_ms: number;
+      foreign_keys: components['schemas']['FkSummaryDto'];
+      /** @description Mọi mục đều tốt. */
+      ok: boolean;
+      /** @description `true` = `PRAGMA quick_check`, `false` = `PRAGMA integrity_check`. */
+      quick: boolean;
+      search_index?: null | components['schemas']['SearchIssueDto'];
+      sequences: components['schemas']['SeqIssueDto'][];
+      /** @description Kết quả kiểm tra của SQLite; `["ok"]` khi tốt. */
+      sqlite: string[];
+      stock: components['schemas']['StockIssueDto'][];
+      supplier_debt: components['schemas']['DebtIssueDto'][];
     };
     /** @description Một mã vạch nội bộ EAN-13 vừa cấp (chỉ giữ chỗ, chưa gắn vào hàng). */
     InternalBarcodeDto: {
@@ -3398,6 +3610,17 @@ export interface components {
       /** @description Đủ mọi id ảnh của sản phẩm; ảnh đứng đầu là ảnh đại diện. */
       ids: string[];
     };
+    /** @description Kết quả "Dựng lại số dư từ sổ". */
+    RepairReportDto: {
+      /** @description Số dòng tồn / giá trị theo hàng đã sửa / thêm. */
+      cost_rows: number;
+      customers: number;
+      search_rebuilt: boolean;
+      sequences: components['schemas']['SeqRaiseDto'][];
+      /** @description Số dòng tồn theo lô đã sửa / thêm. */
+      stock_rows: number;
+      suppliers: number;
+    };
     /** @enum {string} */
     ReportGroupDto: 'day' | 'week' | 'month';
     ReturnLineDto: {
@@ -3714,6 +3937,34 @@ export interface components {
       /** @description Đơn vị của `qty_milli` khi không có mã vạch; bỏ trống thì đơn vị cơ bản. */
       unit_id?: string | null;
     };
+    SearchIssueDto: {
+      /**
+       * Format: int64
+       * @description Số dòng trong chỉ mục tìm.
+       */
+      indexed: number;
+      /**
+       * Format: int64
+       * @description Số hàng chưa xoá.
+       */
+      products: number;
+    };
+    /** @description Dãy số chứng từ tụt lại: số kế tiếp sẽ cấp không lớn hơn mã lớn nhất đã dùng. */
+    SeqIssueDto: {
+      /** Format: int64 */
+      max_used: number;
+      /** Format: int64 */
+      next_value: number;
+      prefix: string;
+    };
+    /** @description Dãy số chứng từ đã nâng. */
+    SeqRaiseDto: {
+      /** Format: int64 */
+      from: number;
+      prefix: string;
+      /** Format: int64 */
+      to: number;
+    };
     SetPasswordRequest: {
       password: string;
     };
@@ -3839,6 +4090,28 @@ export interface components {
       /** @description Lý do (hiện nguyên văn): đã có mã vạch, hàng cân, đã xoá, không tìm thấy. */
       reason: string;
       unit_id: string;
+    };
+    /** @description Số dư kho lệch sổ kho. Giá trị (`*_value`) vắng khi thiếu `product.view_cost`. */
+    StockIssueDto: {
+      /**
+       * Format: int64
+       * @description Số dư đang lưu.
+       */
+      actual_qty_milli: number;
+      /** Format: int64 */
+      actual_value?: number | null;
+      /**
+       * Format: int64
+       * @description Theo sổ kho.
+       */
+      expected_qty_milli: number;
+      /** Format: int64 */
+      expected_value?: number | null;
+      lot_id?: string | null;
+      lot_no?: string | null;
+      name: string;
+      product_id: string;
+      sku: string;
     };
     StockPage: {
       items: components['schemas']['StockRowDto'][];
@@ -4288,6 +4561,202 @@ export interface operations {
       };
       /** @description UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED */
       401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  overview: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BackupOverviewDto'];
+        };
+      };
+      /** @description UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  create: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateBackupRequest'];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BackupDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Không tạo được bản sao lưu (thư mục, đĩa đầy...) */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  update_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BackupSettingsDto'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BackupSettingsDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description PERMISSION_DENIED; MAIN_DEVICE_REQUIRED khi đổi thư mục từ thiết bị khác máy chính */
+      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -6611,6 +7080,128 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  check: {
+    parameters: {
+      query?: {
+        /**
+         * @description `true` (mặc định): `PRAGMA quick_check`, nhanh; `false`: `PRAGMA integrity_check` đầy đủ
+         *     (có thể mất vài chục giây với dữ liệu nhiều năm).
+         */
+        quick?: boolean;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['IntegrityReportDto'];
+        };
+      };
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  repair: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RepairReportDto'];
+        };
+      };
+      /** @description UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      403: {
         headers: {
           [name: string]: unknown;
         };

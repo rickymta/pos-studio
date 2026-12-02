@@ -723,21 +723,31 @@ it('Khôi phục từ bản sao lưu: gửi POST /setup/restore với path rồi
 // src/features/connect/verifyServer.test.ts
 it('tính đúng proof theo fixture chung với Rust; proof sai / Host khác → false');
 // src/features/connect/ChangeAddressDialog.test.tsx
-it('máy cùng cửa hàng, chứng minh được → setMode giữ token và nối lại; khác store_id → lỗi; proof sai → lỗi giả mạo');
+it(
+  'máy cùng cửa hàng, chứng minh được → setMode giữ token và nối lại; khác store_id → lỗi; proof sai → lỗi giả mạo',
+);
 // src/features/connect/epochFence.test.ts
 it('đã thấy kỷ nguyên 2 → máy kỷ nguyên 1 là stale; kỷ nguyên mới cao hơn được ghi nhớ');
 // src/features/standby/standbyModel.test.ts
 it('formatLag và nhãn trạng thái; promoteBlockers khi chưa có bản sao');
 // src/features/standby/StandbySection.test.tsx
-it('Dùng máy này làm máy dự phòng: PUT /replica/standby với device_id của máy này rồi gọi standbyRefresh');
+it(
+  'Dùng máy này làm máy dự phòng: PUT /replica/standby với device_id của máy này rồi gọi standbyRefresh',
+);
 // src/features/standby/PromoteWizard.test.tsx
-it('bước 2 chỉ bật khi tên cửa hàng khớp; MAIN_STILL_RUNNING hiện giải thích; thành công tải lại kết nối');
+it(
+  'bước 2 chỉ bật khi tên cửa hàng khớp; MAIN_STILL_RUNNING hiện giải thích; thành công tải lại kết nối',
+);
 // src/features/devices/DevicesPage.test.tsx
 it('Đặt làm máy dự phòng chỉ cho quầy phụ desktop; nhãn Máy dự phòng; thẻ trạng thái hiện độ trễ');
 // src/app/Gate.test.tsx
-it('ConnectionInfo.error MAIN_SUPERSEDED → SupersededScreen; Chuyển thành quầy phụ gọi demoteToCounter');
+it(
+  'ConnectionInfo.error MAIN_SUPERSEDED → SupersededScreen; Chuyển thành quầy phụ gọi demoteToCounter',
+);
 // src/lib/api/EventsBridge.test.tsx
-it('settings.changed id standby trên quầy desktop gọi standbyRefresh; máy chính / điện thoại thì không; đóng 4410 gọi rediscoverServer');
+it(
+  'settings.changed id standby trên quầy desktop gọi standbyRefresh; máy chính / điện thoại thì không; đóng 4410 gọi rediscoverServer',
+);
 ```
 
 - [ ] **Step 2: Chạy test, xác nhận thất bại.** Lệnh `cargo test -p pos-api -j 2 --lib proof`, `pnpm vitest run --maxWorkers=3 src/features/standby src/features/connect src/features/devices src/app src/lib/api`, kết quả mong đợi: FAIL.

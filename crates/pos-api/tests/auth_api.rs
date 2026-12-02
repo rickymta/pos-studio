@@ -476,6 +476,13 @@ async fn login_verifies_without_holding_db_mutex() {
         proof_secret: "bi-mat-test".into(),
         dev_cors_origins: Vec::new(),
         reader: None,
+        db_path: None,
+        backups: std::sync::Arc::new(pos_api::backup_worker::BackupService::new(
+            std::sync::Arc::clone(&app.db),
+            app.data_dir.path().to_path_buf(),
+            None,
+            &pos_api::SafetyConfig::for_test(),
+        )),
     };
     let cred = Credential::Password(SEED_PASSWORD.into());
     let (token, begin_cred) = (app.ids.device_token.clone(), cred.clone());

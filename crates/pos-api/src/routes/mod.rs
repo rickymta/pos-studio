@@ -1,6 +1,7 @@
 //! Các nhóm route của API `/api/v1`.
 
 pub mod auth;
+pub mod backups;
 pub mod cash_entries;
 pub mod categories;
 pub mod customers;
@@ -10,6 +11,7 @@ pub mod health;
 pub mod images;
 pub mod imports;
 pub mod industries;
+pub mod integrity;
 pub mod invoices;
 pub mod labels;
 pub mod products;

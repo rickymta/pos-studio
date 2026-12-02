@@ -83,6 +83,21 @@ pub fn get(conn: &Connection) -> BackupSettings {
     s
 }
 
+/// Cài đặt đọc thẳng từ file CSDL bằng kết nối chỉ đọc riêng (không cần `Db`, không chạy
+/// migration): dùng **trước** `Db::open` để biết thư mục cho bản sao lưu trước migration. Không
+/// đọc được (file lạ, chưa có bảng `settings`) → `None`.
+pub fn get_from_file(db_path: &Path) -> Option<BackupSettings> {
+    let conn = super::archive::open_read(db_path).ok()?;
+    let has_settings: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'settings'",
+            [],
+            |r| r.get(0),
+        )
+        .ok()?;
+    (has_settings > 0).then(|| get(&conn))
+}
+
 /// Kiểm thư mục ghi được: tạo rồi xoá file `.posstudio-write-test`.
 pub fn check_dir_writable(dir: &Path) -> Result<(), String> {
     let probe = dir.join(WRITE_TEST_FILE);

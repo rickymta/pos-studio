@@ -167,6 +167,7 @@ async fn pairing_code_lists_lan_addresses() {
         bind: (Ipv4Addr::LOCALHOST, 0).into(),
         advertise: false,
         dev_cors_origins: Vec::new(),
+        safety: pos_api::SafetyConfig::for_test(),
     })
     .await
     .unwrap();
@@ -219,6 +220,7 @@ async fn advertise_then_browse_finds_store() {
         bind: (Ipv4Addr::UNSPECIFIED, 0).into(),
         advertise: true,
         dev_cors_origins: Vec::new(),
+        safety: pos_api::SafetyConfig::for_test(),
     })
     .await
     .unwrap();

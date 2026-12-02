@@ -23,6 +23,7 @@ async fn serve_again_on_same_data_dir_after_shutdown_and_wait() {
         bind,
         advertise: false,
         dev_cors_origins: Vec::new(),
+        safety: pos_api::SafetyConfig::for_test(),
     };
 
     let first = serve(config.clone()).await.unwrap();
@@ -40,6 +41,7 @@ async fn shutdown_timeout_still_releases_db() {
         bind: "127.0.0.1:0".parse().unwrap(),
         advertise: false,
         dev_cors_origins: Vec::new(),
+        safety: pos_api::SafetyConfig::for_test(),
     };
     let first = serve(config.clone()).await.unwrap();
     let addr = first.local_addr;
@@ -95,6 +97,7 @@ async fn shutdown_timeout_still_releases_db() {
         bind: addr,
         advertise: false,
         dev_cors_origins: Vec::new(),
+        safety: pos_api::SafetyConfig::for_test(),
     })
     .await
     .expect("mở lại cùng cổng và cùng data_dir");
@@ -137,6 +140,7 @@ async fn shutdown_with_open_ws_is_fast() {
         bind: "127.0.0.1:0".parse().unwrap(),
         advertise: false,
         dev_cors_origins: Vec::new(),
+        safety: pos_api::SafetyConfig::for_test(),
     };
     let server = serve(config.clone()).await.unwrap();
     let addr = server.local_addr;
@@ -206,6 +210,7 @@ async fn shutdown_with_open_ws_is_fast() {
         bind: addr,
         advertise: false,
         dev_cors_origins: Vec::new(),
+        safety: pos_api::SafetyConfig::for_test(),
     })
     .await
     .expect("mở lại cùng cổng");
@@ -223,6 +228,7 @@ async fn applied_requests_are_pruned_periodically_and_pruner_stops_on_shutdown()
             bind: "127.0.0.1:0".parse().unwrap(),
             advertise: false,
             dev_cors_origins: Vec::new(),
+            safety: pos_api::SafetyConfig::for_test(),
         },
         pos_api::hub::HubConfig {
             prune_every: Duration::from_millis(50),

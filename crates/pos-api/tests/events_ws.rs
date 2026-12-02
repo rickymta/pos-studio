@@ -93,6 +93,7 @@ async fn start_with(hub: HubConfig) -> Server {
             bind: "127.0.0.1:0".parse().unwrap(),
             advertise: false,
             dev_cors_origins: Vec::new(),
+            safety: pos_api::SafetyConfig::for_test(),
         },
         hub,
     )

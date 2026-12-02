@@ -217,6 +217,258 @@
         ]
       }
     },
+    "/api/v1/backups": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Cài đặt, trạng thái và danh sách bản sao lưu (mới nhất trước) trong thư mục đang dùng.",
+        "operationId": "overview",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupOverviewDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Sao lưu tay ngay (chờ xong; đang có bản khác chạy thì xếp hàng sau). Bản tay được giữ cùng\ncác bản đặc biệt (10 bản mới nhất).",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBackupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Không tạo được bản sao lưu (thư mục, đĩa đầy...)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/backups/settings": {
+      "put": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Lưu cài đặt sao lưu. `keep` ngoài 1–365 → field `keep`; `daily_at` không phải `HH:MM` → field\n`daily_at`; thư mục không tuyệt đối / không tồn tại / không ghi được → field `dir`. Đổi\nthư mục từ thiết bị khác máy chính → 403 `MAIN_DEVICE_REQUIRED`.",
+        "operationId": "update_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupSettingsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupSettingsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "PERMISSION_DENIED; MAIN_DEVICE_REQUIRED khi đổi thư mục từ thiết bị khác máy chính",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/barcodes/internal": {
       "post": {
         "tags": [
@@ -3331,6 +3583,163 @@
             }
           },
           "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/integrity": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Kiểm tra toàn vẹn: SQLite, khoá ngoại, số dư kho với sổ kho, công nợ khách / NCC với sổ, chỉ\nmục tìm hàng, số chứng từ. Giá trị kho chỉ có khi có `product.view_cost`.",
+        "operationId": "check",
+        "parameters": [
+          {
+            "name": "quick",
+            "in": "query",
+            "description": "`true` (mặc định): `PRAGMA quick_check`, nhanh; `false`: `PRAGMA integrity_check` đầy đủ\n(có thể mất vài chục giây với dữ liệu nhiều năm).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrityReportDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "API_VERSION_MISMATCH (header X-Pos-Api-Version thiếu / sai) hoặc xung                          đột nghiệp vụ của route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVER_SHUTTING_DOWN (máy chính đang tắt), SERVER_MAINTENANCE (đang                          khôi phục), MAIN_SUPERSEDED (máy này không còn là máy chính)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_version": [],
+            "device": [],
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/integrity/repair": {
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Dựng lại số dư từ sổ: tồn kho theo sổ kho, công nợ theo sổ công nợ, chỉ mục tìm hàng, nâng\ndãy số chứng từ đang tụt. Không lệch gì thì không ghi gì. Lỗi SQLite / khoá ngoại không tự sửa\n(cần khôi phục bản sao lưu).",
+        "operationId": "repair",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepairReportDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED (thiếu / sai phiên), DEVICE_UNKNOWN (token thiết bị không                          khớp thiết bị nào: ghép nối lại), DEVICE_REVOKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
             "description": "",
             "content": {
               "application/json": {
@@ -12732,6 +13141,237 @@
           }
         }
       },
+      "BackupDto": {
+        "type": "object",
+        "description": "Một gói `.posbak` trong thư mục sao lưu. Gói đọc không được vẫn được liệt kê, với `error`.",
+        "required": [
+          "file_name",
+          "size_bytes",
+          "images_included"
+        ],
+        "properties": {
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "UTC ISO 8601; `null` khi gói hỏng."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lý do không đọc được gói."
+          },
+          "file_name": {
+            "type": "string"
+          },
+          "images_included": {
+            "type": "boolean",
+            "description": "Gói tự chứa ảnh (\"kèm ảnh\"); không thì ảnh nằm ở kho ảnh chung của thư mục sao lưu."
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BackupKindDto"
+              }
+            ]
+          },
+          "schema_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "store_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "BackupErrorDto": {
+        "type": "object",
+        "description": "Lần sao lưu lỗi gần nhất (mới hơn lần thành công gần nhất).",
+        "required": [
+          "at",
+          "message"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "UTC ISO 8601."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "BackupKindDto": {
+        "type": "string",
+        "description": "Lý do tạo bản sao lưu.",
+        "enum": [
+          "daily",
+          "shift_close",
+          "manual",
+          "pre_restore",
+          "pre_migrate",
+          "pre_update",
+          "pre_promote"
+        ]
+      },
+      "BackupOverviewDto": {
+        "type": "object",
+        "required": [
+          "settings",
+          "status",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupDto"
+            },
+            "description": "Mới nhất trước."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/BackupSettingsDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BackupStatusDto"
+          }
+        }
+      },
+      "BackupRunDto": {
+        "type": "object",
+        "description": "Lần sao lưu thành công gần nhất.",
+        "required": [
+          "kind",
+          "file_name",
+          "size_bytes",
+          "finished_at"
+        ],
+        "properties": {
+          "file_name": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": "string",
+            "description": "UTC ISO 8601."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BackupKindDto"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "BackupSettingsDto": {
+        "type": "object",
+        "description": "Cài đặt sao lưu (đồng bộ, lưu ở `settings` khoá `backup`).",
+        "required": [
+          "enabled",
+          "keep",
+          "daily_at",
+          "on_shift_close"
+        ],
+        "properties": {
+          "daily_at": {
+            "type": "string",
+            "description": "Giờ sao lưu hằng ngày (giờ máy chính), `HH:MM`."
+          },
+          "dir": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Thư mục sao lưu, đường dẫn đầy đủ **trên máy chính**; `null` / rỗng = `<thư mục dữ\nliệu>/backups`. Đổi thư mục chỉ làm được từ chính máy chính (`MAIN_DEVICE_REQUIRED`)."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Tự sao lưu (hằng ngày, khi chốt ca)."
+          },
+          "keep": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Số bản tự động giữ lại, 1–365.",
+            "minimum": 0
+          },
+          "on_shift_close": {
+            "type": "boolean",
+            "description": "Sao lưu khi chốt ca."
+          }
+        }
+      },
+      "BackupStatusDto": {
+        "type": "object",
+        "required": [
+          "running",
+          "dir_effective"
+        ],
+        "properties": {
+          "dir_effective": {
+            "type": "string",
+            "description": "Thư mục sao lưu đang dùng thật trên máy chính."
+          },
+          "dir_warning": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DirWarningDto"
+              }
+            ]
+          },
+          "last_daily_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ngày (giờ máy chính, `YYYY-MM-DD`) của bản hằng ngày gần nhất."
+          },
+          "last_error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BackupErrorDto"
+              }
+            ]
+          },
+          "last_ok": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BackupRunDto"
+              }
+            ]
+          },
+          "running": {
+            "type": "boolean",
+            "description": "Đang có bản sao lưu chạy."
+          }
+        }
+      },
       "BalanceMismatchDto": {
         "type": "object",
         "required": [
@@ -13231,6 +13871,15 @@
           }
         }
       },
+      "CreateBackupRequest": {
+        "type": "object",
+        "properties": {
+          "include_images": {
+            "type": "boolean",
+            "description": "Gói tự chứa ảnh (nên chọn khi mang bản sao lưu đi nơi khác); mặc định `false`."
+          }
+        }
+      },
       "CreateCategoryRequest": {
         "type": "object",
         "required": [
@@ -13657,6 +14306,36 @@
           }
         }
       },
+      "DebtIssueDto": {
+        "type": "object",
+        "description": "Công nợ lệch sổ: `expected` = Σ sổ công nợ, `actual` = số dư đang lưu.",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "expected",
+          "actual"
+        ],
+        "properties": {
+          "actual": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "code": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "DebtPage": {
         "type": "object",
         "required": [
@@ -13916,6 +14595,14 @@
           }
         }
       },
+      "DirWarningDto": {
+        "type": "string",
+        "description": "Cảnh báo về thư mục sao lưu.",
+        "enum": [
+          "same_disk_as_data",
+          "unavailable"
+        ]
+      },
       "DiscountInputDto": {
         "type": "object",
         "description": "Giảm giá: `amount` là số tiền (VND), `percent` là phần trăm nguyên `0..=100`.",
@@ -14120,6 +14807,48 @@
           }
         }
       },
+      "FkIssueDto": {
+        "type": "object",
+        "required": [
+          "table",
+          "parent"
+        ],
+        "properties": {
+          "parent": {
+            "type": "string"
+          },
+          "rowid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "table": {
+            "type": "string"
+          }
+        }
+      },
+      "FkSummaryDto": {
+        "type": "object",
+        "required": [
+          "total",
+          "samples"
+        ],
+        "properties": {
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FkIssueDto"
+            },
+            "description": "Tối đa 100 mẫu."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "HealthResponse": {
         "type": "object",
         "required": [
@@ -14320,6 +15049,84 @@
           "sort": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "IntegrityReportDto": {
+        "type": "object",
+        "description": "Báo cáo kiểm tra toàn vẹn.",
+        "required": [
+          "checked_at",
+          "duration_ms",
+          "quick",
+          "sqlite",
+          "foreign_keys",
+          "stock",
+          "customer_debt",
+          "supplier_debt",
+          "sequences",
+          "ok"
+        ],
+        "properties": {
+          "checked_at": {
+            "type": "string",
+            "description": "UTC ISO 8601."
+          },
+          "customer_debt": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DebtIssueDto"
+            }
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "foreign_keys": {
+            "$ref": "#/components/schemas/FkSummaryDto"
+          },
+          "ok": {
+            "type": "boolean",
+            "description": "Mọi mục đều tốt."
+          },
+          "quick": {
+            "type": "boolean",
+            "description": "`true` = `PRAGMA quick_check`, `false` = `PRAGMA integrity_check`."
+          },
+          "search_index": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SearchIssueDto"
+              }
+            ]
+          },
+          "sequences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeqIssueDto"
+            }
+          },
+          "sqlite": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Kết quả kiểm tra của SQLite; `[\"ok\"]` khi tốt."
+          },
+          "stock": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockIssueDto"
+            }
+          },
+          "supplier_debt": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DebtIssueDto"
+            }
           }
         }
       },
@@ -16725,6 +17532,47 @@
           }
         }
       },
+      "RepairReportDto": {
+        "type": "object",
+        "description": "Kết quả \"Dựng lại số dư từ sổ\".",
+        "required": [
+          "stock_rows",
+          "cost_rows",
+          "customers",
+          "suppliers",
+          "search_rebuilt",
+          "sequences"
+        ],
+        "properties": {
+          "cost_rows": {
+            "type": "integer",
+            "description": "Số dòng tồn / giá trị theo hàng đã sửa / thêm.",
+            "minimum": 0
+          },
+          "customers": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "search_rebuilt": {
+            "type": "boolean"
+          },
+          "sequences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeqRaiseDto"
+            }
+          },
+          "stock_rows": {
+            "type": "integer",
+            "description": "Số dòng tồn theo lô đã sửa / thêm.",
+            "minimum": 0
+          },
+          "suppliers": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "ReportGroupDto": {
         "type": "string",
         "enum": [
@@ -17602,6 +18450,69 @@
           }
         }
       },
+      "SearchIssueDto": {
+        "type": "object",
+        "required": [
+          "products",
+          "indexed"
+        ],
+        "properties": {
+          "indexed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số dòng trong chỉ mục tìm."
+          },
+          "products": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số hàng chưa xoá."
+          }
+        }
+      },
+      "SeqIssueDto": {
+        "type": "object",
+        "description": "Dãy số chứng từ tụt lại: số kế tiếp sẽ cấp không lớn hơn mã lớn nhất đã dùng.",
+        "required": [
+          "prefix",
+          "next_value",
+          "max_used"
+        ],
+        "properties": {
+          "max_used": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "next_value": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "prefix": {
+            "type": "string"
+          }
+        }
+      },
+      "SeqRaiseDto": {
+        "type": "object",
+        "description": "Dãy số chứng từ đã nâng.",
+        "required": [
+          "prefix",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "to": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "SetPasswordRequest": {
         "type": "object",
         "required": [
@@ -17960,6 +18871,64 @@
             "description": "Lý do (hiện nguyên văn): đã có mã vạch, hàng cân, đã xoá, không tìm thấy."
           },
           "unit_id": {
+            "type": "string"
+          }
+        }
+      },
+      "StockIssueDto": {
+        "type": "object",
+        "description": "Số dư kho lệch sổ kho. Giá trị (`*_value`) vắng khi thiếu `product.view_cost`.",
+        "required": [
+          "product_id",
+          "sku",
+          "name",
+          "expected_qty_milli",
+          "actual_qty_milli"
+        ],
+        "properties": {
+          "actual_qty_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Số dư đang lưu."
+          },
+          "actual_value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "expected_qty_milli": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Theo sổ kho."
+          },
+          "expected_value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "lot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lot_no": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          },
+          "sku": {
             "type": "string"
           }
         }

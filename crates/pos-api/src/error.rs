@@ -17,6 +17,9 @@ pub const SERVER_SHUTTING_DOWN: &str = "SERVER_SHUTTING_DOWN";
 /// Token thiết bị không còn khớp thiết bị nào (401): đã ghép lại sang máy khác, hoặc DB của máy
 /// chính đã thay. Khác `UNAUTHENTICATED` (phiên sai) vì quầy phải bỏ token và ghép nối lại.
 pub const DEVICE_UNKNOWN: &str = "DEVICE_UNKNOWN";
+/// Thao tác có đường dẫn trên máy chính (thư mục sao lưu, khôi phục) chỉ làm được từ chính
+/// thiết bị máy chính (403), để quầy trong LAN không bắt máy chính đọc / ghi file tuỳ ý (V4).
+pub const MAIN_DEVICE_REQUIRED: &str = "MAIN_DEVICE_REQUIRED";
 
 /// Thân phản hồi lỗi chung của mọi endpoint.
 #[derive(Debug, Serialize, ToSchema)]
@@ -77,6 +80,14 @@ impl ApiError {
             StatusCode::SERVICE_UNAVAILABLE,
             SERVER_SHUTTING_DOWN,
             "Máy chính đang tắt. Vui lòng thử lại sau.",
+        )
+    }
+
+    pub fn main_device_required() -> ApiError {
+        ApiError::new(
+            StatusCode::FORBIDDEN,
+            MAIN_DEVICE_REQUIRED,
+            "Việc này chỉ làm được trên máy chính.",
         )
     }
 

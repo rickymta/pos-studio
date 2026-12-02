@@ -106,7 +106,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Mở file CSDL chỉ để đọc, không giữ khoá của `Db`. CSDL WAL đã đóng sạch (không còn `-shm`)
 /// mà SQLite không mở chỉ đọc được thì mở thường với `query_only`.
-fn open_read(path: &Path) -> Result<Connection, CoreError> {
+pub(crate) fn open_read(path: &Path) -> Result<Connection, CoreError> {
     let ro = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
