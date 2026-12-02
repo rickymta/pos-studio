@@ -14,6 +14,7 @@ pub mod import;
 pub mod integrity;
 pub mod inventory;
 pub mod purchasing;
+pub mod replica;
 pub mod reports;
 pub mod requests;
 pub mod sales;
